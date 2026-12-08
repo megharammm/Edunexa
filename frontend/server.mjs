@@ -32,8 +32,8 @@ const MIME = {
 };
 
 const ROUTES = [
+  [/^\/(register|signup|sign-up|create-account)\/?$/, "register.html"],
   [/^\/(login|signin|sign-in|account)\/?$/, "login.html"],
-  [/^\/(register|signup|sign-up)\/?$/, "login.html"],
 ];
 
 function isInside(base, target) {
