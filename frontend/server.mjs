@@ -4,10 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname);
+const ROOT = path.join(__dirname, "static");
 const rawPort = Number(process.env.PORT);
 const PORT = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 3000;
-const HOME = path.join(__dirname, "pages", "edu-home.html");
+const HOME = path.join(ROOT, "pages", "edu-home.html");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -53,9 +53,9 @@ http
 
     let file = null;
     for (const [re, page] of ROUTES) {
-      if (re.test(url)) { file = path.join(__dirname, "pages", page); break; }
+      if (re.test(url)) { file = path.join(ROOT, "pages", page); break; }
     }
-    if (!file) file = url === "/" ? HOME : path.join(__dirname, url);
+    if (!file) file = url === "/" ? HOME : path.join(ROOT, url);
 
     let resolved = path.resolve(file);
     // Extension-less app routes render the landing page; missing assets still 404.
