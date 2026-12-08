@@ -1,0 +1,16 @@
+﻿/target/
+**/target/
+node_modules/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+logs/
+dist/
+build/
+/tools/rea/
+/tools/archive/
+.DS_Store
+Thumbs.db

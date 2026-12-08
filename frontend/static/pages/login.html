@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in - EduNexa</title>
+<link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="description" content="Sign in to EduNexa to continue your learning journey.">
+<style>
+@font-face{font-family:"Plus Jakarta Sans";src:url("/assets/fonts/plus-jakarta-sans.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+:root{
+  --ink:#0f172a; --muted:#5b6478; --line:#d6dbe6; --control:#8b93a6;
+  --blue:#2f6bff; --deep:#1a4dff;
+  --font:"Plus Jakarta Sans",Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:#fff;font-family:var(--font);color:var(--ink);-webkit-font-smoothing:antialiased}
+.page{min-height:100vh;min-height:100dvh;display:flex;align-items:stretch;justify-content:center;padding:0}
+.shell{width:100%;max-width:none;min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:1.06fr 1fr;border-radius:0;overflow:hidden;background:#fff;box-shadow:none;animation:fade .4s ease both}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+
+/* ---------- promo panel ---------- */
+.promo{position:relative;overflow:hidden;padding:48px clamp(40px,5vw,84px) 38px;display:flex;flex-direction:column;color:#fff;
+  background:radial-gradient(900px 560px at 22% 16%,#12264e 0%,#081127 55%,#040916 100%),#040916}
+.promo:before{content:"";position:absolute;inset:0;pointer-events:none;
+  background-image:linear-gradient(rgba(255,255,255,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.055) 1px,transparent 1px);
+  background-size:46px 46px;-webkit-mask-image:radial-gradient(closest-side at 50% 55%,#000 55%,transparent 100%);mask-image:radial-gradient(closest-side at 50% 55%,#000 55%,transparent 100%)}
+.promo:after{content:"";position:absolute;right:-120px;bottom:-140px;width:420px;height:420px;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(47,107,255,.35),transparent);pointer-events:none}
+.brand{position:relative;display:flex;align-items:center;gap:11px;font-weight:800;font-size:22px;letter-spacing:-.02em;z-index:2}
+.promo h1{position:relative;z-index:2;font-size:clamp(30px,3.2vw,44px);line-height:1.12;letter-spacing:-.03em;font-weight:800;margin:clamp(28px,6.5vh,58px) 0 16px;max-width:430px}
+.promo h1 .blue{color:var(--blue)}
+.promo .lede{position:relative;z-index:2;margin:0;color:#b6c1d5;font-size:14.5px;line-height:1.65;max-width:380px}
+.art{position:relative;flex:1;min-height:min(300px,38vh);z-index:1}
+.art::before{content:"";position:absolute;inset:13% 3% 15%;border:1px dashed rgba(120,160,255,.16);border-radius:50%;transform:rotate(-9deg);pointer-events:none}
+@keyframes bob{50%{translate:0 -5px}}
+@keyframes twinkle{50%{opacity:.35}}
+.tile,.badge-rank,.trophy,.cert,.wire{animation:bob 8s ease-in-out infinite}
+.tile.java{animation-delay:-1.6s}.tile.py{animation-delay:-3.1s}.tile.cs{animation-delay:-4.4s}
+.badge-rank{animation-delay:-2.2s}.trophy{animation-delay:-5s}.cert{animation-delay:-6.3s}
+.spark{animation:twinkle 4.5s ease-in-out infinite}
+.spark:nth-of-type(2){animation-delay:-1.4s}
+.tagline{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;gap:8px;color:rgba(219,227,243,.82);font-size:12px;font-weight:700;letter-spacing:.04em;margin-top:10px}
+.tagline .sp{color:#a5f3d0}
+/* illustration */
+.glow{position:absolute;inset:6% 4% 10% 6%;background:radial-gradient(closest-side,rgba(47,107,255,.45),rgba(47,107,255,.16) 55%,transparent 75%);filter:blur(18px)}
+.laptop{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%) rotate(-3deg);width:clamp(234px,55%,300px);z-index:2}
+.screen{background:#0a1120;border:6px solid #232f47;border-radius:12px 12px 4px 4px;box-shadow:0 30px 60px rgba(0,0,0,.55);overflow:hidden}
+.screen .bar{height:16px;background:#111c31;display:flex;gap:4px;padding:0 8px;align-items:center}
+.screen .dot{width:5px;height:5px;border-radius:50%}
+.code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:8.8px;line-height:1.7;padding:9px 11px;color:#9db4d0;white-space:pre;margin:0}
+.code .k{color:#c792ea}.code .s{color:#8bd49c}.code .f{color:#82aaff}.code .n{color:#f78c6c}.code .c{color:#7b8cab}
+.base{height:11px;background:linear-gradient(#c8d2e2,#7d8aa3);border-radius:0 0 14px 14px;width:112%;margin-left:-6%;box-shadow:0 16px 30px rgba(0,0,0,.5)}
+.tile{position:absolute;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:14px;
+  background:rgba(10,20,40,.85);border:1px solid rgba(120,160,255,.35);box-shadow:0 14px 28px rgba(0,0,0,.45);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);z-index:3}
+.tile.js{color:#f7df1e;left:12%;top:26%;transform:rotate(-10deg);font-size:12px}
+.tile.java{color:#f89820;right:12%;top:14%;transform:rotate(9deg);font-size:12px}
+.tile.py{color:#6aa9dd;left:8%;top:58%;transform:rotate(8deg)}
+.tile.cs{color:#a179dc;right:7%;top:64%;transform:rotate(-8deg);font-size:12px}
+.badge-rank{position:absolute;right:2%;top:30%;width:74px;height:auto;transform:rotate(8deg) scale(.9);transform-origin:top right;z-index:3;filter:drop-shadow(0 12px 22px rgba(0,0,0,.45))}
+.badge-rank .disc{width:56px;height:56px;border-radius:50%;margin:0 auto;background:radial-gradient(circle at 35% 30%,#3b4d75,#111c31 70%);border:1px solid #47608f;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#dbe6ff;font-size:8px;font-weight:700;line-height:1.25}
+.badge-rank .disc b{font-size:13px}
+.badge-rank .ribbons{display:flex;justify-content:center;gap:16px;margin-top:-6px}
+.badge-rank .ribbons i{display:block;width:12px;height:22px;background:linear-gradient(#3b82f6,#22c55e)}
+.badge-rank .ribbons i:first-child{transform:rotate(8deg)}
+.badge-rank .ribbons i:last-child{transform:rotate(-8deg)}
+.trophy{position:absolute;right:4%;top:48%;z-index:3;transform:rotate(6deg);filter:drop-shadow(0 10px 18px rgba(252,211,77,.3))}
+.cert{position:absolute;right:3%;top:76%;width:62px;height:46px;border-radius:8px;background:rgba(10,20,40,.85);border:1px solid rgba(120,160,255,.3);z-index:3;display:flex;gap:5px;align-items:center;padding:7px;transform:rotate(-5deg);box-shadow:0 12px 24px rgba(0,0,0,.4)}
+.cert i{display:block;width:13px;height:13px;border-radius:4px;background:linear-gradient(135deg,#3b82f6,#22c55e)}
+.cert span{flex:1;display:flex;flex-direction:column;gap:3px}
+.cert span b{height:4px;border-radius:2px;background:#7f8fae}
+.cert span b:last-child{width:70%}
+.wire{position:absolute;left:4%;top:76%;width:64px;height:64px;z-index:3;opacity:.85}
+.spark{position:absolute;color:#8ec5ff;text-shadow:0 0 14px rgba(142,197,255,.9);z-index:3}
+
+/* ---------- form panel ---------- */
+.sign{display:flex;align-items:center;justify-content:center;padding:54px 48px;background:#fff}
+.form{width:100%;max-width:420px;animation:fade .4s .06s ease both}
+.welcome{font-size:clamp(26px,2.6vw,34px);font-weight:800;letter-spacing:-.03em;text-align:center;margin:0 0 8px}
+.form-sub{text-align:center;color:var(--muted);font-size:13.5px;margin:0 0 34px}
+.field{margin-bottom:17px}
+.field label{display:block;font-size:12px;font-weight:700;margin-bottom:7px;color:#1e293b}
+.control{position:relative}
+.control .lead{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#8a93a6;pointer-events:none;display:flex}
+.control input{width:100%;height:46px;border:1px solid var(--control);border-radius:10px;padding:0 44px 0 42px;font:inherit;font-size:13px;color:var(--ink);background:#fff;outline:none;transition:border-color .15s,box-shadow .15s}
+.control input::placeholder{color:#6b7280}
+.control input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(47,107,255,.16)}
+.control input.invalid{border-color:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.12)}
+.eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:none;padding:8px;color:#8a93a6;cursor:pointer;display:grid;place-items:center;border-radius:8px}
+.eye:hover{color:#33405c;background:#f1f4f9}
+.eye:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.err{display:none;color:#dc2626;font-size:11px;font-weight:600;margin-top:6px}
+.err.show{display:block}
+.row{display:flex;align-items:center;justify-content:space-between;margin:6px 0 24px;font-size:12px}
+.remember{display:flex;align-items:center;gap:8px;font-weight:600;color:#33405c;cursor:pointer;user-select:none}
+.remember input{width:15px;height:15px;accent-color:var(--deep);cursor:pointer;margin:0}
+.forgot{color:var(--deep);font-weight:700;text-decoration:none;background:none;border:0;padding:0;font:inherit;cursor:pointer}
+.forgot:hover{text-decoration:underline}
+.btn{width:100%;height:46px;border:0;border-radius:10px;font:inherit;font-weight:700;font-size:13.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;transition:background .15s,transform .1s,box-shadow .15s}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:var(--deep);color:#fff;box-shadow:0 12px 26px rgba(26,77,255,.28)}
+.btn-primary:hover{background:#1745e6}
+.btn-primary[disabled]{opacity:.75;cursor:default;box-shadow:none}
+.btn-primary .arrow{transition:transform .15s}
+.btn-primary:hover .arrow{transform:translateX(2px)}
+.spinner{width:15px;height:15px;border-radius:50%;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;animation:spin .7s linear infinite;display:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.btn.loading .spinner{display:block}
+.btn.loading .label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.btn.loading .arrow{display:none}
+.divider{display:flex;align-items:center;gap:14px;margin:22px 0;color:#5b6478;font-size:10px;font-weight:800;letter-spacing:.14em}
+.divider:before,.divider:after{content:"";height:1px;flex:1;background:#e3e7ef}
+.btn-google{background:#fff;border:1px solid var(--control);color:#1f2937}
+.btn-google:hover{background:#f8fafc;border-color:#c3cbd9}
+.switch{text-align:center;font-size:12.5px;color:var(--muted);margin-top:26px}
+.switch a{color:var(--deep);font-weight:700;text-decoration:none}
+.switch a:hover{text-decoration:underline}
+
+/* register mode */
+.field-name{display:none}
+.mode-register .field-name{display:block}
+.mode-register .signin-only{display:none}
+/* toast */
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);opacity:0;pointer-events:none;background:#0e1626;color:#fff;padding:12px 18px;border-radius:12px;font-size:12.5px;font-weight:600;box-shadow:0 18px 40px rgba(6,14,40,.35);transition:opacity .2s,transform .2s;z-index:60;max-width:min(90vw,420px);text-align:center;overflow-wrap:anywhere}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+/* dialog */
+dialog{border:0;border-radius:16px;padding:0;box-shadow:0 30px 80px rgba(15,23,42,.3);width:min(92vw,380px)}
+dialog::backdrop{background:rgba(9,15,32,.5);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+.dlg{padding:26px 24px}
+.dlg h3{margin:0 0 6px;font-size:18px;font-weight:800;letter-spacing:-.02em}
+.dlg p{margin:0 0 16px;color:var(--muted);font-size:12.5px;line-height:1.6}
+.dlg .actions{display:flex;gap:10px;margin-top:18px}
+.dlg .btn{height:42px;font-size:12.5px}
+.dlg .btn-ghost{background:#fff;border:1px solid var(--line);color:var(--ink);width:auto;padding:0 16px}
+.dlg .btn-primary{flex:1}
+
+@media (max-width:900px){
+  .shell{grid-template-columns:1fr}
+  .promo{display:none}
+  .sign{padding:40px 26px}
+}
+@media (max-width:420px){.sign{padding:32px 18px}.row{flex-wrap:wrap;gap:10px}}
+@media (max-height:720px){
+  .sign{padding-top:24px;padding-bottom:24px}
+  .promo{padding-top:32px;padding-bottom:24px}
+  .promo h1{margin-top:32px}
+  .art{min-height:200px}
+}
+@media (max-height:680px){
+  .form-sub{margin-bottom:20px}
+  .divider{margin:16px 0}
+}
+@media (min-width:901px) and (max-width:1120px){
+  .promo{padding-left:36px;padding-right:36px}
+  .sign{padding-left:32px;padding-right:32px}
+  .promo h1 br{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .shell,.form{animation:none}
+  .btn,.toast,.arrow{transition:none}
+  .control input{transition:none}
+  .spinner{animation:none}
+  .tile,.badge-rank,.trophy,.cert,.wire,.spark{animation:none}
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <main class="shell" id="shell">
+    <section class="promo" aria-label="EduNexa">
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true">
+          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6bff"/><stop offset="1" stop-color="#22c55e"/></linearGradient></defs>
+          <rect x="3" y="4" width="10" height="24" rx="4" fill="#2f6bff"/>
+          <rect x="19" y="4" width="10" height="24" rx="4" fill="#22c55e"/>
+          <path d="M8 10 L24 22" stroke="url(#lg)" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        EduNexa
+      </div>
+      <h1>Learning That Moves<br>You <span class="blue">Forward.</span></h1>
+      <p class="lede">Discover new skills, challenge your limits and achieve more with EduNexa.</p>
+
+      <div class="art" aria-hidden="true">
+        <div class="glow"></div>
+        <div class="spark" style="left:20%;top:12%;font-size:12px">✦</div>
+        <div class="spark" style="right:18%;top:8%;font-size:10px">✧</div>
+        <div class="spark" style="left:68%;top:87%;font-size:9px;color:#a7f3d0">✦</div>
+        <div class="laptop">
+          <div class="screen">
+            <div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span></div>
+            <pre class="code"><span class="c"># track progress</span>
+<span class="k">def</span> <span class="f">progress</span>(user):
+    streak = user.<span class="f">streak</span>()
+    <span class="k">if</span> streak &gt; <span class="n">7</span>:
+        <span class="k">return</span> <span class="s">"on fire"</span>
+    <span class="k">return</span> <span class="s">"keep going"</span>
+
+<span class="k">class</span> <span class="f">Student</span>:
+    <span class="k">def</span> <span class="f">learn</span>(self):
+        self.skills += <span class="n">1</span></pre>
+          </div>
+          <div class="base"></div>
+        </div>
+
+        <div class="tile js">&lt;/&gt;</div>
+        <div class="tile java">Jv</div>
+        <div class="tile py">Py</div>
+        <div class="tile cs">C#</div>
+
+        <div class="badge-rank">
+          <div class="disc"><span>Rank</span><b>#1</b></div>
+          <div class="ribbons"><i></i><i></i></div>
+        </div>
+
+        <svg class="trophy" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#fcd34d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3" fill="rgba(252,211,77,.15)"/>
+        </svg>
+
+        <div class="cert"><i></i><span><b></b><b></b></span></div>
+
+        <svg class="wire" viewBox="0 0 64 64" fill="none" stroke="rgba(120,160,255,.55)" stroke-width="1">
+          <polygon points="32,6 54,19 54,45 32,58 10,45 10,19"/>
+          <path d="M32 6 L32 32 L54 45 M32 32 L10 45 M32 32 L54 19"/>
+          <circle cx="32" cy="6" r="2" fill="#8ec5ff"/><circle cx="54" cy="45" r="2" fill="#8ec5ff"/><circle cx="10" cy="45" r="2" fill="#8ec5ff"/><circle cx="32" cy="58" r="2" fill="#a5f3d0"/>
+        </svg>
+      </div>
+
+      <div class="tagline"><span class="sp" aria-hidden="true">✦</span> Learn Beyond Limits.</div>
+    </section>
+
+    <section class="sign" aria-label="Sign in">
+      <div class="form">
+        <h2 class="welcome" id="welcomeTitle">Welcome Back</h2>
+        <p class="form-sub" id="welcomeSub">Sign in to continue your learning journey.</p>
+
+        <form id="authForm" novalidate method="post" action="/login">
+          <div class="field field-name">
+            <label for="name">Full name</label>
+            <div class="control">
+              <span class="lead" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg></span>
+              <input id="name" name="name" type="text" autocomplete="name" aria-describedby="nameErr" aria-required="true" maxlength="80" placeholder="Rohan Sharma">
+            </div>
+            <div class="err" id="nameErr" role="alert">Please enter your name.</div>
+          </div>
+
+          <div class="field">
+            <label for="email">Email address</label>
+            <div class="control">
+              <span class="lead" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg></span>
+              <input id="email" name="email" type="email" autocomplete="email" aria-describedby="emailErr" aria-required="true" maxlength="254" placeholder="enter your college email (e.g., rohan@college.edu)">
+            </div>
+            <div class="err" id="emailErr" role="alert">Enter a valid email address.</div>
+          </div>
+
+          <div class="field">
+            <label for="password">Password</label>
+            <div class="control">
+              <span class="lead" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+              <input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="pwErr" aria-required="true" maxlength="128" placeholder="••••••••••••">
+              <button class="eye" id="togglePw" type="button" aria-label="Show password" aria-pressed="false">
+                <svg id="eyeOpen" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg id="eyeClosed" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M3 3l18 18"/><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3 3.8M6.6 6.6C3.9 8.5 2 12 2 12s3.5 7 10 7a11 11 0 0 0 5.4-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </div>
+            <div class="err" id="pwErr" role="alert">Password must be at least 6 characters.</div>
+          </div>
+
+          <div class="row signin-only">
+            <label class="remember"><input type="checkbox" id="remember" checked> Remember me</label>
+            <button class="forgot" id="forgot" type="button">Forgot password?</button>
+          </div>
+
+          <button class="btn btn-primary" id="submitBtn" type="submit">
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="label" id="submitLabel">Sign In</span>
+            <svg class="arrow" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+        </form>
+
+        <div class="divider">OR CONTINUE WITH</div>
+
+        <button class="btn btn-google" id="googleBtn" type="button">
+          <svg width="17" height="17" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+            <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+            <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+            <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.5l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+          </svg>
+          Continue with Google
+        </button>
+
+        <p class="switch"><span id="switchText">New to EduNexa?</span> <a href="#register" id="switchLink">Create an account.</a></p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="resetDlg" aria-labelledby="resetTitle">
+  <div class="dlg">
+    <h3 id="resetTitle">Reset your password</h3>
+    <p>Enter the email you signed up with and we'll send you a reset link.</p>
+    <div class="control">
+      <span class="lead" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg></span>
+      <input id="resetEmail" type="email" autocomplete="email" aria-label="Email" maxlength="254" placeholder="you@college.edu">
+    </div>
+    <div class="err" id="resetErr" role="alert">Enter a valid email first.</div>
+    <div class="actions">
+      <button class="btn btn-ghost" id="resetCancel" type="button">Cancel</button>
+      <button class="btn btn-primary" id="resetSend" type="button">Send link</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  var form = document.getElementById('authForm');
+  var shell = document.getElementById('shell');
+  var email = document.getElementById('email');
+  var password = document.getElementById('password');
+  var nameInput = document.getElementById('name');
+  var submitBtn = document.getElementById('submitBtn');
+  var submitLabel = document.getElementById('submitLabel');
+  var toast = document.getElementById('toast');
+  var registerMode = /^\/(register|signup|sign-up)\/?$/.test(location.pathname) || /(^|[?&])mode=register(&|$)/.test(location.search) || location.hash === '#register';
+  var toastTimer = null;
+  var labelTimer = null;
+  var submitting = false;
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove('show'); toast.textContent = ''; }, 3200);
+  }
+
+  function setMode(register) {
+    registerMode = register;
+    shell.classList.toggle('mode-register', register);
+    document.getElementById('welcomeTitle').textContent = register ? 'Create your account' : 'Welcome Back';
+    document.getElementById('welcomeSub').textContent = register ? 'Start your journey with EduNexa.' : 'Sign in to continue your learning journey.';
+    submitLabel.textContent = register ? 'Create account' : 'Sign In';
+    document.getElementById('switchText').textContent = register ? 'Already have an account?' : 'New to EduNexa?';
+    document.getElementById('switchLink').textContent = register ? 'Sign in.' : 'Create an account.';
+    password.setAttribute('autocomplete', register ? 'new-password' : 'current-password');
+    document.title = register ? 'Create account - EduNexa' : 'Sign in - EduNexa';
+    document.querySelector('.sign').setAttribute('aria-label', register ? 'Create account' : 'Sign in');
+    document.getElementById('switchLink').href = register ? '/login' : '/register';
+  }
+
+  document.getElementById('switchLink').addEventListener('click', function (e) {
+    e.preventDefault();
+    if (submitting) return;
+    setMode(!registerMode);
+    (registerMode ? nameInput : email).focus();
+  });
+
+  var eye = document.getElementById('togglePw');
+  eye.addEventListener('click', function () {
+    var show = password.type === 'password';
+    password.type = show ? 'text' : 'password';
+    eye.setAttribute('aria-pressed', String(show));
+    eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    document.getElementById('eyeOpen').style.display = show ? 'none' : 'block';
+    document.getElementById('eyeClosed').style.display = show ? 'block' : 'none';
+    password.focus();
+  });
+
+  var remember = document.getElementById('remember');
+  try {
+    var saved = localStorage.getItem('edunexa:email');
+    if (saved) { email.value = saved; }
+  } catch (err) {}
+
+  function markInvalid(input, errId, bad) {
+    input.classList.toggle('invalid', bad);
+    document.getElementById(errId).classList.toggle('show', bad);
+    input.setAttribute('aria-invalid', String(bad));
+    return !bad;
+  }
+
+  function validEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v); }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (submitting) return;
+    var mode = registerMode;
+    var emailValue = email.value.trim();
+    var okEmail = markInvalid(email, 'emailErr', !validEmail(emailValue));
+    var okPw = markInvalid(password, 'pwErr', password.value.length < 6 || !password.value.trim());
+    var okName = true;
+    if (mode) okName = markInvalid(nameInput, 'nameErr', nameInput.value.trim().length < 2);
+    if (!(okEmail && okPw && okName)) {
+      (!okEmail ? email : !okPw ? password : nameInput).focus();
+      return;
+    }
+
+    submitting = true;
+    submitBtn.setAttribute('aria-disabled', 'true');
+    submitBtn.setAttribute('aria-busy', 'true');
+    submitBtn.setAttribute('aria-label', mode ? 'Creating account' : 'Signing in');
+    submitBtn.classList.add('loading');
+    [email, password, nameInput].forEach(function (i) { i.readOnly = true; });
+    setTimeout(function () {
+      submitBtn.classList.remove('loading');
+      submitBtn.removeAttribute('aria-disabled');
+      submitBtn.removeAttribute('aria-busy');
+      submitBtn.removeAttribute('aria-label');
+      submitting = false;
+      [email, password, nameInput].forEach(function (i) { i.readOnly = false; });
+      var savedOk = true;
+      try {
+        if (!mode) {
+          if (remember.checked) localStorage.setItem('edunexa:email', emailValue);
+          else localStorage.removeItem('edunexa:email');
+        }
+        var session = JSON.stringify({ email: emailValue, at: Date.now() });
+        if (remember.checked) localStorage.setItem('edunexa:session', session);
+        else sessionStorage.setItem('edunexa:session', session);
+      } catch (err) { savedOk = false; }
+      var first = emailValue.split('@')[0];
+      if (first.length > 24) first = first.slice(0, 24) + '…';
+      showToast((mode ? 'Account created. Welcome to EduNexa!' : 'Signed in. Welcome back, ' + first + '!') + (savedOk ? '' : ' (could not save in this browser)'));
+      submitLabel.textContent = mode ? 'Account created' : 'Signed in';
+      clearTimeout(labelTimer);
+      labelTimer = setTimeout(function () { submitLabel.textContent = mode ? 'Create account' : 'Sign In'; }, 2200);
+    }, 900);
+  });
+
+  [email, password, nameInput].forEach(function (input) {
+    input.addEventListener('input', function () {
+      input.classList.remove('invalid');
+      input.setAttribute('aria-invalid', 'false');
+      var err = input.id === 'email' ? 'emailErr' : input.id === 'password' ? 'pwErr' : 'nameErr';
+      document.getElementById(err).classList.remove('show');
+    });
+  });
+
+  var dlg = document.getElementById('resetDlg');
+  var resetEmail = document.getElementById('resetEmail');
+  var resetErr = document.getElementById('resetErr');
+  document.getElementById('forgot').addEventListener('click', function () {
+    resetEmail.value = email.value.trim();
+    resetErr.classList.remove('show');
+    if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+    resetEmail.focus();
+  });
+  document.getElementById('resetCancel').addEventListener('click', function () { dlg.close(); });
+  dlg.addEventListener('close', function () { document.getElementById('forgot').focus(); });
+  resetEmail.addEventListener('input', function () {
+    resetErr.classList.remove('show');
+    resetEmail.setAttribute('aria-invalid', 'false');
+  });
+  document.getElementById('resetSend').addEventListener('click', function () {
+    var v = resetEmail.value.trim();
+    var bad = !validEmail(v);
+    resetErr.classList.toggle('show', bad);
+    resetEmail.setAttribute('aria-invalid', String(bad));
+    if (bad) { resetEmail.focus(); return; }
+    dlg.close();
+    showToast('Reset link sent to ' + v);
+  });
+
+  document.getElementById('googleBtn').addEventListener('click', function () {
+    showToast('Google sign-in is a demo in this build.');
+  });
+
+  document.getElementById('resetEmail').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); document.getElementById('resetSend').click(); }
+  });
+
+  setMode(registerMode);
+})();
+</script>
+</body>
+</html>
