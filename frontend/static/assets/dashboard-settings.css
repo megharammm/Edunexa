@@ -1,0 +1,221 @@
+/* Dashboard settings page.
+   Tokens come from monday-theme.css; shell layout from dashboard-shell.css;
+   density follows dashboard-courses.css (compact by default).
+   No hover chrome swaps beyond link underline. */
+
+/* ── Layout ─────────────────────────────────────────── */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+/* ── Section nav ────────────────────────────────────── */
+.settings-nav {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav-link {
+  padding: 8px 12px;
+  border-radius: var(--r-lg);
+  font-size: 13px;
+  color: var(--body);
+}
+
+.settings-nav-link:hover { text-decoration: underline; }
+
+.settings-nav-link.active {
+  background: var(--chip-mist);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+/* ── Panels ─────────────────────────────────────────── */
+.settings-panels {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.settings-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
+  padding: 16px 18px;
+  scroll-margin-top: 90px;
+}
+
+.settings-card h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+/* ── Rows ───────────────────────────────────────────── */
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+
+/* Only rows after the first get a divider, so the first row sits clean under h2. */
+.settings-row + .settings-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.settings-row b,
+.toggle-copy b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-row small,
+.toggle-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--body);
+}
+
+/* Row fields stay compact and right-aligned. */
+.settings-row .control,
+.settings-row input[readonly] {
+  width: min(280px, 50%);
+  height: 36px;
+  font-size: 13px;
+}
+
+.settings-row .control input {
+  width: 100%;
+  height: 36px;
+  font-size: 13px;
+}
+
+/* Readonly values are quiet: no focus chrome, soft canvas fill. */
+.settings-row input[readonly] {
+  background: var(--canvas-soft);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  padding: 0 12px;
+  color: var(--body);
+  cursor: default;
+}
+
+.select {
+  height: 36px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0 36px 0 14px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* ── Toggle rows ───────────────────────────────────── */
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--hairline);
+  cursor: pointer;
+}
+
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 38px;
+  height: 22px;
+  flex: none;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--hairline);
+  position: relative;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--on-primary);
+  transition: transform .15s;
+}
+
+.switch:checked { background: var(--primary); }
+.switch:checked::after { transform: translateX(16px); }
+.switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* ── Danger zone ──────────────────────────────────── */
+.danger-zone { border-color: var(--status-stuck); }
+
+.btn-danger {
+  background: var(--status-stuck);
+  color: var(--ink);
+  border: 0;
+  border-radius: var(--r-pill);
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.settings-hint { margin-top: 8px; }
+
+/* ── Toast (shared with dashboard-courses.css) ────── */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translate(-50%, 12px);
+  opacity: 0;
+  pointer-events: none;
+  background: var(--surface-ink);
+  color: var(--on-ink);
+  padding: 10px 16px;
+  border-radius: var(--r-lg);
+  font-size: 12.5px;
+  box-shadow: var(--shadow-md);
+  transition: .2s;
+  z-index: 60;
+  max-width: min(90vw, 420px);
+}
+
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ── Responsive ───────────────────────────────────── */
+@media (max-width: 960px) {
+  .settings-layout { grid-template-columns: 1fr; }
+
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .settings-nav-link { white-space: nowrap; }
+}
+
+@media (max-width: 640px) {
+  .settings-row { flex-wrap: wrap; }
+
+  .settings-row .control,
+  .settings-row input,
+  .settings-row input[readonly],
+  .settings-row .select { width: 100%; }
+}

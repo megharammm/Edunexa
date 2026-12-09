@@ -1,0 +1,46 @@
+/* SpotlightCard (React Bits, JS-CSS variant) - vanilla port for EduNexa.
+   Pair with motion/spotlight-card.js. The card keeps its own layout and skin;
+   this only adds positioning plus two light layers driven by --spot-x,
+   --spot-y and --spot-a. Colours come from monday-theme.css tokens:
+   --spot-color defaults to --primary. No motion under prefers-reduced-motion. */
+
+.spotlight-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.spotlight-card::before,
+.spotlight-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Soft fill under the content. */
+.spotlight-card::before {
+  z-index: -1;
+  background: radial-gradient(
+    circle var(--spot-r, 260px) at var(--spot-x, 50%) var(--spot-y, 50%),
+    var(--spot-color, var(--primary)) 0%,
+    transparent 68%
+  );
+  opacity: calc(var(--spot-a, 0) * 0.14);
+}
+
+/* Edge light: a tighter copy of the gradient clipped to a 1px inner ring. */
+.spotlight-card::after {
+  z-index: 1;
+  padding: 1px;
+  background: radial-gradient(
+    circle calc(var(--spot-r, 260px) * 0.7) at var(--spot-x, 50%) var(--spot-y, 50%),
+    var(--spot-color, var(--primary)) 0%,
+    transparent 70%
+  );
+  opacity: calc(var(--spot-a, 0) * 0.5);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}

@@ -1,0 +1,98 @@
+/* StarBorder (React Bits, JS-CSS variant) - vanilla port for EduNexa.
+   The JS measures the host outline into --star-path; a twinkling star and its
+   stardust trail ride it with offset-path while a hairline ring traces the
+   border. Colors are rgba() of --star-rgb, resolved from --primary (or
+   data-star-color), so only monday tokens are used. */
+.star-border {
+  --star-speed: 6s;
+  --star-rgb: 97, 97, 255; /* --primary (#6161ff) */
+}
+
+.star-border__fx {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.star-border__ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(var(--star-rgb), .14);
+}
+
+.star-border__star,
+.star-border__trail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  offset-path: var(--star-path);
+  offset-anchor: center;
+  offset-rotate: auto;
+  border-radius: 2px;
+  background: rgba(var(--star-rgb), .95);
+  animation: star-border-travel var(--star-speed) linear infinite;
+}
+
+@supports (offset-path: path("M0 0 L1 1")) {
+  .star-border--ready .star-border__star,
+  .star-border--ready .star-border__trail {
+    display: block;
+  }
+}
+
+.star-border__star {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  offset-rotate: 0deg;
+  box-shadow: 0 0 5px 1px rgba(var(--star-rgb), .8), 0 0 16px 5px rgba(var(--star-rgb), .3);
+  animation: star-border-travel var(--star-speed) linear infinite,
+    star-border-twinkle 1.8s ease-in-out infinite;
+}
+
+.star-border__star::before,
+.star-border__star::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: rgba(var(--star-rgb), .75);
+  transform: translate(-50%, -50%);
+}
+
+.star-border__star::before { width: 13px; height: 1px; }
+.star-border__star::after { width: 1px; height: 13px; }
+
+.star-border__trail {
+  width: calc(12px - var(--i) * 2px);
+  height: 2px;
+  opacity: calc(.5 - var(--i) * .08);
+  filter: blur(.4px);
+  animation-delay: calc(var(--star-speed) * var(--i) * .008);
+}
+
+@keyframes star-border-travel {
+  from { offset-distance: 0%; }
+  to { offset-distance: 100%; }
+}
+
+@keyframes star-border-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .star-border__star,
+  .star-border__trail {
+    display: none !important;
+    animation: none;
+  }
+
+  .star-border__ring {
+    box-shadow: inset 0 0 0 1px rgba(var(--star-rgb), .3);
+  }
+}

@@ -1,0 +1,86 @@
+/* Dashboard shell for EduNexa.
+   Spec: docs/design/monday.design.md (monday.com-inspired).
+   Scope: page layout, sidebar and topbar chrome. Course cards, chips,
+   toolbar, progress and toast live in dashboard-courses.css.
+   Tokens only from monday-theme.css; no new colors, no hover chrome swaps. */
+
+/* ── Page layout ─────────────────────────────────────── */
+.dash-layout{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+.main{display:flex;flex-direction:column;min-width:0}
+
+/* ── Sidebar ─────────────────────────────────────────── */
+.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;display:flex;flex-direction:column;padding:14px 10px;background:var(--surface);border-right:1px solid var(--hairline)}
+
+.side-brand{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px 16px}
+.side-brand a{display:inline-flex;align-items:center;flex:none}
+.side-brand .logo-lockup{--logo-h:28px}
+
+.side-nav{display:flex;flex-direction:column;gap:4px}
+
+.side-link{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:var(--r-lg);color:var(--ink);font-size:13px;line-height:1.4;white-space:nowrap}
+.side-link svg{flex:none;width:16px;height:16px}
+.side-link.active{background:var(--chip-mist);color:var(--primary);font-weight:500;box-shadow:inset 3px 0 0 var(--primary)}
+
+.side-foot{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-top:12px}
+
+.pro-card{display:flex;align-items:center;gap:8px;padding:10px;background:var(--pastel-pink);border-radius:var(--r-xl)}
+.pro-card .pro-logo{flex:none}
+.pro-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pro-card b{font-size:12px;font-weight:600}
+.pro-card small{font-size:10.5px;color:var(--body)}
+
+.student-badge{background:var(--pastel-lavender);border:0;color:var(--ink);font-size:10px;padding:2px 7px}
+
+/* ── Topbar ─────────────────────────────────────────── */
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;background:rgba(255,255,255,.94);border-bottom:1px solid var(--hairline);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+
+.page-head{min-width:0}
+.page-head h1{font-size:clamp(20px,1.7vw,24px);line-height:1.2}
+.page-head h1{margin:0}
+.page-sub{color:var(--body);margin:4px 0 0}
+.dotsep{color:var(--hairline-soft);margin:0 4px}
+
+.topbar-tools{display:flex;align-items:center;gap:12px}
+
+.global-search{width:clamp(200px,24vw,300px)}
+.global-search input{height:36px;font-size:13px}
+
+.icon-btn{width:34px;height:34px;flex:none;display:grid;place-items:center;padding:0;background:transparent;color:var(--ink);border:1px solid var(--hairline);border-radius:var(--r-full);cursor:pointer}
+
+/* ── User menu ──────────────────────────────────────── */
+.user-menu{position:relative}
+
+.user-btn{display:flex;align-items:center;gap:8px;padding:4px;background:transparent;border:0;border-radius:var(--r-full);color:inherit;font:inherit;cursor:pointer}
+
+.avatar{width:30px;height:30px;flex:none;display:grid;place-items:center;border-radius:var(--r-full);background:var(--pastel-lavender);color:var(--ink);font-size:12px;font-weight:600}
+
+.user-meta{text-align:left;line-height:1.2}
+.user-meta b{display:block;font-size:12px;font-weight:600}
+.user-meta small{display:block;font-size:10.5px;color:var(--mute)}
+
+.user-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:40;width:180px;padding:6px;background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-xl);box-shadow:var(--shadow-md)}
+.user-pop[hidden]{display:none}
+.user-pop-link{display:block;padding:8px 10px;border-radius:var(--r-lg);font-size:13px;color:var(--ink)}
+.user-pop-link:hover{text-decoration:underline}
+
+/* ── Content ────────────────────────────────────────── */
+.content{width:100%;max-width:1200px;margin:0 auto;padding:20px}
+
+/* ── Responsive ─────────────────────────────────────── */
+@media (max-width:959px){
+  .dash-layout{grid-template-columns:minmax(0,1fr)}
+  .sidebar{position:static;height:auto;min-width:0;overflow:visible;padding:10px 16px;border-right:0;border-bottom:1px solid var(--hairline)}
+  .side-brand{padding:4px 4px 10px}
+  .main{min-width:0}
+  .side-nav{flex-direction:row;overflow-x:auto;gap:4px;max-width:100%}
+  .side-link{flex:none;white-space:nowrap}
+  .side-foot{display:none}
+}
+
+@media (max-width:640px){
+  .topbar{flex-wrap:wrap;padding:12px 16px}
+  .topbar-tools{flex-wrap:wrap}
+  .global-search{width:100%;order:3}
+  .content{padding:16px}
+  .user-meta{display:none}
+}

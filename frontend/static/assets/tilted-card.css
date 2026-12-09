@@ -1,0 +1,17 @@
+/* TiltedCard (React Bits, JS-CSS variant) - vanilla port for EduNexa.
+   Only the tilt choreography is used; colours come from the monday theme. */
+[data-tilt] {
+  transform-style: preserve-3d;
+  transition: transform .28s ease-out, box-shadow .28s ease-out;
+  will-change: transform;
+}
+[data-tilt].is-tilting {
+  transition: none;
+}
+[data-tilt]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+@media (hover: none), (prefers-reduced-motion: reduce) {
+  [data-tilt] { transform: none !important; }
+}
