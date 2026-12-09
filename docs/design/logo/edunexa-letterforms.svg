@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="5200" height="2100" viewBox="0 0 5200 2100">
+  <title>EduNexa - logo letterforms (black on white)</title>
+  <desc>E D U N X A O geometric monoline alphabet and the EDUNEXA wordmark, black on white. Cap height 700, stroke 92.</desc>
+  <rect id="background" x="0" y="0" width="5200" height="2100" fill="#FFFFFF"/>
+
+  <g id="alphabet-row">
+    <g id="cap-E-0" transform="translate(129.9,1000)"><path d="M0,-700 H92 V0 H0 Z M0,-700 H600 V-608 H0 Z M0,-396 H520 V-304 H0 Z M0,-92 H600 V0 H0 Z" fill="#000000"/></g>
+    <g id="cap-D-1" transform="translate(793.9,1000)"><path d="M0,0 L0,-700 H330 A330,350 0 0 1 330,0 Z M92,-608 H330 A238,258 0 0 1 330,-92 H92 Z" fill="#000000" fill-rule="evenodd"/></g>
+    <g id="cap-U-2" transform="translate(1517.9,1000)"><path d="M0,-700 V-330 A284,284 0 0 0 660,-330 V-700 H568 V-330 A192,192 0 0 1 92,-330 V-700 Z" fill="#000000"/></g>
+    <g id="cap-N-3" transform="translate(2241.9,1000)"><path d="M0,-700 H92 V0 H0 Z M548,-700 H640 V0 H548 Z M0,-700 L92,-700 L640,0 L548,0 Z" fill="#000000"/></g>
+    <g id="cap-X-4" transform="translate(2945.91,1000)"><path d="M94.57,-700 L616.19,-28.21 L579.86,0 L521.62,0 L0,-671.79 L36.33,-700 Z M616.19,-671.79 L94.57,0 L36.33,0 L0,-28.21 L521.62,-700 L579.86,-700 Z" fill="#000000"/></g>
+    <g id="cap-A-5" transform="translate(3626.1,1000)"><path d="M0,0 L340,-700 L680,0 L577.72,0 L340,-489.43 L102.28,0 Z M260.62,-326 L419.38,-326 L464.06,-234 L215.94,-234 Z" fill="#000000"/></g>
+    <g id="cap-O-6" transform="translate(4370.09,1000)"><path d="M350,-700 A350,350 0 1 1 350,0 A350,350 0 1 1 350,-700 Z M350,-608 A258,258 0 1 0 350,-92 A258,258 0 1 0 350,-608 Z" fill="#000000" fill-rule="evenodd"/></g>
+  </g>
+
+  <g id="wordmark">
+    <g id="wm-E-0" transform="translate(203.9,1880)"><path d="M0,-700 H92 V0 H0 Z M0,-700 H600 V-608 H0 Z M0,-396 H520 V-304 H0 Z M0,-92 H600 V0 H0 Z" fill="#000000"/></g>
+    <g id="wm-D-1" transform="translate(859.9,1880)"><path d="M0,0 L0,-700 H330 A330,350 0 0 1 330,0 Z M92,-608 H330 A238,258 0 0 1 330,-92 H92 Z" fill="#000000" fill-rule="evenodd"/></g>
+    <g id="wm-U-2" transform="translate(1575.9,1880)"><path d="M0,-700 V-330 A284,284 0 0 0 660,-330 V-700 H568 V-330 A192,192 0 0 1 92,-330 V-700 Z" fill="#000000"/></g>
+    <g id="wm-N-3" transform="translate(2291.9,1880)"><path d="M0,-700 H92 V0 H0 Z M548,-700 H640 V0 H548 Z M0,-700 L92,-700 L640,0 L548,0 Z" fill="#000000"/></g>
+    <g id="wm-E-4" transform="translate(2987.91,1880)"><path d="M0,-700 H92 V0 H0 Z M0,-700 H600 V-608 H0 Z M0,-396 H520 V-304 H0 Z M0,-92 H600 V0 H0 Z" fill="#000000"/></g>
+    <g id="wm-X-5" transform="translate(3643.91,1880)"><path d="M94.57,-700 L616.19,-28.21 L579.86,0 L521.62,0 L0,-671.79 L36.33,-700 Z M616.19,-671.79 L94.57,0 L36.33,0 L0,-28.21 L521.62,-700 L579.86,-700 Z" fill="#000000"/></g>
+    <g id="wm-A-6" transform="translate(4316.09,1880)"><path d="M0,0 L340,-700 L680,0 L577.72,0 L340,-489.43 L102.28,0 Z M260.62,-326 L419.38,-326 L464.06,-234 L215.94,-234 Z" fill="#000000"/></g>
+  </g>
+</svg>
