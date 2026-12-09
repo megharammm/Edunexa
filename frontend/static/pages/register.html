@@ -332,7 +332,8 @@ body{margin:0;background:#fff;font-family:var(--font);color:var(--ink);-webkit-f
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script>
+<script type="module">
+import { supabase } from "/assets/supabase-client.js";
 (function () {
   var form = document.getElementById('regForm');
   var submitBtn = document.getElementById('submitBtn');
@@ -390,46 +391,105 @@ body{margin:0;background:#fff;font-family:var(--font);color:var(--ink);-webkit-f
     });
   });
 
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    if (submitting) return;
-    var v = {};
-    Object.keys(fields).forEach(function (k) { v[k] = fields[k].input.value.trim(); });
-    var ok = true;
-    ok = mark(fields.name.input, 'nameErr', v.name.length < 2) && ok;
-    ok = mark(fields.email.input, 'emailErr', !validEmail(v.email)) && ok;
-    ok = mark(fields.mobile.input, 'mobileErr', !validMobile(v.mobile)) && ok;
-    ok = mark(fields.college.input, 'collegeErr', v.college.length < 2) && ok;
-    ok = mark(fields.degree.input, 'degreeErr', v.degree.length < 2) && ok;
-    ok = mark(fields.password.input, 'pwErr', v.password.length < 6) && ok;
-    ok = mark(fields.confirm.input, 'confirmErr', v.confirm !== v.password || !v.confirm) && ok;
-    var termsOk = terms.checked;
-    document.getElementById('termsErr').classList.toggle('show', !termsOk);
-    if (!ok || !termsOk) {
-      var first = document.querySelector('.control input.invalid') || (!termsOk ? terms : null);
-      if (first) first.focus();
-      return;
+form.addEventListener('submit', async function (e) {
+  e.preventDefault();
+
+  if (submitting) return;
+
+  var v = {};
+  Object.keys(fields).forEach(function (k) {
+    v[k] = fields[k].input.value.trim();
+  });
+
+  var ok = true;
+
+  ok = mark(fields.name.input, 'nameErr', v.name.length < 2) && ok;
+  ok = mark(fields.email.input, 'emailErr', !validEmail(v.email)) && ok;
+  ok = mark(fields.mobile.input, 'mobileErr', !validMobile(v.mobile)) && ok;
+  ok = mark(fields.college.input, 'collegeErr', v.college.length < 2) && ok;
+  ok = mark(fields.degree.input, 'degreeErr', v.degree.length < 2) && ok;
+  ok = mark(fields.password.input, 'pwErr', v.password.length < 6) && ok;
+  ok = mark(fields.confirm.input, 'confirmErr',
+    v.confirm !== v.password || !v.confirm) && ok;
+
+  var termsOk = terms.checked;
+  document.getElementById('termsErr').classList.toggle('show', !termsOk);
+
+  if (!ok || !termsOk) {
+    var first = document.querySelector('.control input.invalid') ||
+      (!termsOk ? terms : null);
+    if (first) first.focus();
+    return;
+  }
+
+  submitting = true;
+  submitBtn.classList.add('loading');
+  submitBtn.setAttribute('aria-busy', 'true');
+
+  Object.keys(fields).forEach(function (k) {
+    fields[k].input.readOnly = true;
+  });
+
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email: v.email,
+      password: fields.password.input.value,
+      options: {
+        emailRedirectTo: window.location.origin + '/login',
+        data: {
+          full_name: v.name,
+          mobile: v.mobile,
+          college: v.college,
+          degree: v.degree
+        }
+      }
+    });
+
+    if (error) throw error;
+
+    if (data.session) {
+      showToast('Your EduNexa account has been created successfully!');
+    } else {
+      showToast('Registration successful! Please verify your email.');
     }
 
-    submitting = true;
-    submitBtn.classList.add('loading');
-    submitBtn.setAttribute('aria-busy', 'true');
-    Object.keys(fields).forEach(function (k) { fields[k].input.readOnly = true; });
-    setTimeout(function () {
-      submitting = false;
-      submitBtn.classList.remove('loading');
-      submitBtn.removeAttribute('aria-busy');
-      Object.keys(fields).forEach(function (k) { fields[k].input.readOnly = false; });
-      showToast('Registered. Welcome to EduNexa!');
-      submitLabel.textContent = 'Registered';
-      clearTimeout(labelTimer);
-      labelTimer = setTimeout(function () { submitLabel.textContent = 'Register'; }, 2200);
-    }, 900);
-  });
+    submitLabel.textContent = 'Registered';
 
-  document.getElementById('googleBtn').addEventListener('click', function () {
-    showToast('Google sign-up is a demo in this build.');
-  });
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(function () {
+      submitLabel.textContent = 'Register';
+    }, 3000);
+
+  } catch (error) {
+    console.error('Registration error:', error);
+    showToast(error.message || 'Registration failed. Please try again.');
+
+  } finally {
+    submitting = false;
+    submitBtn.classList.remove('loading');
+    submitBtn.removeAttribute('aria-busy');
+
+    Object.keys(fields).forEach(function (k) {
+      fields[k].input.readOnly = false;
+    });
+  }
+});
+document.getElementById('googleBtn').addEventListener('click', async function () {
+  try {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin + '/login'
+      }
+    });
+
+    if (error) throw error;
+
+  } catch (error) {
+    console.error('Google signup error:', error);
+    showToast(error.message || 'Google sign-up failed.');
+  }
+});
 })();
 </script>
 </body>

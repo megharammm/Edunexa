@@ -301,7 +301,8 @@ dialog::backdrop{background:rgba(9,15,32,.5);-webkit-backdrop-filter:blur(2px);b
   </div>
 </dialog>
 
-<script>
+<script type="module">
+import { supabase } from "/assets/supabase-client.js";
 (function () {
   var form = document.getElementById('authForm');
   var email = document.getElementById('email');
@@ -345,48 +346,76 @@ dialog::backdrop{background:rgba(9,15,32,.5);-webkit-backdrop-filter:blur(2px);b
   }
 
   function validEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v); }
+ 
+form.addEventListener('submit', async function (e) {
+  e.preventDefault();
 
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    if (submitting) return;
-    var emailValue = email.value.trim();
-    var okEmail = markInvalid(email, 'emailErr', !validEmail(emailValue));
-    var okPw = markInvalid(password, 'pwErr', password.value.length < 6 || !password.value.trim());
-    if (!(okEmail && okPw)) {
-      (!okEmail ? email : password).focus();
-      return;
-    }
+  if (submitting) return;
 
-    submitting = true;
-    submitBtn.setAttribute('aria-disabled', 'true');
-    submitBtn.setAttribute('aria-busy', 'true');
-    submitBtn.setAttribute('aria-label', 'Signing in');
-    submitBtn.classList.add('loading');
-    [email, password].forEach(function (i) { i.readOnly = true; });
-    setTimeout(function () {
-      submitBtn.classList.remove('loading');
-      submitBtn.removeAttribute('aria-disabled');
-      submitBtn.removeAttribute('aria-busy');
-      submitBtn.removeAttribute('aria-label');
-      submitting = false;
-      [email, password].forEach(function (i) { i.readOnly = false; });
-      var savedOk = true;
-      try {
-        if (remember.checked) localStorage.setItem('edunexa:email', emailValue);
-        else localStorage.removeItem('edunexa:email');
-        var session = JSON.stringify({ email: emailValue, at: Date.now() });
-        if (remember.checked) localStorage.setItem('edunexa:session', session);
-        else sessionStorage.setItem('edunexa:session', session);
-      } catch (err) { savedOk = false; }
-      var first = emailValue.split('@')[0];
-      if (first.length > 24) first = first.slice(0, 24) + '…';
-      showToast('Signed in. Welcome back, ' + first + '!' + (savedOk ? '' : ' (could not save in this browser)'));
-      submitLabel.textContent = 'Signed in';
-      clearTimeout(labelTimer);
-      labelTimer = setTimeout(function () { submitLabel.textContent = 'Sign In'; }, 2200);
-    }, 900);
+  var emailValue = email.value.trim();
+
+  var okEmail = markInvalid(email, 'emailErr', !validEmail(emailValue));
+  var okPw = markInvalid(
+    password,
+    'pwErr',
+    password.value.length < 6 || !password.value.trim()
+  );
+
+  if (!(okEmail && okPw)) {
+    (!okEmail ? email : password).focus();
+    return;
+  }
+
+  submitting = true;
+  submitBtn.setAttribute('aria-disabled', 'true');
+  submitBtn.setAttribute('aria-busy', 'true');
+  submitBtn.classList.add('loading');
+
+  [email, password].forEach(function (i) {
+    i.readOnly = true;
   });
 
+  try {
+    const { error } = await supabase.auth.signInWithPassword({
+      email: emailValue,
+      password: password.value
+    });
+
+    if (error) throw error;
+
+    if (remember.checked) {
+      localStorage.setItem('edunexa:email', emailValue);
+    } else {
+      localStorage.removeItem('edunexa:email');
+    }
+
+    var first = emailValue.split('@')[0];
+
+    showToast('Signed in successfully. Welcome back, ' + first + '!');
+
+    submitLabel.textContent = 'Signed in';
+
+    clearTimeout(labelTimer);
+
+    labelTimer = setTimeout(function () {
+      submitLabel.textContent = 'Sign In';
+    }, 2200);
+
+  } catch (error) {
+    console.error('Login error:', error);
+    showToast(error.message || 'Unable to sign in. Please try again.');
+
+  } finally {
+    submitting = false;
+    submitBtn.classList.remove('loading');
+    submitBtn.removeAttribute('aria-disabled');
+    submitBtn.removeAttribute('aria-busy');
+
+    [email, password].forEach(function (i) {
+      i.readOnly = false;
+    });
+  }
+});
   [email, password].forEach(function (input) {
     input.addEventListener('input', function () {
       input.classList.remove('invalid');
@@ -421,10 +450,22 @@ dialog::backdrop{background:rgba(9,15,32,.5);-webkit-backdrop-filter:blur(2px);b
     showToast('Reset link sent to ' + v);
   });
 
-  document.getElementById('googleBtn').addEventListener('click', function () {
-    showToast('Google sign-in is a demo in this build.');
-  });
+document.getElementById('googleBtn').addEventListener('click', async function () {
+  try {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin + '/login'
+      }
+    });
 
+    if (error) throw error;
+
+  } catch (error) {
+    console.error('Google login error:', error);
+    showToast(error.message || 'Google sign-in failed.');
+  }
+});
   document.getElementById('resetEmail').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); document.getElementById('resetSend').click(); }
   });
