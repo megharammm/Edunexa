@@ -1,0 +1,113 @@
+/* monday.com-inspired design system for EduNexa.
+   Source spec: docs/design/monday.design.md (getdesign.md, monday.com Inspired).
+   Font note: Poppins is not bundled; Plus Jakarta Sans (local) substitutes,
+   with the negative tracking kept tight per the DESIGN.md substitute guidance. */
+@font-face{font-family:"Plus Jakarta Sans";src:url("/assets/fonts/plus-jakarta-sans.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+
+:root{
+  /* brand & accent */
+  --primary:#6161ff; --primary-pressed:#5555df; --primary-deep:#595ad4; --primary-blue:#0073ea;
+  /* status (illustrative content only) */
+  --status-working:#fdab3d; --status-stuck:#ff7575; --status-live:#ffcc00;
+  --status-marketing:#9d50dd; --status-accent-purple:#9450fd; --status-done:#2a5c4e;
+  /* pastel surfaces */
+  --pastel-lavender:#dbdbff; --pastel-mist:#f0f3ff; --pastel-sky:#92c2f4;
+  --pastel-cyan:#3ac9ff; --pastel-pink:#fcd0f8; --chip-mist:#edf1fc;
+  /* surface & text */
+  --canvas:#ffffff; --canvas-soft:#f0f3ff; --surface:#ffffff; --surface-ink:#323338;
+  --ink:#323338; --ink-soft:#333333; --body:#535768; --mute:#808080;
+  --hairline:#dddfeb; --hairline-soft:#cacbcd;
+  --on-primary:#ffffff; --on-ink:#ffffff; --link:#5034ff; --error:#ff7575;
+  /* radius */
+  --r-xs:3px; --r-sm:4px; --r-md:6px; --r-lg:8px; --r-xl:12px; --r-xxl:16px; --r-xxxl:24px; --r-pill:40px; --r-full:9999px;
+  /* spacing (8px rhythm) */
+  --s-2:2px; --s-4:4px; --s-6:6px; --s-8:8px; --s-12:12px; --s-16:16px; --s-20:20px;
+  --s-24:24px; --s-28:28px; --s-32:32px; --s-40:40px; --s-48:48px; --s-56:56px; --s-72:72px; --s-96:96px;
+  /* elevation */
+  --shadow-md:0 4px 30px rgba(0,0,0,.1);
+  --shadow-blue:0 2px 48px rgba(205,208,223,.4);
+  --font:"Plus Jakarta Sans",Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.3;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+img,svg{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+p{margin:0}
+h1,h2,h3,h4{margin:0;font-weight:600;line-height:1.2;letter-spacing:-.02em}
+::selection{background:var(--pastel-lavender);color:var(--ink)}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+/* type scale */
+.display-xl{font-size:clamp(40px,4.6vw,64px);font-weight:600;line-height:1.1;letter-spacing:-.02em}
+.display-lg{font-size:clamp(36px,4vw,56px);font-weight:600;line-height:1.15;letter-spacing:-.02em}
+.display-md{font-size:clamp(32px,3.4vw,48px);font-weight:500;line-height:1.15;letter-spacing:-.02em}
+.heading-lg{font-size:clamp(26px,2.6vw,36px);font-weight:600;line-height:1.25;letter-spacing:-.02em}
+.heading-md{font-size:clamp(22px,2.1vw,32px);font-weight:500;line-height:1.3;letter-spacing:-.02em}
+.heading-sm{font-size:clamp(19px,1.7vw,24px);font-weight:600;line-height:1.3;letter-spacing:-.02em}
+.subhead{font-size:clamp(16px,1.4vw,20px);font-weight:400;line-height:1.6;letter-spacing:-.01em}
+.body-lg{font-size:18px;font-weight:400;line-height:1.5;letter-spacing:-.01em}
+.body-md{font-size:16px;font-weight:400;line-height:1.4;letter-spacing:-.01em}
+.body-sm{font-size:14px;font-weight:400;line-height:1.4;letter-spacing:-.01em}
+.caption{font-size:13px;font-weight:300;line-height:1.4;letter-spacing:-.01em}
+.micro{font-size:12px;font-weight:300;line-height:1.2;letter-spacing:-.01em}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:var(--r-pill);padding:10px 20px;font:inherit;font-size:16px;font-weight:400;line-height:1.3;letter-spacing:-.01em;cursor:pointer;text-decoration:none;transition:background .12s ease,box-shadow .12s ease,transform .12s ease;white-space:nowrap}
+.btn svg{flex:none}
+.btn-primary{background:var(--primary);color:var(--on-primary)}
+.btn-primary:active{background:var(--primary-pressed);transform:translateY(1px)}
+.btn-outline{background:transparent;color:var(--primary);border:1px solid var(--primary)}
+.btn-chip{background:var(--surface);color:var(--ink);border:1px solid var(--hairline);border-radius:var(--r-md);padding:8px;font-size:14px}
+.btn-sm{padding:6px 14px;font-size:14px}
+.btn-lg{padding:12px 24px}
+.btn-block{width:100%}
+
+/* cards */
+.card{background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-xxxl);padding:var(--s-24)}
+.card-elevated{box-shadow:var(--shadow-blue);border-color:transparent}
+.card-pastel{background:var(--pastel-mist);border:0}
+.card-ink{background:var(--surface-ink);color:var(--on-ink);border:0}
+
+/* badges & status */
+.badge{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--hairline-soft);border-radius:var(--r-md);padding:4px 8px;font-size:14px;line-height:1.4;color:var(--ink-soft);background:transparent;white-space:nowrap}
+.status{display:inline-flex;align-items:center;gap:6px;border-radius:var(--r-sm);padding:4px 8px;font-size:12px;font-weight:500;line-height:1.3;color:#fff;white-space:nowrap}
+.status-done{background:var(--status-done)}
+.status-working{background:var(--status-working);color:var(--ink)}
+.status-stuck{background:var(--status-stuck);color:var(--ink)}
+.status-live{background:var(--status-live);color:var(--ink)}
+.status-marketing{background:var(--status-marketing)}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+
+/* forms */
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.field label{font-size:13px;font-weight:500;color:var(--ink)}
+.control{position:relative}
+.control input{width:100%;height:48px;border:1px solid var(--hairline-soft);border-radius:var(--r-lg);background:var(--surface);padding:0 16px;font:inherit;font-size:16px;color:var(--ink);outline:none;transition:border-color .12s,box-shadow .12s}
+.control input::placeholder{color:var(--mute)}
+.control input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(97,97,255,.16)}
+.control input.invalid{border-color:var(--error);box-shadow:0 0 0 3px rgba(255,117,117,.18)}
+.err{display:none;font-size:12px;color:var(--error);font-weight:500}
+.err.show{display:block}
+
+/* misc */
+.divider{display:flex;align-items:center;gap:14px;color:var(--mute);font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase}
+.divider::before,.divider::after{content:"";height:1px;flex:1;background:var(--hairline)}
+.hairline-t{border-top:1px solid var(--hairline)}
+
+/* official logo lockup: object mark left, wordmark right.
+   The wordmark SVG is mostly transparent canvas, so its visible glyph area is
+   cropped with clip-path + negative margins (the SVG files are never edited). */
+.logo-lockup{--logo-h:40px;display:inline-flex;align-items:center;gap:calc(var(--logo-h) * .18);pointer-events:none;flex:none}
+.logo-lockup img{flex:none;max-width:none}
+.logo-lockup .logo-mark{height:var(--logo-h);width:auto;display:block}
+.logo-lockup .logo-word{height:calc(var(--logo-h) * 2.4);width:auto;display:block;clip-path:inset(29% 19.083% 35.5% 19.667%);
+  margin:calc(var(--logo-h) * -.696) calc(var(--logo-h) * -1.374) calc(var(--logo-h) * -.852) calc(var(--logo-h) * -1.416)}
+/* scale the whole lockup down on small screens instead of hiding the wordmark;
+   every part is sized from --logo-h, so proportions stay exact. */
+@media (max-width:720px){.logo-lockup{--logo-h:34px}}
+@media (max-width:480px){.logo-lockup{--logo-h:30px}}
+@media (max-width:380px){.logo-lockup{--logo-h:28px}}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}

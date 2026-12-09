@@ -16,15 +16,23 @@ provided reference image (`pages/edu-home.html`, self-contained HTML + CSS).
 - Panel: #fff, radius 22px, shadow `0 40px 100px rgba(2,6,20,.5)`.
 - Ink `#0f172a`, muted `#5b6478`, hairline `#e8ebf2`.
 - Brand gradient: `linear-gradient(92deg,#2f6bff 0%,#4f7dff 45%,#34d399 100%)`
-  (headline highlight, primary CTA, header "Get Started", logo stroke).
+  (headline highlight, primary CTA, header "Get Started").
 - Dark cards: arena `#0e1626` with inner tiles `#17233a` / border `#22314e`;
   CTA card gradient `#0b1c44 -> #16367d -> #1f4fa0`.
 
+## Logo lockup
+- Official lockup: object mark left, wordmark right (`logo-obj-black.svg` +
+  `blacktext-transparentbg.svg`), with the gap derived from the logo height.
+- The wordmark SVG carries transparent canvas around the glyphs; it is cropped
+  with CSS (`clip-path` + negative margins), never by editing the SVG.
+- The full lockup is always shown - the wordmark is never hidden at any width.
+
 ## Layout (measured at 1440 x 900)
-- Centered frame: 1120 px wide at x=160, top margin 48, total document 1408 px.
-- Header 74 px; hero 460 px (two columns, copy + illustration); tracks area 615 px
-  (left: heading + 3 cards; right 352 px column: arena card 403 px + CTA card 123 px);
-  community row full width.
+- Centered frame: 1120 px wide at x=160, top margin 48.
+- Header: logo lockup on the left, nav links and "Get Started" on the right; the
+  "Learn Beyond Limits." tagline is gone. Hero 460 px (two columns, copy +
+  illustration); tracks area 615 px (left: heading + 3 cards; right 352 px column:
+  arena card 403 px + CTA card 123 px).
 - Hero illustration is code-drawn: laptop with a dark code screen, floating language
   tiles (Py / Java / C++ / </>), badges (Rank #1, Problem Solver, 100% Verified
   Certificate), a trophy SVG, hex shapes and sparkles over a blue radial glow.
@@ -33,16 +41,23 @@ provided reference image (`pages/edu-home.html`, self-contained HTML + CSS).
   "View Syllabus ->".
 - Arena: inner competition tiles with LIVE NOW (red) / REGISTRATION OPEN (green) pills,
   stats rows, and a two-column leaderboard with a trophy and divider.
-- Community: two-column (210 px heading + chip cards).
+- Community row/section: removed entirely - the team has not decided whether it
+  returns.
+- Footer: caption "Made for Indian College students, by college students".
 
 ## Responsive
 - <=960 px: frame margin 16, nav links hidden, hero stacks with the illustration on top,
-  tracks stack, community stacks.
-- <=640 px: cards 2-up, laptop 250 px, code snippet hidden, brand tagline hidden.
+  tracks stack.
+- <=720 px: logo lockup `--logo-h: 34px`.
+- <=640 px: cards 2-up, laptop 250 px, code snippet hidden.
+- <=480 px: logo lockup `--logo-h: 30px`.
 - <=420 px: cards 1-up.
+- <=380 px: logo lockup `--logo-h: 28px`.
 
 ## Verified
 - 620 px: iw=620, scrollWidth=620 (no horizontal overflow), console errors 0,
-  font loaded, 3 track cards, arena/CTA/community stacked.
-- 1440 px: iw=1440, scrollWidth=1440, frame 1120 centered, console errors 0.
+  font loaded, 3 track cards, arena/CTA stacked, full logo lockup visible.
+- 1440 px: iw=1440, scrollWidth=1440, frame 1120 centered, console errors 0,
+  logo lockup at 40 px.
+- No header tagline and no community section remain.
 - All in-page anchors resolve; all other links hit routes served with HTTP 200.
