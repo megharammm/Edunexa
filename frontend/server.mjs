@@ -32,6 +32,11 @@ const MIME = {
 };
 
 const ROUTES = [
+  [/^\/(dashboard|my-courses)\/?$/, "dashboard.html"],
+  [/^\/overview\/?$/, "overview.html"],
+  [/^\/competitions\/?$/, "competitions.html"],
+  [/^\/profile\/?$/, "profile.html"],
+  [/^\/settings\/?$/, "settings.html"],
   [/^\/(register|signup|sign-up|create-account)\/?$/, "register.html"],
   [/^\/(login|signin|sign-in|account)\/?$/, "login.html"],
 ];

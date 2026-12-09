@@ -1,0 +1,153 @@
+/* Dashboard profile page.
+   Tokens come from monday-theme.css; shell layout from dashboard-shell.css;
+   density follows dashboard-courses.css (compact by default).
+   No hover chrome swaps beyond link underline. */
+
+/* ── Cards ──────────────────────────────────────────── */
+.card-lite,
+.settings-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
+  padding: 16px 18px;
+}
+
+/* ── Profile head ───────────────────────────────────── */
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.avatar-xl {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-full);
+  background: var(--pastel-lavender);
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.profile-id { flex: 1; min-width: 0; }
+
+.profile-id h2 { margin: 0 0 3px; }
+
+.profile-id .caption { font-size: 11.5px; color: var(--body); }
+
+.profile-meta { color: var(--body); }
+
+.badge-list { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Scoped so the shared .badge (sidebar student badge etc.) is untouched. */
+.badge-list .badge { font-size: 11px; padding: 3px 8px; }
+
+/* ── Stat strip ─────────────────────────────────────── */
+.profile-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stat-mini {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.profile-stats .stat-label { font-size: 12px; color: var(--body); }
+
+.profile-stats .stat-value { font-size: 20px; font-weight: 600; }
+
+/* The hidden attribute must win over the flex display above. */
+.profile-stats [hidden] { display: none; }
+.badge-list[hidden] { display: none; }
+
+/* ── Two-column body ────────────────────────────────── */
+.profile-grid {
+  display: grid;
+  grid-template-columns: 1.1fr .9fr;
+  gap: 16px;
+  align-items: start;
+}
+
+/* ── Form actions ───────────────────────────────────── */
+.form-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* ── Certificates ───────────────────────────────────── */
+.cert-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.cert-row:first-child { border-top: 0; }
+
+.cert-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--pastel-mist);
+  color: var(--status-working);
+}
+
+.cert-row h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 2px;
+}
+
+.cert-row .caption { font-size: 11.5px; }
+
+.cert-row .btn-sm { margin-left: auto; }
+
+/* ── Toast (same as dashboard-courses.css) ──────────── */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translate(-50%, 12px);
+  opacity: 0;
+  pointer-events: none;
+  background: var(--surface-ink);
+  color: var(--on-ink);
+  padding: 10px 16px;
+  border-radius: var(--r-lg);
+  font-size: 12.5px;
+  box-shadow: var(--shadow-md);
+  transition: .2s;
+  z-index: 60;
+  max-width: min(90vw, 420px);
+}
+
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ── Responsive ─────────────────────────────────────── */
+@media (max-width: 960px) {
+  .profile-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 720px) {
+  .profile-stats { grid-template-columns: repeat(2, 1fr); }
+  .profile-head { gap: 12px; }
+}

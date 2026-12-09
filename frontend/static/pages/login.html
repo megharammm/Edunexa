@@ -156,6 +156,13 @@ import { supabase } from "/assets/supabase-client.js";
   var labelTimer = null;
   var submitting = false;
 
+  (async function () {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data.session) { window.location.href = '/dashboard'; }
+    } catch (err) {}
+  })();
+
   function showToast(msg) {
     toast.textContent = msg;
     toast.classList.add('show');
@@ -242,6 +249,8 @@ form.addEventListener('submit', async function (e) {
     labelTimer = setTimeout(function () {
       submitLabel.textContent = 'Sign In';
     }, 2200);
+
+    window.location.href = "/dashboard";
 
   } catch (error) {
     console.error('Login error:', error);

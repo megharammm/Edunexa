@@ -196,6 +196,13 @@ import { supabase } from "/assets/supabase-client.js";
   };
   var terms = document.getElementById('terms');
 
+  (async function () {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data.session) window.location.href = '/dashboard';
+    } catch (e) {}
+  })();
+
   function showToast(msg) {
     toast.textContent = msg;
     toast.classList.add('show');
@@ -294,6 +301,7 @@ form.addEventListener('submit', async function (e) {
 
     if (data.session) {
       showToast('Your EduNexa account has been created successfully!');
+      window.location.href = "/dashboard";
     } else {
       showToast('Registration successful! Please verify your email.');
     }

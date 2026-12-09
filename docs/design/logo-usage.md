@@ -66,3 +66,7 @@ a lot of transparent canvas, so its visible glyphs are cropped with CSS
 - Home page: navigation bar and footer
 - Login card
 - Register card
+- Student dashboard (`frontend/static/pages/dashboard.html`): the full lockup in
+  the sidebar header (`blacktext-transparentbg.svg` + `logo-obj-black.svg`,
+  composed by the shared `.logo-lockup` component at the dashboard's own scale)
+  and the small object mark (`logo-obj-black.svg`) in the "EduNexa Pro" plan card

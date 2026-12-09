@@ -1,0 +1,193 @@
+/* Dashboard competitions: competition cards, segmented tabs and leaderboard.
+   Tokens and shared components come from monday-theme.css.
+   Palette values come from docs/design/monday.design.md. */
+
+/* Segmented tabs */
+.seg-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--canvas-soft);
+  border-radius: var(--r-pill);
+  margin-bottom: 16px;
+}
+
+.seg-tab {
+  border: 0;
+  background: transparent;
+  border-radius: var(--r-pill);
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--body);
+  cursor: pointer;
+}
+
+.seg-tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+}
+
+/* Search */
+.comp-search { flex: 1 1 260px; }
+.comp-search input { height: 40px; }
+.select { height: 40px; border: 1px solid var(--hairline-soft); border-radius: var(--r-lg); background: var(--surface); color: var(--ink); padding: 0 36px 0 14px; font: inherit; font-size: 13px; cursor: pointer; }
+
+/* Competition grid */
+.comp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.comp-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.comp-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.comp-prize { font-size: 13px; font-weight: 600; }
+
+.comp-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0;
+}
+
+.comp-meta { font-size: 12px; color: var(--body); margin: 0; }
+
+.comp-time { font-size: 12px; color: var(--body); margin: 0; }
+
+.countdown {
+  font-variant-numeric: tabular-nums;
+  color: var(--status-stuck);
+  font-weight: 600;
+}
+
+.comp-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.comp-tags .badge { font-size: 10.5px; padding: 2px 8px; }
+
+.comp-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.comp-done {
+  border-color: var(--hairline);
+  color: var(--mute);
+  font-size: 10.5px;
+  padding: 2px 8px;
+}
+
+/* Leaderboard */
+.board-panel {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
+  padding: 16px 18px;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.panel-head h2 { font-size: 16px; font-weight: 600; }
+
+.board-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.board-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--body);
+  font-size: 11.5px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas-soft);
+}
+
+.board-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.board-table tr:last-child td { border-bottom: 0; }
+
+.board-table tbody tr:nth-child(4) {
+  background: var(--canvas-soft);
+  font-weight: 600;
+}
+
+.board-note { margin-top: 10px; color: var(--body); }
+
+/* Empty state */
+.empty-state { color: var(--mute); font-size: 14px; padding: 20px 0; }
+.empty-state[hidden] { display: none; }
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translate(-50%, 12px);
+  opacity: 0;
+  pointer-events: none;
+  background: var(--surface-ink);
+  color: var(--on-ink);
+  padding: 10px 16px;
+  border-radius: var(--r-lg);
+  font-size: 12.5px;
+  box-shadow: var(--shadow-md);
+  transition: .2s;
+  z-index: 60;
+  max-width: min(90vw, 420px);
+}
+
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Responsive */
+@media (max-width: 1120px) {
+  .comp-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .comp-grid { grid-template-columns: 1fr; }
+
+  .seg-tabs { flex-wrap: wrap; }
+
+  .board-table th:nth-child(3),
+  .board-table td:nth-child(3) { display: none; }
+}

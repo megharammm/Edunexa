@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile - EduNexa</title>
+<link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/monday-theme.css">
+<link rel="stylesheet" href="/assets/dashboard-shell.css">
+<link rel="stylesheet" href="/assets/dashboard-profile.css">
+</head>
+<body class="dash">
+<div class="dash-layout">
+  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+    <div class="side-brand">
+      <a href="/overview" aria-label="EduNexa dashboard"><span class="logo-lockup" role="img" aria-label="EduNexa"><img class="logo-mark" src="/assets/logos/logo-obj-black.svg" alt=""><img class="logo-word" src="/assets/logos/blacktext-transparentbg.svg" alt=""></span></a>
+      <span class="badge student-badge">Student</span>
+    </div>
+    <nav class="side-nav" aria-label="Dashboard sections">
+      <a class="side-link" href="/overview"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg> Dashboard</a>
+      <a class="side-link" href="/dashboard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg> Courses</a>
+      <a class="side-link" href="/competitions"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v6a5 5 0 0 1-10 0V4Z"/><path d="M7 5H4v2a3 3 0 0 0 3 3"/><path d="M17 5h3v2a3 3 0 0 1-3 3"/></svg> Competitions</a>
+      <a class="side-link active" href="/profile" aria-current="page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg> Profile</a>
+      <a class="side-link" href="/settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg> Settings</a>
+    </nav>
+    <div class="side-foot">
+      <a class="side-link" href="/login" id="logoutBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg> Logout</a>
+      <div class="pro-card" id="proCard">
+        <img class="pro-logo" src="/assets/logos/logo-obj-black.svg" alt="" width="20">
+        <div class="pro-copy"><b>EduNexa Pro</b><small>Active Student Plan</small></div>
+      </div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="page-head">
+        <h1 class="heading-md" id="pageTitle">Profile</h1>
+        <p class="body-sm page-sub" id="pageSub">Manage your student profile <span class="dotsep">·</span> <span id="userNameInline">Student</span> <span class="dotsep">·</span> <span id="userDegree">Computer Science</span></p>
+      </div>
+      <div class="topbar-tools">
+        <div class="control global-search"><input id="globalSearch" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search"></div>
+        <button class="icon-btn" id="notificationBtn" type="button" aria-label="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></button>
+        <div class="user-menu">
+          <button class="user-btn" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu">
+            <span class="avatar" id="userAvatar" aria-hidden="true">RS</span>
+            <span class="user-meta"><b id="userName">Rahul Sharma</b><small id="userEmail">rahul.sharma@edunexa.com</small></span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="user-pop" id="userMenu" hidden>
+            <a class="user-pop-link" href="/profile">Profile</a>
+            <a class="user-pop-link" href="/settings">Settings</a>
+            <a class="user-pop-link" href="/login" data-logout>Log out</a>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main class="content">
+      <section class="profile-head card-lite">
+        <span class="avatar-xl" id="profileAvatar" aria-hidden="true">RS</span>
+        <div class="profile-id">
+          <h2 class="heading-sm" id="profileName">Rahul Sharma</h2>
+          <p class="caption" id="profileEmail">rahul.sharma@edunexa.com</p>
+          <p class="caption profile-meta" id="profileMeta">VIT Vellore · Computer Science</p>
+        </div>
+        <div class="badge-list" id="badgeList" aria-label="Achievements"></div>
+      </section>
+      <section class="profile-stats" aria-label="Profile stats" id="profileStats">
+        <div class="stat-mini" data-stat="member" hidden><span class="stat-label">Member since</span><strong class="stat-value" data-stat-value>–</strong></div>
+        <div class="stat-mini" data-stat="courses" hidden><span class="stat-label">Courses completed</span><strong class="stat-value" data-stat-value>–</strong></div>
+        <div class="stat-mini" data-stat="points" hidden><span class="stat-label">Points</span><strong class="stat-value" data-stat-value>–</strong></div>
+        <div class="stat-mini" data-stat="rank" hidden><span class="stat-label">Rank</span><strong class="stat-value" data-stat-value>–</strong></div>
+        <div class="stat-mini" data-stat="streak" hidden><span class="stat-label">Streak</span><strong class="stat-value" data-stat-value>–</strong></div>
+      </section>
+      <div class="profile-grid">
+        <section class="settings-card">
+          <h2 class="heading-sm">Personal details</h2>
+          <form id="profileForm" novalidate>
+            <div class="field">
+              <label for="pfName">Full name</label>
+              <div class="control"><input id="pfName" name="name" type="text" value="Rahul Sharma" autocomplete="name" aria-describedby="pfNameErr"></div>
+              <div class="err" id="pfNameErr" role="alert">Enter your full name.</div>
+            </div>
+            <div class="field">
+              <label for="pfEmail">Email</label>
+              <div class="control"><input id="pfEmail" name="email" type="email" value="rahul.sharma@edunexa.com" readonly autocomplete="email"></div>
+            </div>
+            <div class="field">
+              <label for="pfMobile">Mobile number</label>
+              <div class="control"><input id="pfMobile" name="mobile" type="tel" value="+91 98765 43210" autocomplete="tel" aria-describedby="pfMobileErr"></div>
+              <div class="err" id="pfMobileErr" role="alert">Enter a valid mobile number.</div>
+            </div>
+            <div class="field">
+              <label for="pfCollege">College / university</label>
+              <div class="control"><input id="pfCollege" name="college" type="text" value="VIT Vellore" autocomplete="organization" aria-describedby="pfCollegeErr"></div>
+              <div class="err" id="pfCollegeErr" role="alert">Enter your college or university.</div>
+            </div>
+            <div class="field">
+              <label for="pfDegree">Degree / branch</label>
+              <div class="control"><input id="pfDegree" name="degree" type="text" value="Computer Science" aria-describedby="pfDegreeErr"></div>
+              <div class="err" id="pfDegreeErr" role="alert">Enter your degree or branch.</div>
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-primary" type="submit">Save changes</button>
+              <button class="btn btn-outline" type="reset">Cancel</button>
+            </div>
+          </form>
+        </section>
+        <section class="settings-card">
+          <h2 class="heading-sm">Certificates</h2>
+          <div class="cert-row">
+            <div class="cert-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M8.5 12.5 7 21l5-3 5 3-1.5-8.5"/></svg></div>
+            <div>
+              <h3>Python Programming – Advanced</h3>
+              <p class="caption">Issued Nov 2026 · ID ENX-PY-2026-1187</p>
+            </div>
+            <button class="btn btn-outline btn-sm" type="button" data-download>Download</button>
+          </div>
+          <div class="cert-row">
+            <div class="cert-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M8.5 12.5 7 21l5-3 5 3-1.5-8.5"/></svg></div>
+            <div>
+              <h3>C Programming – Memory Management</h3>
+              <p class="caption">Issued Oct 2026 · ID ENX-C-2026-0942</p>
+            </div>
+            <button class="btn btn-outline btn-sm" type="button" data-download>Download</button>
+          </div>
+          <div class="cert-row">
+            <div class="cert-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M8.5 12.5 7 21l5-3 5 3-1.5-8.5"/></svg></div>
+            <div>
+              <h3>Java OOP Essentials</h3>
+              <p class="caption">Issued Sep 2026 · ID ENX-JV-2026-0715</p>
+            </div>
+            <button class="btn btn-outline btn-sm" type="button" data-download>Download</button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<p class="toast" id="toast" role="status" aria-live="polite"></p>
+<script type="module" src="/assets/dashboard-session.js"></script>
+<script type="module" src="/assets/dashboard-profile.js"></script>
+</body>
+</html>
