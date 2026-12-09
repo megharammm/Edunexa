@@ -1,0 +1,45 @@
+/* AnimatedContent (React Bits, JS-CSS variant) - vanilla port for EduNexa.
+   .ac-ready hides the target and .is-visible transitions it back in. Only
+   transform, opacity and filter animate, so the reveal never reflows. */
+[data-animated-content] {
+  --ac-x: 0px;
+  --ac-y: 24px;
+  --ac-blur: 6px;
+  --ac-rotate: rotateX(0deg);
+  --ac-delay: 0ms;
+  --ac-duration: 700ms;
+}
+
+[data-animated-content].ac-ready:not(.ac-stagger):not(.is-visible),
+[data-animated-content].ac-stagger.ac-ready:not(.is-visible) > * {
+  opacity: 0;
+  transform: perspective(900px) translate3d(var(--ac-x), var(--ac-y), 0) var(--ac-rotate);
+  filter: blur(var(--ac-blur));
+  will-change: transform, opacity, filter;
+}
+
+[data-animated-content].ac-ready:not(.ac-stagger).is-visible,
+[data-animated-content].ac-stagger.is-visible > * {
+  opacity: 1;
+  transform: perspective(900px) translate3d(0, 0, 0);
+  filter: blur(0);
+  transition:
+    opacity var(--ac-duration) cubic-bezier(.22, 1, .36, 1) var(--ac-delay),
+    transform var(--ac-duration) cubic-bezier(.22, 1, .36, 1) var(--ac-delay),
+    filter var(--ac-duration) cubic-bezier(.22, 1, .36, 1) var(--ac-delay);
+}
+
+[data-animated-content].ac-ready:not(.ac-stagger).is-visible.ac-done,
+[data-animated-content].ac-stagger.is-visible.ac-done > * {
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-animated-content],
+  [data-animated-content] > * {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+  }
+}

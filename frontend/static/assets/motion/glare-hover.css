@@ -1,0 +1,39 @@
+/* GlareHover (React Bits, JS-CSS variant) - vanilla port for EduNexa.
+   A glossy streak follows the pointer: --gh-x/--gh-y place it, --gh-angle
+   turns it and --gh-opacity fades it. The ::after layer never takes clicks. */
+.glare-hover {
+  --gh-x: 0px;
+  --gh-y: 0px;
+  --gh-angle: 120deg;
+  --gh-opacity: 0;
+  --gh-color: rgba(255, 255, 255, .55);
+  --gh-size: 180px;
+  position: relative;
+  isolation: isolate;
+}
+
+.glare-hover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: linear-gradient(
+    var(--gh-angle),
+    transparent calc(50% - var(--gh-size) / 2),
+    var(--gh-color) 50%,
+    transparent calc(50% + var(--gh-size) / 2)
+  );
+  background-repeat: no-repeat;
+  background-size: 200% 200%;
+  background-position: calc(50% + var(--gh-x)) calc(50% + var(--gh-y));
+  opacity: var(--gh-opacity);
+  mix-blend-mode: screen;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glare-hover::after {
+    display: none;
+  }
+}

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/assets/monday-theme.css">
 <link rel="stylesheet" href="/assets/dashboard-shell.css">
 <link rel="stylesheet" href="/assets/dashboard-courses.css">
+<link rel="stylesheet" href="/assets/tilted-card.css">
 </head>
 <body class="dash">
 <div class="dash-layout">
@@ -88,7 +89,7 @@
           <button class="chip" type="button" data-topic="algorithms">Algorithms</button>
         </div>
         <div class="course-grid" id="courseGrid">
-          <article class="course-card" data-level="intermediate" data-hours="42" data-rating="4.8" data-price="2499" data-topic="programming" data-title="Python Programming: Fundamentals to Advanced">
+          <article class="course-card" data-tilt data-level="intermediate" data-hours="42" data-rating="4.8" data-price="2499" data-topic="programming" data-title="Python Programming: Fundamentals to Advanced">
             <div class="course-media media-python" aria-hidden="true"><span class="media-glyph">Py</span><span class="media-code">&lt;/&gt;</span></div>
             <div class="course-body">
               <div class="course-row"><span class="badge level-badge level-intermediate">Intermediate</span><span class="course-hours"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> 42 Hours</span></div>
@@ -98,7 +99,7 @@
               <div class="course-foot"><span class="price">₹2,499</span><button class="btn btn-primary btn-sm" type="button" data-enroll>Enroll Now</button><button class="btn btn-outline btn-sm" type="button" data-details>View Details</button></div>
             </div>
           </article>
-          <article class="course-card" data-level="basic" data-hours="32" data-rating="4.7" data-price="1899" data-topic="computer-science" data-title="C Programming: Fundamentals &amp; Memory Management">
+          <article class="course-card" data-tilt data-level="basic" data-hours="32" data-rating="4.7" data-price="1899" data-topic="computer-science" data-title="C Programming: Fundamentals &amp; Memory Management">
             <div class="course-media media-c" aria-hidden="true"><span class="media-glyph">C</span><span class="media-code">&lt;/&gt;</span></div>
             <div class="course-body">
               <div class="course-row"><span class="badge level-badge level-basic">Basic</span><span class="course-hours"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> 32 Hours</span></div>
@@ -108,7 +109,7 @@
               <div class="course-foot"><span class="price">₹1,899</span><button class="btn btn-primary btn-sm" type="button" data-enroll>Enroll Now</button><button class="btn btn-outline btn-sm" type="button" data-details>View Details</button></div>
             </div>
           </article>
-          <article class="course-card" data-level="intermediate" data-hours="48" data-rating="4.9" data-price="2999" data-topic="programming" data-title="Java Programming: OOP &amp; Enterprise Applications">
+          <article class="course-card" data-tilt data-level="intermediate" data-hours="48" data-rating="4.9" data-price="2999" data-topic="programming" data-title="Java Programming: OOP &amp; Enterprise Applications">
             <div class="course-media media-java" aria-hidden="true"><span class="media-glyph">Jv</span><span class="media-code">&lt;/&gt;</span></div>
             <div class="course-body">
               <div class="course-row"><span class="badge level-badge level-intermediate">Intermediate</span><span class="course-hours"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> 48 Hours</span></div>
@@ -118,7 +119,7 @@
               <div class="course-foot"><span class="price">₹2,999</span><button class="btn btn-primary btn-sm" type="button" data-enroll>Enroll Now</button><button class="btn btn-outline btn-sm" type="button" data-details>View Details</button></div>
             </div>
           </article>
-          <article class="course-card" data-level="advanced" data-hours="52" data-rating="4.9" data-price="3499" data-topic="algorithms" data-title="Data Structures &amp; Algorithms in C++">
+          <article class="course-card" data-tilt data-level="advanced" data-hours="52" data-rating="4.9" data-price="3499" data-topic="algorithms" data-title="Data Structures &amp; Algorithms in C++">
             <div class="course-media media-dsa" aria-hidden="true"><span class="media-glyph">C++</span><span class="media-code">&lt;/&gt;</span></div>
             <div class="course-body">
               <div class="course-row"><span class="badge level-badge level-advanced">Advanced</span><span class="course-hours"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> 52 Hours</span></div>
@@ -135,7 +136,7 @@
         <h2 class="heading-md">My Courses</h2>
         <p class="body-sm">Continue where you left off.</p>
         <div class="my-grid" id="myCourseGrid">
-          <article class="my-card" data-progress="74">
+          <article class="my-card" data-tilt data-progress="74">
             <div class="my-head">
               <div class="my-media media-python-sm" aria-hidden="true"></div>
               <div class="my-copy"><h3 class="my-title">Python Programming: Fundamentals to Advanced</h3><div class="my-status"><span class="status status-done-soft">In Progress</span><span class="body-sm">• 74% Completed</span></div></div>
@@ -144,7 +145,7 @@
             <p class="my-meta body-sm">74% Complete · 18 of 24 modules</p>
             <div class="my-foot"><button class="btn btn-primary btn-sm" type="button" data-continue>Continue Learning</button><span class="caption my-active">Last active: Yesterday</span></div>
           </article>
-          <article class="my-card" data-progress="42">
+          <article class="my-card" data-tilt data-progress="42">
             <div class="my-head">
               <div class="my-media media-c-sm" aria-hidden="true"></div>
               <div class="my-copy"><h3 class="my-title">C Programming: Memory &amp; Data Structures</h3><div class="my-status"><span class="status status-done-soft">In Progress</span><span class="body-sm">• 42% Completed</span></div></div>
@@ -153,7 +154,7 @@
             <p class="my-meta body-sm">42% Complete · 10 of 24 modules</p>
             <div class="my-foot"><button class="btn btn-primary btn-sm" type="button" data-continue>Continue Learning</button><span class="caption my-active">Last active: 2 days ago</span></div>
           </article>
-          <article class="my-card" data-progress="18">
+          <article class="my-card" data-tilt data-progress="18">
             <div class="my-head">
               <div class="my-media media-java-sm" aria-hidden="true"></div>
               <div class="my-copy"><h3 class="my-title">Java Programming: OOP &amp; Enterprise Basics</h3><div class="my-status"><span class="status status-done-soft">In Progress</span><span class="body-sm">• 18% Completed</span></div></div>
@@ -170,5 +171,6 @@
 <p class="toast" id="toast" role="status" aria-live="polite"></p>
 <script type="module" src="/assets/dashboard-session.js"></script>
 <script type="module" src="/assets/dashboard-courses.js"></script>
+<script src="/assets/tilted-card.js" defer></script>
 </body>
 </html>
