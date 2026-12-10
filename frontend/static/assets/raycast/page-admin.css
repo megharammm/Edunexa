@@ -1,0 +1,393 @@
+/* Admin course management - Raycast extension of the student app shell.
+   Replaces the monday-era admin-courses.css for the /admin/courses page. */
+
+.admin-panel {
+  display: grid;
+  gap: var(--space-16);
+}
+
+.admin-panel-head {
+  align-items: flex-start;
+  gap: var(--space-16);
+}
+
+.admin-panel-head h2,
+.admin-panel-head p {
+  margin: 0;
+}
+
+.admin-panel-head p {
+  margin-top: 4px;
+}
+
+.admin-search-label {
+  width: min(100%, 300px);
+}
+
+.admin-course-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-16);
+}
+
+.admin-course-card {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-16);
+  background-color: var(--wash-1);
+}
+
+.admin-course-head,
+.admin-course-foot,
+.admin-price-row,
+.admin-module-head,
+.admin-lesson-head,
+.admin-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.admin-course-head {
+  align-items: flex-start;
+}
+
+.admin-course-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-pure-white);
+  font-size: var(--text-16);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.admin-course-subtitle {
+  margin: 4px 0 0;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+}
+
+.admin-statuses,
+.admin-course-facts,
+.admin-course-actions,
+.admin-price-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.admin-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-pill);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  line-height: 1.25;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.admin-status.approved {
+  border-color: var(--wash-4);
+  background-color: var(--wash-2);
+  color: var(--color-mist);
+}
+
+.admin-status.published {
+  border-color: var(--color-ash);
+  background-color: var(--wash-3);
+  color: var(--color-pure-white);
+}
+
+.admin-course-facts {
+  margin: var(--space-4) 0;
+  padding: var(--space-10) 0;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.admin-course-fact {
+  flex: 1 1 90px;
+  color: var(--color-ash);
+  font-size: var(--text-11);
+}
+
+.admin-course-fact strong {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-pure-white);
+  font-size: var(--text-13);
+  font-weight: 500;
+}
+
+.admin-price-section {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.admin-price-row {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.admin-price-row label {
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.admin-price-input {
+  width: 140px;
+}
+
+.admin-field {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.admin-content-field {
+  grid-column: 1 / -1;
+}
+
+.admin-field .control input {
+  height: 36px;
+  padding: 0 var(--space-10);
+  font-size: var(--text-13);
+}
+
+.admin-approval-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-ash);
+  font-size: var(--text-11);
+  line-height: 1.6;
+}
+
+.admin-course-foot {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-top: var(--space-4);
+}
+
+.admin-course-actions {
+  justify-content: flex-end;
+}
+
+.admin-error {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid rgba(255, 99, 99, .3);
+  border-radius: var(--radius-8);
+  background-color: rgba(69, 35, 36, .45);
+  color: #ffb3b3;
+  font-size: var(--text-12);
+}
+
+.admin-error[hidden] {
+  display: none;
+}
+
+.admin-error p {
+  margin: 0;
+}
+
+.admin-dialog {
+  width: min(94vw, 980px);
+  max-width: 980px;
+  max-height: 90vh;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background-color: var(--color-ink);
+  color: var(--color-pure-white);
+  box-shadow: 0 40px 80px rgba(0, 0, 0, .6);
+}
+
+.admin-dialog::backdrop {
+  background-color: rgba(4, 5, 6, .72);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.admin-dialog-inner {
+  display: grid;
+  gap: var(--space-12);
+  max-height: 90vh;
+  padding: var(--space-20);
+  overflow: auto;
+}
+
+.admin-dialog .course-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0 0 var(--space-12);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.admin-dialog .course-dialog-head h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-module {
+  display: grid;
+  gap: var(--space-10);
+  margin-top: var(--space-16);
+  padding: var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background-color: var(--wash-1);
+}
+
+.admin-module-head {
+  align-items: flex-start;
+}
+
+.admin-module-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 100px;
+  gap: var(--space-10);
+  width: 100%;
+}
+
+.admin-lesson {
+  display: grid;
+  gap: var(--space-10);
+  margin-top: var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background-color: var(--color-ink);
+}
+
+.admin-lesson-head {
+  align-items: flex-start;
+}
+
+.admin-lesson-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) 100px;
+  gap: var(--space-10);
+}
+
+.admin-lesson textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 190px;
+  padding: var(--space-12);
+  resize: vertical;
+  border: 1px solid var(--color-smoke);
+  border-radius: var(--radius-8);
+  outline: none;
+  background-color: var(--color-obsidian);
+  color: var(--color-pure-white);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-13);
+  line-height: 1.55;
+}
+
+.admin-lesson textarea:focus {
+  border-color: var(--color-mist);
+  box-shadow: 0 0 0 3px rgba(230, 230, 230, .18);
+}
+
+.admin-lesson-preview {
+  max-height: 320px;
+  margin: 0;
+  padding: var(--space-12);
+  overflow: auto;
+  border-radius: var(--radius-8);
+  background-color: var(--color-obsidian);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-editor-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.admin-published-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 36px;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+}
+
+.admin-published-toggle input {
+  accent-color: var(--color-mist);
+}
+
+@media (max-width: 1120px) {
+  .admin-course-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .admin-panel-head {
+    display: grid;
+  }
+
+  .admin-search-label {
+    width: 100%;
+  }
+
+  .admin-module-fields,
+  .admin-lesson-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-dialog-inner {
+    padding: var(--space-16);
+  }
+
+  .admin-module,
+  .admin-lesson {
+    padding: var(--space-12);
+  }
+}
+
+@media (max-width: 420px) {
+  .admin-course-card {
+    padding: var(--space-12);
+  }
+
+  .admin-course-head {
+    flex-wrap: wrap;
+  }
+
+  .admin-course-actions,
+  .admin-price-actions {
+    width: 100%;
+  }
+
+  .admin-course-actions .btn,
+  .admin-price-actions .btn {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
+}

@@ -291,11 +291,18 @@ A product window, not a control: Ink, hairline, 16px radius, key shadow, max 720
 | `/` | Home | Persuade | Glass nav, hero with palette mock, tracks, arena, CTA band, footer | Nav, hero, palette, track cards, arena panel, CTA, footer |
 | `/login` | Login | Persuade | Centered 460px auth card on atmospheric canvas | Auth card, fields, remember/forgot row, primary, Google, divider, toast, reset dialog |
 | `/register` | Register | Persuade | Centered 500px auth card with two-column field rows | Auth card, field rows, terms, primary, Google, divider, toast |
-| `/dashboard` | Courses | Operate | App shell, course toolbar and grid, My Courses | Sidebar, topbar, chips, course cards, my-course cards, empty state |
+| `/dashboard` | Courses | Operate | App shell, course toolbar and grid, My Courses | Sidebar, topbar, chips, course cards, my-course cards, course content dialog, empty state |
 | `/overview` | Dashboard overview | Operate | App shell, greeting, stat grid, four panels | Stat cards, resume rows, event rows, leaderboard rows, certificate rows |
-| `/competitions` | Competitions | Operate | App shell, segmented tabs, search/sort, competition grid, board | Seg tabs, comp cards, countdowns, table, empty state |
+| `/competitions` | Competitions | Operate | App shell, segmented tabs, search/sort, competition grid, board | Seg tabs, comp cards, countdowns, exam dialog, table, empty state |
 | `/profile` | Profile | Operate | App shell, profile head, stat minis, two-column grid | Avatar XL, badges, form fields, certificate rows |
 | `/settings` | Settings | Operate | App shell, settings nav, stacked panels | Settings rows, switches, select, danger zone |
+| `/admin/courses` | Course administration | Operate | App shell with Admin badge, catalog panel, editor dialog | Admin course cards, status pills, price approval, publish toggle, module/lesson editor |
+
+### Learning platform extensions
+
+- **Course content dialog:** overlay dialog with a titled head and outline close action; module blocks hold lesson rows, and the lesson view keeps long content in a pre-wrap text block with a primary completion action.
+- **Competition exam dialog:** question heading, radio option rows that turn Mist when selected, Previous / Next / Submit controls, a numbered question nav (active Mist, answered Ash) and a result panel.
+- **Admin course management:** the student shell with an Admin badge. Course cards carry status pills, a fact strip and price-approval controls; modules and lessons edit inside a wide dialog with a mono textarea and a preview block.
 
 ## Motion
 
@@ -348,10 +355,11 @@ Every layout is checked at 1440, 1120, 960, 640 and 420 with no horizontal overf
 | Auth | `auth.css` | Login and register layout, auth card, fields, Google action, divider, toast, reset dialog |
 | App shell | `app-shell.css` | Sidebar, brand, student badge, nav links, Pro card, topbar, page head, search, icon button, user menu, avatars, shell breakpoints |
 | App UI | `app-ui.css` | Panels, headings, badges, status, progress, empty text, fields, errors, buttons, certificate rows, stat labels, settings cards, toast, reduced motion |
-| Courses | `page-courses.css` | Explore section, chips, course grid and cards, My Courses |
+| Courses | `page-courses.css` | Explore section, chips, course grid and cards, My Courses, course content dialog, module list, lesson rows |
 | Overview | `page-overview.css` | Greeting, stat grid, resume rows, event rows, leaderboard rows |
-| Competitions | `page-competitions.css` | Segmented tabs, search row, competition grid and cards, leaderboard table |
+| Competitions | `page-competitions.css` | Segmented tabs, search row, competition grid and cards, exam dialog, option rows, question nav, result, leaderboard table |
 | Profile | `page-profile.css` | Profile head, identity, badge list, stat minis, two-column grid |
 | Settings | `page-settings.css` | Settings nav, rows, toggle rows, switches, hints, danger zone |
+| Admin | `page-admin.css` | Admin catalog panel, course cards, status pills, price approval, publish toggle, module/lesson editor dialog |
 
 Every page loads `tokens.css` and `base.css` first, then its layer files. The legacy `monday-theme.css`, `dashboard-shell.css`, `dashboard-*.css` and `tilted-card.*` are retired from these pages.
