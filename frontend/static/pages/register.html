@@ -147,9 +147,12 @@ import { supabase } from "/assets/supabase-client.js";
 
   (async function () {
     try {
-      const { data } = await supabase.auth.getSession();
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
       if (data.session) window.location.href = '/dashboard';
-    } catch (e) {}
+    } catch (error) {
+      showToast(error.message || 'Unable to restore your session.');
+    }
   })();
 
   function showToast(msg) {

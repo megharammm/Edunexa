@@ -348,3 +348,56 @@
     flex-basis: 100%;
   }
 }
+
+/* ---------- Course content dialog ---------- */
+.course-module-list {
+  display: grid;
+  gap: var(--space-16);
+}
+
+.course-module {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background-color: var(--wash-1);
+}
+
+.course-module .heading-sm {
+  margin: 0;
+}
+
+.course-lesson-list {
+  display: grid;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
+}
+
+.course-lesson-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background-color: var(--color-ink);
+}
+
+.course-lesson-row .body-sm {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.course-lesson-content {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-12);
+}
+
+.course-lesson-text {
+  color: var(--color-ash);
+  line-height: 1.7;
+}
+

@@ -1,31 +1,7 @@
 import { supabase } from "/assets/supabase-client.js";
 import { getMyProfile, updateMyProfile } from "/assets/student-profile.js";
 
-// Dashboard profile page: fill the header and form from Supabase,
-// validate on submit, save with updateMyProfile, and wire demo actions.
-// Add ?preview to the URL to run it with demo data and no backend calls.
-
-const PREVIEW = new URLSearchParams(location.search).has("preview");
-
-const DEMO_USER = {
-  email: "rahul.sharma@edunexa.com",
-  email_confirmed_at: "2025-01-15T00:00:00Z",
-  created_at: "2025-01-15T00:00:00Z"
-};
-
-const DEMO_PROFILE = {
-  full_name: "Rahul Sharma",
-  email: "rahul.sharma@edunexa.com",
-  mobile: "+91 98765 43210",
-  college: "VIT Vellore",
-  degree: "Computer Science",
-  courses_completed: 7,
-  points: 2490,
-  rank: 1,
-  streak: 14,
-  weekly_champion: true,
-  problem_solver: true
-};
+// Load and update the signed-in student's profile using Supabase.
 
 const MOBILE_PATTERN = /^(\+91[\s-]?)?[6-9]\d{9}$/;
 
@@ -299,32 +275,25 @@ async function onSubmit(event) {
   setSaving(true);
 
   try {
-    if (PREVIEW) {
-      loadedProfile = { ...(loadedProfile || DEMO_PROFILE), ...values };
-      renderHeader(loadedProfile);
-      showToast("Profile saved (preview mode).");
-    } else {
-      const updated = await updateMyProfile({
-        full_name: values.full_name,
-        mobile: values.mobile,
-        college: values.college,
-        degree: values.degree
-      });
+    const updated = await updateMyProfile({
+      full_name: values.full_name,
+      mobile: values.mobile,
+      college: values.college,
+      degree: values.degree
+    });
 
-      loadedProfile = {
-        ...(loadedProfile || {}),
-        ...values,
-        ...(updated || {}),
-        email: values.email
-      };
+    loadedProfile = {
+      ...(loadedProfile || {}),
+      ...values,
+      ...(updated || {}),
+      email: values.email
+    };
 
-      renderHeader(loadedProfile);
-      fillForm(loadedProfile);
-      showToast("Profile updated.");
-    }
-  } catch (e) {
-    console.warn("Could not save profile:", e);
-    showToast("Could not save your profile. Try again.");
+    renderHeader(loadedProfile);
+    fillForm(loadedProfile);
+    showToast("Profile updated.");
+  } catch (error) {
+    showToast(error.message || "Could not save your profile. Try again.");
   } finally {
     setSaving(false);
   }
@@ -371,32 +340,16 @@ function setupReset(form) {
   }
 }
 
-function setupDownloads() {
-  document.querySelectorAll("[data-download]").forEach((el) => {
-    el.addEventListener("click", (event) => {
-      event.preventDefault();
-      showToast("Certificate download is a demo in this build.");
-    });
-  });
-}
-
 async function init() {
-  if (PREVIEW) {
-    document.body.classList.add("is-preview");
-    loadedProfile = { ...DEMO_PROFILE };
-    renderHeader(loadedProfile);
-    fillForm(loadedProfile);
-    renderStats(loadedProfile, DEMO_USER);
-    renderBadges(loadedProfile, DEMO_USER);
-    return;
-  }
-
   try {
-    const { data } = await supabase.auth.getUser();
+    const { data, error } = await supabase.auth.getUser();
+    if (error) throw error;
     const user = data && data.user;
 
-    // The session module already redirects signed-out visitors to /login.
-    if (!user) return;
+    if (!user) {
+      location.replace("/login");
+      return;
+    }
 
     loadedProfile = {
       full_name:
@@ -408,31 +361,24 @@ async function init() {
       degree: ""
     };
 
-    try {
-      const profile = await getMyProfile();
-      if (profile) {
-        loadedProfile = {
-          ...loadedProfile,
-          ...profile,
-          email: user.email || profile.email || ""
-        };
-      }
-    } catch (e) {
-      // The profile row is optional; keep the auth details.
-      console.warn("Profile details unavailable:", e);
+    const profile = await getMyProfile();
+    if (profile) {
+      loadedProfile = {
+        ...loadedProfile,
+        ...profile,
+        email: user.email || profile.email || ""
+      };
     }
 
     renderHeader(loadedProfile);
     fillForm(loadedProfile);
     renderStats(loadedProfile, user);
     renderBadges(loadedProfile, user);
-  } catch (e) {
-    // A network failure must not throw uncaught; keep the page defaults.
-    console.warn("Profile page could not load:", e);
+  } catch (error) {
+    showToast(error.message || "Could not load your profile.");
   }
 }
 
 const profileForm = setupForm();
 setupReset(profileForm);
-setupDownloads();
 init();

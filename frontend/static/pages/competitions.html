@@ -28,7 +28,7 @@
       <a class="side-link" href="/login" id="logoutBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg> Logout</a>
       <div class="pro-card" id="proCard">
         <img class="pro-logo" src="/assets/logos/logo-obj-white.svg" alt="" width="20">
-        <div class="pro-copy"><b>EduNexa Pro</b><small>Active Student Plan</small></div>
+        <div class="pro-copy"><b>Student workspace</b><small>Learning dashboard</small></div>
       </div>
     </div>
   </aside>
@@ -36,14 +36,14 @@
     <header class="topbar">
       <div class="page-head">
         <h1 class="heading-md" id="pageTitle">Competitions</h1>
-        <p class="body-sm page-sub" id="pageSub">Compete, climb the ranks and win rewards <span class="dotsep">·</span> <span id="userDegree">Student</span></p>
+        <p class="body-sm page-sub" id="pageSub">Compete, climb the ranks and win rewards <span class="dotsep">·</span> <span id="userDegree"></span></p>
       </div>
       <div class="topbar-tools">
         <div class="control global-search"><input id="globalSearch" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search"></div>
         <button class="icon-btn" id="notificationBtn" type="button" aria-label="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></button>
         <div class="user-menu">
           <button class="user-btn" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu">
-            <span class="avatar" id="userAvatar" aria-hidden="true"></span>
+            <span class="avatar" id="userAvatar" aria-hidden="true">S</span>
             <span class="user-meta"><b id="userName">Student</b><small id="userEmail"></small></span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </button>
@@ -67,89 +67,41 @@
           <div class="control comp-search"><input id="compSearch" type="search" placeholder="Search competitions..." aria-label="Search competitions"></div>
           <select id="compSort" class="select" aria-label="Sort competitions">
             <option value="default">Sort: Recent</option>
-            <option value="prize">Prize pool</option>
+            <option value="points">Points available</option>
             <option value="participants">Participants</option>
           </select>
         </div>
       </div>
+      <p class="empty-state" id="compLoading" role="status">Loading competitions...</p>
       <h2 class="sr-only">Competitions</h2>
-      <div class="comp-grid" id="compGrid">
-        <article class="comp-card" data-status="live" data-prize="200000" data-participants="24000" data-title="All-India Summer Coding Clash">
-          <div class="comp-top"><span class="status status-live">Live now</span><span class="comp-prize">₹2,00,000</span></div>
-          <h3 class="comp-title">All-India Summer Coding Clash</h3>
-          <p class="comp-meta">National coding contest across colleges with live rankings.</p>
-          <p class="comp-time">Ends in <span class="countdown" data-countdown="2026-12-20T23:59:59+05:30">…</span></p>
-          <div class="comp-tags"><span class="badge">Algorithms</span><span class="badge">DSA</span></div>
-          <div class="comp-foot"><span class="caption">24,000+ joined</span><button class="btn btn-primary btn-sm" type="button" data-join>Join now</button></div>
-        </article>
-        <article class="comp-card" data-status="upcoming" data-prize="150000" data-participants="18400" data-title="ByteCraft Hackathon 2026">
-          <div class="comp-top"><span class="status status-done">Registration open</span><span class="comp-prize">₹1,50,000</span></div>
-          <h3 class="comp-title">ByteCraft Hackathon 2026</h3>
-          <p class="comp-meta">48-hour product hackathon across web and AI tracks.</p>
-          <p class="comp-time">Starts in <span class="countdown" data-countdown="2026-12-28T09:00:00+05:30">…</span></p>
-          <div class="comp-tags"><span class="badge">Web Dev</span><span class="badge">AI</span></div>
-          <div class="comp-foot"><span class="caption">18,400+ registered</span><button class="btn btn-primary btn-sm" type="button" data-join>Register</button></div>
-        </article>
-        <article class="comp-card" data-status="live" data-prize="25000" data-participants="8200" data-title="CodeSprint Weekly #42">
-          <div class="comp-top"><span class="status status-live">Live now</span><span class="comp-prize">₹25,000</span></div>
-          <h3 class="comp-title">CodeSprint Weekly #42</h3>
-          <p class="comp-meta">Weekly rated contest on data structures and algorithms.</p>
-          <p class="comp-time">Ends in <span class="countdown" data-countdown="2026-12-11T21:00:00+05:30">…</span></p>
-          <div class="comp-tags"><span class="badge">Contest</span></div>
-          <div class="comp-foot"><span class="caption">8,200+ joined</span><button class="btn btn-primary btn-sm" type="button" data-join>Join now</button></div>
-        </article>
-        <article class="comp-card" data-status="upcoming" data-prize="100000" data-participants="12000" data-title="Campus Cup – Zonal Round">
-          <div class="comp-top"><span class="status status-done">Registration open</span><span class="comp-prize">₹1,00,000</span></div>
-          <h3 class="comp-title">Campus Cup – Zonal Round</h3>
-          <p class="comp-meta">Inter-college contest for campuses in the zone.</p>
-          <p class="comp-time">Starts in <span class="countdown" data-countdown="2027-01-10T10:00:00+05:30">…</span></p>
-          <div class="comp-tags"><span class="badge">College</span></div>
-          <div class="comp-foot"><span class="caption">12,000+ registered</span><button class="btn btn-primary btn-sm" type="button" data-join>Register</button></div>
-        </article>
-        <article class="comp-card" data-status="past" data-prize="75000" data-participants="9400" data-title="Winter Algorithm Open">
-          <div class="comp-top"><span class="badge comp-done">Completed</span><span class="comp-prize">₹75,000</span></div>
-          <h3 class="comp-title">Winter Algorithm Open</h3>
-          <p class="comp-meta">Flagship winter contest on advanced algorithms.</p>
-          <p class="comp-time">Completed Nov 2026</p>
-          <div class="comp-tags"><span class="badge">Algorithms</span></div>
-          <div class="comp-foot"><span class="caption">9,400+ joined</span><button class="btn btn-outline btn-sm" type="button" data-view>View results</button></div>
-        </article>
-        <article class="comp-card" data-status="past" data-prize="0" data-participants="3100" data-title="UI/UX Student Jam">
-          <div class="comp-top"><span class="badge comp-done">Completed</span><span class="comp-prize">Certificates</span></div>
-          <h3 class="comp-title">UI/UX Student Jam</h3>
-          <p class="comp-meta">Design challenge for product and interface concepts.</p>
-          <p class="comp-time">Completed Oct 2026</p>
-          <div class="comp-tags"><span class="badge">Design</span></div>
-          <div class="comp-foot"><span class="caption">3,100+ joined</span><button class="btn btn-outline btn-sm" type="button" data-view>View results</button></div>
-        </article>
-      </div>
+      <div class="comp-grid" id="compGrid"></div>
       <p class="empty-state" id="compEmpty" hidden>No competitions match your filters.</p>
       <section class="panel board-panel">
         <div class="panel-head">
           <h2>Leaderboard</h2>
-          <span class="caption">All-India ranking · Season 2026</span>
+          <span class="caption" id="leaderboardStatus">Loading leaderboard...</span>
         </div>
         <table class="board-table">
           <thead>
-            <tr><th scope="col">#</th><th scope="col">Student</th><th scope="col">College</th><th scope="col">Points</th></tr>
+            <tr><th scope="col">#</th><th scope="col">Student</th><th scope="col">Points</th></tr>
           </thead>
-          <tbody>
-            <tr><td>1</td><td>Aarav Sharma</td><td>IIT Bombay</td><td>2,490</td></tr>
-            <tr><td>2</td><td>Naha Mehta</td><td>NIT Trichy</td><td>2,420</td></tr>
-            <tr><td>3</td><td>Priya Singh</td><td>BITS Pilani</td><td>2,350</td></tr>
-            <tr><td>4</td><td>Rahul Sharma</td><td>VIT Vellore</td><td>2,180</td></tr>
-            <tr><td>5</td><td>Dev Patel</td><td>IIIT Hyderabad</td><td>2,090</td></tr>
-            <tr><td>6</td><td>Ananya Rao</td><td>NIT Warangal</td><td>1,980</td></tr>
-            <tr><td>7</td><td>Kabir Khan</td><td>IIT Delhi</td><td>1,870</td></tr>
-            <tr><td>8</td><td>Sneha Iyer</td><td>Anna University</td><td>1,760</td></tr>
-          </tbody>
+          <tbody id="leaderboardBody"></tbody>
         </table>
-        <p class="caption board-note">Your rank: #4 · 2,180 points</p>
+        <p class="caption board-note" id="leaderboardNote"></p>
       </section>
     </main>
   </div>
 </div>
 <p class="toast" id="toast" role="status" aria-live="polite"></p>
+<dialog id="competitionDialog" class="competition-dialog" aria-labelledby="examTitle">
+  <div class="competition-dialog-inner">
+    <div class="course-dialog-head">
+      <h2 id="examTitle"></h2>
+      <button class="btn btn-outline btn-sm" type="button" data-close-exam>Close</button>
+    </div>
+    <div id="examBody"></div>
+  </div>
+</dialog>
 <script type="module" src="/assets/dashboard-session.js"></script>
 <script type="module" src="/assets/dashboard-competitions.js"></script>
 </body>

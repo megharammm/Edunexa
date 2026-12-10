@@ -28,7 +28,7 @@
       <a class="side-link" href="/login" id="logoutBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg> Logout</a>
       <div class="pro-card" id="proCard">
         <img class="pro-logo" src="/assets/logos/logo-obj-white.svg" alt="" width="20">
-        <div class="pro-copy"><b>EduNexa Pro</b><small>Active Student Plan</small></div>
+        <div class="pro-copy"><b>Student workspace</b><small>Learning dashboard</small></div>
       </div>
     </div>
   </aside>
@@ -36,14 +36,14 @@
     <header class="topbar">
       <div class="page-head">
         <h1 class="heading-md" id="pageTitle">Profile</h1>
-        <p class="body-sm page-sub" id="pageSub">Manage your student profile <span class="dotsep">·</span> <span id="userDegree">Student</span></p>
+        <p class="body-sm page-sub" id="pageSub">Manage your student profile <span class="dotsep">·</span> <span id="userDegree"></span></p>
       </div>
       <div class="topbar-tools">
         <div class="control global-search"><input id="globalSearch" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search"></div>
         <button class="icon-btn" id="notificationBtn" type="button" aria-label="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></button>
         <div class="user-menu">
           <button class="user-btn" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu">
-            <span class="avatar" id="userAvatar" aria-hidden="true"></span>
+            <span class="avatar" id="userAvatar" aria-hidden="true">S</span>
             <span class="user-meta"><b id="userName">Student</b><small id="userEmail"></small></span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </button>
@@ -57,7 +57,7 @@
     </header>
     <main class="content">
       <section class="profile-head card-lite">
-        <span class="avatar-xl" id="profileAvatar" aria-hidden="true"></span>
+        <span class="avatar-xl" id="profileAvatar" aria-hidden="true">S</span>
         <div class="profile-id">
           <h2 class="heading-sm" id="profileName">Student</h2>
           <p class="caption" id="profileEmail"></p>
@@ -78,26 +78,26 @@
           <form id="profileForm" novalidate>
             <div class="field">
               <label for="pfName">Full name</label>
-              <div class="control"><input id="pfName" name="name" type="text" placeholder="Your full name" autocomplete="name" aria-describedby="pfNameErr" required></div>
+              <div class="control"><input id="pfName" name="name" type="text" value="" autocomplete="name" aria-describedby="pfNameErr"></div>
               <div class="err" id="pfNameErr" role="alert">Enter your full name.</div>
             </div>
             <div class="field">
               <label for="pfEmail">Email</label>
-              <div class="control"><input id="pfEmail" name="email" type="email" readonly autocomplete="email"></div>
+              <div class="control"><input id="pfEmail" name="email" type="email" value="" readonly autocomplete="email"></div>
             </div>
             <div class="field">
               <label for="pfMobile">Mobile number</label>
-              <div class="control"><input id="pfMobile" name="mobile" type="tel" placeholder="+91 98765 43210" autocomplete="tel" aria-describedby="pfMobileErr" required></div>
+              <div class="control"><input id="pfMobile" name="mobile" type="tel" value="" autocomplete="tel" aria-describedby="pfMobileErr"></div>
               <div class="err" id="pfMobileErr" role="alert">Enter a valid mobile number.</div>
             </div>
             <div class="field">
               <label for="pfCollege">College / university</label>
-              <div class="control"><input id="pfCollege" name="college" type="text" placeholder="Your college or university" autocomplete="organization" aria-describedby="pfCollegeErr" required></div>
+              <div class="control"><input id="pfCollege" name="college" type="text" value="" autocomplete="organization" aria-describedby="pfCollegeErr"></div>
               <div class="err" id="pfCollegeErr" role="alert">Enter your college or university.</div>
             </div>
             <div class="field">
               <label for="pfDegree">Degree / branch</label>
-              <div class="control"><input id="pfDegree" name="degree" type="text" placeholder="e.g. B.Tech CSE" aria-describedby="pfDegreeErr" required></div>
+              <div class="control"><input id="pfDegree" name="degree" type="text" value="" aria-describedby="pfDegreeErr"></div>
               <div class="err" id="pfDegreeErr" role="alert">Enter your degree or branch.</div>
             </div>
             <div class="form-actions">
@@ -108,30 +108,7 @@
         </section>
         <section class="settings-card">
           <h2 class="heading-sm">Certificates</h2>
-          <div class="cert-row">
-            <div class="cert-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M8.5 12.5 7 21l5-3 5 3-1.5-8.5"/></svg></div>
-            <div>
-              <h3>Python Programming – Advanced</h3>
-              <p class="caption">Issued Nov 2026 · ID ENX-PY-2026-1187</p>
-            </div>
-            <button class="btn btn-outline btn-sm" type="button" data-download>Download</button>
-          </div>
-          <div class="cert-row">
-            <div class="cert-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M8.5 12.5 7 21l5-3 5 3-1.5-8.5"/></svg></div>
-            <div>
-              <h3>C Programming – Memory Management</h3>
-              <p class="caption">Issued Oct 2026 · ID ENX-C-2026-0942</p>
-            </div>
-            <button class="btn btn-outline btn-sm" type="button" data-download>Download</button>
-          </div>
-          <div class="cert-row">
-            <div class="cert-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M8.5 12.5 7 21l5-3 5 3-1.5-8.5"/></svg></div>
-            <div>
-              <h3>Java OOP Essentials</h3>
-              <p class="caption">Issued Sep 2026 · ID ENX-JV-2026-0715</p>
-            </div>
-            <button class="btn btn-outline btn-sm" type="button" data-download>Download</button>
-          </div>
+          <p class="caption">Certificates will appear here when they are available for your account.</p>
         </section>
       </div>
     </main>

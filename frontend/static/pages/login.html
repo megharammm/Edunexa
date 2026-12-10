@@ -102,12 +102,42 @@ import { supabase } from "/assets/supabase-client.js";
   var toastTimer = null;
   var labelTimer = null;
   var submitting = false;
+  var recoveryMode =
+    new URLSearchParams(window.location.search).get('mode') === 'recovery' ||
+    new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery';
+  var requestedRedirect = new URLSearchParams(window.location.search).get('redirect');
+  var redirectTo = '/dashboard';
+  try {
+    var redirectUrl = new URL(requestedRedirect || redirectTo, window.location.origin);
+    if (redirectUrl.origin === window.location.origin) {
+      redirectTo = redirectUrl.pathname + redirectUrl.search + redirectUrl.hash;
+    }
+  } catch (redirectError) {
+    console.warn('Ignoring an invalid login redirect:', redirectError);
+  }
+
+  if (recoveryMode) {
+    document.querySelector('.auth-title').textContent = 'Set a new password';
+    document.querySelector('.auth-sub').textContent = 'Choose a new password for your EduNexa account.';
+    email.closest('.field').hidden = true;
+    document.querySelector('.row').hidden = true;
+    document.querySelector('.divider').hidden = true;
+    document.getElementById('googleBtn').hidden = true;
+    document.querySelector('.switch').hidden = true;
+    document.querySelector('label[for="password"]').textContent = 'New password';
+    password.autocomplete = 'new-password';
+    submitLabel.textContent = 'Update Password';
+    document.getElementById('forgot').hidden = true;
+  }
 
   (async function () {
     try {
-      const { data } = await supabase.auth.getSession();
-      if (data.session) { window.location.href = '/dashboard'; }
-    } catch (err) {}
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (data.session && !recoveryMode) { window.location.replace(redirectTo); }
+    } catch (error) {
+      showToast(error.message || 'Unable to restore your session.');
+    }
   })();
 
   function showToast(msg) {
@@ -142,7 +172,7 @@ import { supabase } from "/assets/supabase-client.js";
   }
 
   function validEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v); }
- 
+
 form.addEventListener('submit', async function (e) {
   e.preventDefault();
 
@@ -150,7 +180,7 @@ form.addEventListener('submit', async function (e) {
 
   var emailValue = email.value.trim();
 
-  var okEmail = markInvalid(email, 'emailErr', !validEmail(emailValue));
+  var okEmail = recoveryMode || markInvalid(email, 'emailErr', !validEmail(emailValue));
   var okPw = markInvalid(
     password,
     'pwErr',
@@ -172,6 +202,14 @@ form.addEventListener('submit', async function (e) {
   });
 
   try {
+    if (recoveryMode) {
+      const { error } = await supabase.auth.updateUser({ password: password.value });
+      if (error) throw error;
+      showToast('Your password has been updated.');
+      window.location.replace('/dashboard');
+      return;
+    }
+
     const { error } = await supabase.auth.signInWithPassword({
       email: emailValue,
       password: password.value
@@ -179,10 +217,14 @@ form.addEventListener('submit', async function (e) {
 
     if (error) throw error;
 
-    if (remember.checked) {
-      localStorage.setItem('edunexa:email', emailValue);
-    } else {
-      localStorage.removeItem('edunexa:email');
+    try {
+      if (remember.checked) {
+        localStorage.setItem('edunexa:email', emailValue);
+      } else {
+        localStorage.removeItem('edunexa:email');
+      }
+    } catch (storageError) {
+      console.warn('Could not save remembered email:', storageError);
     }
 
     var first = emailValue.split('@')[0];
@@ -197,7 +239,7 @@ form.addEventListener('submit', async function (e) {
       submitLabel.textContent = 'Sign In';
     }, 2200);
 
-    window.location.href = "/dashboard";
+    window.location.replace(redirectTo);
 
   } catch (error) {
     console.error('Login error:', error);
@@ -238,14 +280,26 @@ form.addEventListener('submit', async function (e) {
     resetErr.classList.remove('show');
     resetEmail.setAttribute('aria-invalid', 'false');
   });
-  document.getElementById('resetSend').addEventListener('click', function () {
+  document.getElementById('resetSend').addEventListener('click', async function () {
     var v = resetEmail.value.trim();
     var bad = !validEmail(v);
     resetErr.classList.toggle('show', bad);
     resetEmail.setAttribute('aria-invalid', String(bad));
     if (bad) { resetEmail.focus(); return; }
-    dlg.close();
-    showToast('Reset link sent to ' + v);
+    var sendButton = document.getElementById('resetSend');
+    sendButton.disabled = true;
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(v, {
+        redirectTo: window.location.origin + '/login?mode=recovery'
+      });
+      if (error) throw error;
+      dlg.close();
+      showToast('Password reset link sent to ' + v + '.');
+    } catch (error) {
+      showToast(error.message || 'Could not send the password reset link.');
+    } finally {
+      sendButton.disabled = false;
+    }
   });
 
 document.getElementById('googleBtn').addEventListener('click', async function () {

@@ -495,3 +495,73 @@
 .reduce-motion .toast {
   transform: translate(-50%, 0);
 }
+
+/* ---------- Overlay dialogs (course content, competition exam) ---------- */
+dialog,
+.course-dialog,
+.competition-dialog {
+  width: min(92vw, 720px);
+  max-width: 720px;
+  max-height: min(86vh, 820px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background-color: var(--color-ink);
+  color: var(--color-pure-white);
+  box-shadow: 0 40px 80px rgba(0, 0, 0, .6);
+}
+
+dialog::backdrop {
+  background-color: rgba(4, 5, 6, .72);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.course-dialog-inner,
+.competition-dialog-inner {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: min(86vh, 820px);
+}
+
+.course-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-12) var(--space-20);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.course-dialog-head h2 {
+  margin: 0;
+  font-size: var(--text-18);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+#courseDialogBody,
+#examBody {
+  min-height: 0;
+  padding: var(--space-20);
+  overflow-y: auto;
+}
+
+@media (max-width: 420px) {
+  dialog {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 48px);
+  }
+
+  .course-dialog-head {
+    padding: var(--space-12) var(--space-16);
+  }
+
+  #courseDialogBody,
+  #examBody {
+    padding: var(--space-16);
+  }
+}
+

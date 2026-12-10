@@ -3,9 +3,7 @@
 
 import { supabase } from "/assets/supabase-client.js";
 
-const PREVIEW = new URLSearchParams(location.search).has("preview");
 const PREFS_KEY = "edunexa:settings";
-const PREVIEW_EMAIL = "rahul.sharma@edunexa.com";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 let toastTimer;
@@ -45,18 +43,10 @@ function writeEmailField(email) {
 }
 
 async function fillEmail() {
-  if (PREVIEW) {
-    writeEmailField(PREVIEW_EMAIL);
-    return;
-  }
-
-  try {
-    const { data } = await supabase.auth.getUser();
-    const user = data && data.user;
-    if (user && user.email) writeEmailField(user.email);
-  } catch (e) {
-    // No session or offline - leave the field untouched.
-  }
+  const { data, error } = await supabase.auth.getUser();
+  if (error) throw error;
+  const user = data && data.user;
+  if (user && user.email) writeEmailField(user.email);
 }
 
 function readPrefs() {
@@ -180,11 +170,6 @@ function setupPasswordReset() {
       return;
     }
 
-    if (PREVIEW) {
-      showToast("Reset link sent (preview mode).");
-      return;
-    }
-
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: window.location.origin + "/login"
@@ -204,18 +189,13 @@ function setupSignOut() {
       event.preventDefault();
 
       try {
-        if (button.hasAttribute("data-signout-all")) {
-          try {
-            await supabase.auth.signOut({ scope: "global" });
-          } catch (e) {
-            // Clients without scope support fall back to a normal sign-out.
-            await supabase.auth.signOut();
-          }
-        } else {
-          await supabase.auth.signOut();
-        }
-      } catch (e) {
-        // Already signed out or offline - still leave the dashboard.
+        const { error } = button.hasAttribute("data-signout-all")
+          ? await supabase.auth.signOut({ scope: "global" })
+          : await supabase.auth.signOut();
+        if (error) throw error;
+      } catch (error) {
+        showToast(error.message || "Could not sign out. Please try again.");
+        return;
       }
 
       location.replace("/login");
@@ -241,7 +221,7 @@ function safeSetup(setup) {
   }
 }
 
-fillEmail().catch(() => {});
+fillEmail().catch((error) => showToast(error.message || "Could not load your account email."));
 safeSetup(setupPreferences);
 safeSetup(setupSectionNav);
 safeSetup(setupPasswordReset);
