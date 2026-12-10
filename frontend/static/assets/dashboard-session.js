@@ -1,8 +1,6 @@
 import { supabase } from "/assets/supabase-client.js";
 import { getMyProfile } from "/assets/student-profile.js";
 
-const PREVIEW = new URLSearchParams(location.search).has("preview");
-
 function getInitials(name) {
   const words = String(name || "")
     .trim()
@@ -85,11 +83,12 @@ function setupLogout() {
     el.addEventListener("click", async (event) => {
       event.preventDefault();
       try {
-        await supabase.auth.signOut();
-      } catch (e) {
-        // Ignore sign-out failures and leave the page anyway.
+        const { error } = await supabase.auth.signOut();
+        if (error) throw error;
+        location.replace("/login");
+      } catch (error) {
+        showToast(error.message || "Could not sign out. Please try again.");
       }
-      location.replace("/login");
     });
   }
 }
@@ -99,33 +98,58 @@ function setupNotifications() {
   if (!notificationBtn) return;
 
   notificationBtn.addEventListener("click", () => {
-    showToast("You're all caught up.");
+    showToast("Notifications are not available yet.");
   });
 }
 
+async function setupAdminNavigation() {
+  const { data, error } = await supabase.rpc("is_course_admin");
+  if (error) throw error;
+  if (data !== true) return;
+
+  const sideNav = document.querySelector(".side-nav");
+  if (sideNav && !sideNav.querySelector('a[href="/admin/courses"]')) {
+    const sideLink = document.createElement("a");
+    sideLink.className = "side-link";
+    sideLink.href = "/admin/courses";
+    sideLink.textContent = "Course administration";
+    sideNav.append(sideLink);
+  }
+
+  const userMenu = document.getElementById("userMenu");
+  if (userMenu && !userMenu.querySelector('a[href="/admin/courses"]')) {
+    const menuLink = document.createElement("a");
+    menuLink.className = "user-pop-link";
+    menuLink.href = "/admin/courses";
+    menuLink.textContent = "Course administration";
+    userMenu.append(menuLink);
+  }
+}
+
 async function init() {
-  if (PREVIEW) {
-    setUser({
-      name: "Rahul Sharma",
-      email: "rahul.sharma@edunexa.com",
-      degree: "Computer Science"
-    });
+  if (location.pathname === "/admin" || location.pathname.startsWith("/admin/")) {
     return;
   }
 
   try {
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase.auth.getUser();
+    if (error) throw error;
+    const user = data.user;
 
     if (!user) {
-      location.replace("/login");
+      const returnTo = location.pathname + location.search + location.hash;
+      location.replace(`/login?redirect=${encodeURIComponent(returnTo)}`);
       return;
     }
 
-    const name = (user.user_metadata && user.user_metadata.full_name) || user.email.split("@")[0];
+    const name =
+      user.user_metadata?.full_name ||
+      user.email?.split("@")[0] ||
+      "Student";
 
     setUser({
       name,
-      email: user.email,
+      email: user.email || "",
       degree: "Student"
     });
 
@@ -138,11 +162,26 @@ async function init() {
           degree: profile.degree || "Student"
         });
       }
-    } catch (e) {
-      // profile is optional - keep the session values
+    } catch (error) {
+      showToast(error.message || "Your student profile could not be loaded.");
     }
-  } catch (e) {
-    // A network failure must not throw uncaught; keep the page defaults.
+
+    try {
+      await setupAdminNavigation();
+    } catch (error) {
+      showToast(error.message || "Administrator navigation could not be verified.");
+    }
+  } catch (error) {
+    const returnTo = location.pathname + location.search + location.hash;
+    if (error?.name === "AuthSessionMissingError" || error?.message === "Auth session missing!") {
+      location.replace(`/login?redirect=${encodeURIComponent(returnTo)}`);
+      return;
+    }
+
+    showToast(error.message || "Unable to verify your session. Please sign in again.");
+    window.setTimeout(() => {
+      location.replace(`/login?redirect=${encodeURIComponent(returnTo)}`);
+    }, 900);
   }
 }
 

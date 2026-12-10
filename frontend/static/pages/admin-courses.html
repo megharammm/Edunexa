@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Course administration - EduNexa</title>
+<link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/monday-theme.css">
+<link rel="stylesheet" href="/assets/dashboard-shell.css">
+<link rel="stylesheet" href="/assets/admin-courses.css">
+</head>
+<body class="dash">
+<div class="dash-layout">
+  <aside class="sidebar" aria-label="Sidebar">
+    <div class="side-brand">
+      <a href="/overview" aria-label="EduNexa dashboard"><span class="logo-lockup" role="img" aria-label="EduNexa"><img class="logo-mark" src="/assets/logos/logo-obj-black.svg" alt=""><img class="logo-word" src="/assets/logos/blacktext-transparentbg.svg" alt=""></span></a>
+      <span class="badge student-badge">Admin</span>
+    </div>
+    <nav class="side-nav" aria-label="Dashboard sections">
+      <a class="side-link" href="/overview">Dashboard</a>
+      <a class="side-link" href="/dashboard">Courses</a>
+      <a class="side-link" href="/competitions">Competitions</a>
+      <a class="side-link active" href="/admin/courses" aria-current="page">Course administration</a>
+    </nav>
+    <div class="side-foot">
+      <a class="side-link" href="/login" id="logoutBtn">Log out</a>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="page-head">
+        <h1 class="heading-md">Course administration</h1>
+        <p class="body-sm page-sub">Manage course pricing, content, and publication.</p>
+      </div>
+      <div class="topbar-tools">
+        <div class="user-menu">
+          <button class="user-btn" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu">
+            <span class="avatar" id="userAvatar" aria-hidden="true">A</span>
+            <span class="user-meta"><b id="userName">Administrator</b><small id="userEmail"></small></span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="user-pop" id="userMenu" hidden>
+            <a class="user-pop-link" href="/overview">Dashboard</a>
+            <a class="user-pop-link" href="/login" data-logout>Log out</a>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main class="content">
+      <section class="panel admin-panel" aria-labelledby="adminCoursesTitle">
+        <div class="panel-head admin-panel-head">
+          <div>
+            <h2 class="heading-sm" id="adminCoursesTitle">Course catalog</h2>
+            <p class="body-sm">Review prices and approval before publishing.</p>
+          </div>
+          <label class="control admin-search-label">
+            <span class="sr-only">Search courses</span>
+            <input id="adminCourseSearch" type="search" placeholder="Search courses..." autocomplete="off">
+          </label>
+        </div>
+        <p class="empty-state" id="adminState" role="status">Verifying administrator access...</p>
+        <div class="admin-error" id="adminDenied" role="alert" hidden>
+          <p id="adminDeniedMessage"></p>
+          <a class="btn btn-outline btn-sm" href="/overview">Return to dashboard</a>
+        </div>
+        <div id="adminApp" hidden>
+          <p class="empty-state" id="adminLoading" role="status" hidden>Loading courses...</p>
+          <div class="admin-course-grid" id="adminCourseGrid"></div>
+          <p class="empty-state" id="adminEmpty" hidden>No courses are available to manage.</p>
+          <div class="admin-error" id="adminError" role="alert" hidden>
+            <p id="adminErrorMessage"></p>
+            <button class="btn btn-outline btn-sm" type="button" id="adminRetry">Try again</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<p class="toast" id="toast" role="status" aria-live="polite"></p>
+<dialog id="courseContentDialog" class="admin-dialog" aria-labelledby="courseContentTitle">
+  <div class="admin-dialog-inner">
+    <div class="course-dialog-head">
+      <h2 class="heading-sm" id="courseContentTitle"></h2>
+      <button class="btn btn-outline btn-sm" type="button" data-close-content>Close</button>
+    </div>
+    <p class="empty-state" id="contentLoading" role="status" hidden>Loading modules and lessons...</p>
+    <div class="admin-error" id="contentError" role="alert" hidden></div>
+    <div id="moduleEditorList"></div>
+  </div>
+</dialog>
+<script type="module" src="/assets/dashboard-session.js"></script>
+<script type="module" src="/assets/admin-courses.js"></script>
+</body>
+</html>
