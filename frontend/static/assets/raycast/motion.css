@@ -1,0 +1,165 @@
+/* EduNexa Raycast home - motion system.
+   Hero load sequence, palette row cascade, scroll reveals, ambient glow breathing, reduced-motion fallbacks. */
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes glow-breathe-scale {
+  from {
+    opacity: .85;
+    scale: 1;
+  }
+  to {
+    opacity: 1;
+    scale: 1.05;
+  }
+}
+
+/* Scroll reveals - motion.js adds .is-visible via IntersectionObserver */
+
+.motion-ready [data-reveal] {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity var(--dur-reveal) var(--ease-out), transform var(--dur-reveal) var(--ease-out);
+  transition-delay: calc(var(--reveal-index, 0) * 70ms);
+}
+
+[data-reveal][data-reveal-delay="1"] {
+  --reveal-index: 1;
+}
+
+[data-reveal][data-reveal-delay="2"] {
+  --reveal-index: 2;
+}
+
+[data-reveal][data-reveal-delay="3"] {
+  --reveal-index: 3;
+}
+
+.motion-ready [data-reveal].is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* Hero load sequence */
+
+.hero-title,
+.hero-sub,
+.hero-actions,
+.hero-meta,
+.palette-wrap {
+  animation: rise-in 800ms var(--ease-out) both;
+}
+
+.hero-title {
+  animation-delay: 0ms;
+}
+
+.hero-sub {
+  animation-delay: 60ms;
+}
+
+.hero-actions {
+  animation-delay: 120ms;
+}
+
+.hero-meta {
+  animation-delay: 180ms;
+}
+
+.palette-wrap {
+  animation-delay: 240ms;
+}
+
+/* Palette rows - begin as the palette lands (240ms + 800ms), staggered 40ms */
+
+.palette-body .palette-row {
+  animation: row-in 360ms var(--ease-out) both;
+}
+
+.palette-body .palette-row:nth-of-type(1) {
+  animation-delay: 380ms;
+}
+
+.palette-body .palette-row:nth-of-type(2) {
+  animation-delay: 420ms;
+}
+
+.palette-body .palette-row:nth-of-type(3) {
+  animation-delay: 460ms;
+}
+
+.palette-body .palette-row:nth-of-type(4) {
+  animation-delay: 500ms;
+}
+
+/* Ambient breathing - opacity/scale only, out of phase, barely perceptible */
+
+.hero-glow-blue {
+  animation: glow-breathe-scale 20s ease-in-out infinite alternate;
+  animation-delay: -4s;
+}
+
+/* Without scripting the observer never runs - keep revealed sections visible */
+
+@media (scripting: none) {
+  [data-reveal] {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Reduced motion - global kill switch, then a full static reset */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  [data-reveal],
+  .hero-title,
+  .hero-sub,
+  .hero-actions,
+  .hero-meta,
+  .palette-wrap,
+  .palette-body .palette-row {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+  }
+
+  .hero-glow-blue,
+  .hero-glow-coral,
+  .palette-glow {
+    animation: none !important;
+    scale: none !important;
+  }
+}

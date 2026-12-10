@@ -1,5 +1,9 @@
 # EduNexa home page - design notes
 
+> **Superseded 2026-12-10** by the Raycast-style rebuild. See `DESIGN.md` and
+> `docs/design/raycast-home.design.md`. The notes below describe the previous
+> monday-inspired page and are kept for history.
+
 The home page (`/`) was replaced with an EduNexa-style landing page, modelled on the
 provided reference image (`pages/edu-home.html`, self-contained HTML + CSS).
 

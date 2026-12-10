@@ -1,0 +1,131 @@
+/* EduNexa - Raycast home design system
+   closing.css - closing CTA band and site footer.
+   Owns .cta-section, .cta-panel, .cta-copy, .site-foot, .foot-top,
+   .foot-links, .foot-meta, .pipe and .brand-foot. No media queries. */
+
+/* Closing CTA */
+.cta-section {
+  padding-bottom: var(--space-56);
+}
+
+.cta-panel {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-32);
+  overflow: hidden;
+  padding: var(--space-32) var(--space-40);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-20);
+  background-color: var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+/* Subtle warm coral-tinted glow at the right edge, behind the content. */
+.cta-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 0;
+  width: 46%;
+  background: radial-gradient(ellipse at 100% 50%, var(--color-ember-hush), transparent 70%);
+  opacity: .7;
+  pointer-events: none;
+}
+
+.cta-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
+.cta-copy {
+  min-width: 0;
+}
+
+.cta-copy h2 {
+  margin-bottom: var(--space-8);
+  color: var(--color-pure-white);
+  font-family: var(--font-inter);
+  font-size: var(--text-24);
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.cta-copy p {
+  color: var(--color-ash);
+  font-size: var(--text-14);
+  line-height: 1.6;
+}
+
+/* About + footer */
+.foot-about {
+  display: grid;
+  gap: var(--space-8);
+  max-width: 640px;
+  margin-bottom: var(--space-40);
+}
+
+.foot-about-title {
+  color: var(--color-pure-white);
+  font-size: var(--text-20);
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.foot-about p {
+  color: var(--color-ash);
+  font-size: var(--text-14);
+  line-height: 1.65;
+}
+
+.site-foot {
+  padding: var(--space-40) 0 var(--space-32);
+  border-top: 1px solid var(--line-soft);
+}
+
+.foot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-24);
+  margin-bottom: var(--space-32);
+}
+
+.brand-foot .brand-logo {
+  height: 26px;
+}
+
+.foot-links {
+  display: flex;
+  gap: var(--space-24);
+}
+
+.foot-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.2;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.foot-links a:hover {
+  color: var(--color-pure-white);
+}
+
+.foot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  line-height: 1.5;
+}
+
+.pipe {
+  color: var(--color-slate);
+}

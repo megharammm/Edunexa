@@ -3,283 +3,270 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EduNexa - Upgrade Your Skills. Unlock Your Future.</title>
+<title>EduNexa - Upgrade your skills. Unlock your future.</title>
 <meta name="description" content="One platform to master programming, compete with talented students and build skills that matter. Designed for Indian college students chasing tech excellence.">
-<link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/monday-theme.css">
-<link rel="stylesheet" href="/assets/motion/spotlight-card.css">
-<link rel="stylesheet" href="/assets/motion/star-border.css">
-<link rel="stylesheet" href="/assets/motion/glare-hover.css">
-<link rel="stylesheet" href="/assets/motion/click-spark.css">
-<link rel="stylesheet" href="/assets/motion/blur-text.css">
-<link rel="stylesheet" href="/assets/motion/animated-content.css">
-<link rel="stylesheet" href="/assets/tilted-card.css">
-<style>
-.container{width:min(1240px,100% - 48px);margin-inline:auto}
-/* ---------- nav ---------- */
-.topbar{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--hairline)}
-.topbar-in{display:flex;align-items:center;gap:8px;padding:12px 0}
-.brand{display:flex;align-items:center;gap:10px}
-.brand strong{font-size:20px;font-weight:600;letter-spacing:-.02em;color:var(--ink)}
-.navlinks{display:flex;gap:2px;margin-left:32px}
-.navlinks a{padding:8px 12px;border-radius:var(--r-lg);font-size:14px;color:var(--ink)}
-.navlinks a:hover{text-decoration:underline;text-underline-offset:3px}
-.navlinks a.active{background:var(--chip-mist);font-weight:500}
-.auth{margin-left:auto;display:flex;align-items:center;gap:12px}
-.login{font-size:14px;font-weight:500;padding:8px 12px;border-radius:var(--r-lg)}
-.login:hover{text-decoration:underline;text-underline-offset:3px}
-/* ---------- hero ---------- */
-.hero{display:grid;grid-template-columns:1.02fr .98fr;gap:56px;align-items:center;padding:72px 0 80px}
-.eyebrow{display:inline-flex;align-items:center;gap:8px;background:var(--pastel-mist);border-radius:var(--r-xxxl);padding:8px 14px;font-size:12px;font-weight:500;color:var(--body);letter-spacing:0}
-.eyebrow svg{color:var(--primary)}
-.hero h1{margin:24px 0 18px}
-.hl-pill{display:inline-block;background:var(--pastel-lavender);border-radius:var(--r-xxxl);padding:0 16px 4px;line-height:1.08}
-.hero .lede{max-width:540px;color:var(--body);margin:0 0 32px}
-.cta-row{display:flex;gap:12px;flex-wrap:wrap}
-.stats{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:36px;color:var(--body)}
-.stats b{color:var(--ink);font-weight:600}
-.stats .stars{color:var(--status-working);letter-spacing:2px;font-size:12px}
-.stats .sep{color:var(--hairline-soft)}
-/* hero art */
-.hero-art{position:relative}
-.cushion{position:relative;background:var(--pastel-mist);border-radius:32px;padding:48px 36px}
-.mock{background:#fff;border-radius:var(--r-xxl);border:1px solid transparent;box-shadow:var(--shadow-blue);padding:20px}
-.mock-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}
-.mock-title{font-size:15px;font-weight:600}
-.row-meta{font-size:11px;color:var(--mute);font-weight:300}
-.avatars{display:flex}
-.avatars span{width:24px;height:24px;border-radius:50%;border:2px solid #fff;margin-left:-7px;background:var(--pastel-sky)}
-.avatars span:first-child{margin-left:0;background:var(--pastel-lavender)}
-.avatars span:nth-child(2){background:var(--pastel-pink)}
-.mock-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--hairline)}
-.mock-row .row-title{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mock-row .row-meta{font-size:11px}
-.mock-foot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--hairline);padding-top:12px}
-.float{position:absolute;background:#fff;border:1px solid var(--hairline);border-radius:var(--r-xl);box-shadow:var(--shadow-md);padding:10px 14px;font-size:12px;font-weight:500;display:flex;gap:8px;align-items:center;white-space:nowrap}
-.float-a{top:-16px;right:20px;transform:rotate(2deg)}
-.float-b{bottom:-16px;left:-8px;transform:rotate(-2deg)}
-/* ---------- tracks ---------- */
-.tracks-wrap{display:grid;grid-template-columns:1fr 380px;gap:40px;align-items:start;padding:72px 0;border-top:1px solid var(--hairline)}
-.tracks .sub{color:var(--body);max-width:520px;margin:12px 0 28px}
-.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.track{display:flex;flex-direction:column;padding:16px;border-radius:var(--r-xxl)}
-.track-media{height:112px;border-radius:var(--r-xl);display:grid;place-items:center;margin-bottom:16px}
-.track:nth-child(1) .track-media{background:var(--pastel-mist)}
-.track:nth-child(2) .track-media{background:var(--pastel-lavender)}
-.track:nth-child(3) .track-media{background:var(--pastel-pink)}
-.track h3{font-size:16px;margin:10px 0 6px;line-height:1.35}
-.track .meta{font-size:12px;color:var(--body);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.track .star{color:var(--status-working);font-weight:600}
-.track .link{margin-top:auto;padding-top:14px;font-size:13px;font-weight:500;color:var(--link)}
-.track .link:hover{text-decoration:underline;text-underline-offset:3px}
-/* side */
-.side{display:flex;flex-direction:column;gap:16px}
-.arena{padding:24px}
-.arena h3{font-size:24px;letter-spacing:-.02em}
-.arena-sub{color:var(--hairline-soft);margin:4px 0 16px}
-.comp{background:#3d3d42;border-radius:var(--r-xl);padding:14px;margin-bottom:12px}
-.comp-top{display:flex;align-items:center;gap:8px}
-.comp-ic{width:24px;height:24px;border-radius:var(--r-md);display:grid;place-items:center;font-size:12px;background:rgba(255,255,255,.1);flex:none}
-.comp .status{margin-left:auto}
-.comp h4{font-size:14px;font-weight:600;margin:10px 0 8px;line-height:1.35}
-.crow{font-size:12px;color:var(--hairline-soft);display:flex;gap:6px;align-items:center;margin:3px 0}
-.crow b{color:#fff;font-weight:500}
-.crow.timer{color:var(--status-stuck);font-weight:600;letter-spacing:.02em}
-.link-light{color:#fff;font-size:13px;font-weight:500;display:inline-block;margin-top:10px;border-bottom:1px solid rgba(255,255,255,.4)}
-.link-light:hover{border-bottom-color:#fff}
-.board{display:flex;align-items:center;gap:10px;border-top:1px solid rgba(255,255,255,.14);padding-top:14px}
-.board .cup{color:var(--status-working);flex:none}
-.board .ent{font-size:11px;line-height:1.6;color:var(--hairline-soft)}
-.board .ent b{color:#fff;font-size:12px;font-weight:500}
-.board .board-div{width:1px;align-self:stretch;background:rgba(255,255,255,.14)}
-.next{padding:24px;background:var(--pastel-lavender)}
-.next h3{margin-bottom:8px}
-.next p{color:var(--ink);font-size:14px;margin-bottom:16px}
-/* ---------- footer ---------- */
-.foot{border-top:1px solid var(--hairline);padding:24px 0}
-.foot-in{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--body)}
-.foot-brand{display:inline-flex;align-items:center;gap:8px}
-.foot-logo{height:26px;width:auto;display:block}
-@media (max-width:1020px){
-  .hero{gap:36px}
-  .tracks-wrap{grid-template-columns:1fr}
-  .side{display:grid;grid-template-columns:1fr 1fr;align-items:start}
-}
-@media (max-width:960px){
-  .navlinks{display:none}
-  .hero{grid-template-columns:1fr;padding:48px 0 56px}
-  .hero-art{order:2}
-}
-@media (max-width:720px){
-  .cards{grid-template-columns:1fr}
-  .side{grid-template-columns:1fr}
-  .cushion{padding:32px 20px}
-  .float-a{right:8px}
-  .container{width:calc(100% - 40px)}
-}
-@media (max-width:420px){.auth .login{display:none}}
-/* compact header logo, in the spirit of nvidia.com's nav mark */
-.topbar .logo-lockup{--logo-h:30px}
-@media (max-width:720px){.topbar .logo-lockup{--logo-h:28px}}
-@media (max-width:480px){.topbar .logo-lockup{--logo-h:26px}}
-@media (max-width:380px){.topbar .logo-lockup{--logo-h:24px}}
-</style>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/geist-mono-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/raycast/tokens.css">
+<link rel="stylesheet" href="/assets/raycast/base.css">
+<link rel="stylesheet" href="/assets/raycast/nav.css">
+<link rel="stylesheet" href="/assets/raycast/hero.css">
+<link rel="stylesheet" href="/assets/raycast/palette.css">
+<link rel="stylesheet" href="/assets/raycast/tracks.css">
+<link rel="stylesheet" href="/assets/raycast/arena.css">
+<link rel="stylesheet" href="/assets/raycast/closing.css">
+<link rel="stylesheet" href="/assets/raycast/motion.css">
+<link rel="stylesheet" href="/assets/raycast/responsive.css">
 </head>
-<body id="top" data-click-spark>
-<header class="topbar" data-spotlight-card>
-  <div class="container topbar-in">
+<body class="home" id="top">
+<a class="skip-link" href="#main-content">Skip to content</a>
+
+<header class="site-head" data-site-head>
+  <div class="nav-shell">
     <a class="brand" href="/" aria-label="EduNexa home">
-      <span class="logo-lockup" role="img" aria-label="EduNexa home"><img class="logo-mark" src="/assets/logos/logo-obj-black.svg" alt=""><img class="logo-word" src="/assets/logos/blacktext-transparentbg.svg" alt=""></span>
+      <img class="brand-logo" src="/assets/logos/whitetext-blackbg.svg" alt="EduNexa" width="84" height="28">
     </a>
-    <nav class="navlinks" aria-label="Main">
-      <a class="active" href="#top" data-magnet>Home</a>
-      <a href="#tracks" data-magnet>Courses</a>
-      <a href="#arena" data-magnet>Competitions</a>
-      <a href="#about" data-magnet>About</a>
+    <nav class="nav-links" aria-label="Main">
+      <a class="nav-link is-active" href="#top" aria-current="page">Home</a>
+      <a class="nav-link" href="#tracks">Courses</a>
+      <a class="nav-link" href="#arena">Competitions</a>
+      <a class="nav-link" href="#about">About</a>
     </nav>
-    <div class="auth">
-      <a class="login" href="/login" data-magnet>Log in</a>
-      <a class="btn btn-primary btn-sm" href="/register" data-magnet data-star-border data-glare-hover>Get started</a>
+    <div class="nav-actions">
+      <a class="login-link" href="/login">Log in</a>
+      <a class="btn btn-solid btn-sm" href="/register">Get started</a>
     </div>
   </div>
 </header>
 
-<main>
-  <section class="hero container">
-    <div class="hero-copy">
-      <span class="eyebrow">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>
-        India's Premier Tech Education Ecosystem for College Students
-      </span>
-      <h1 class="display-xl" data-blur-text>Upgrade Your Skills.<br>Unlock <span class="hl-pill">Your Future.</span></h1>
-      <p class="subhead lede">One platform to master programming, compete with talented students and build skills that matter. Designed for Indian college students chasing tech excellence.</p>
-      <div class="cta-row">
-        <a class="btn btn-primary btn-lg" href="#tracks" data-magnet data-star-border data-glare-hover>Start learning
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+<main id="main-content" tabindex="-1">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-atmosphere" aria-hidden="true">
+      <span class="hero-glow hero-glow-blue"></span>
+      <span class="hero-glow hero-glow-coral"></span>
+    </div>
+    <div class="container hero-inner">
+      <h1 class="hero-title" id="hero-title">Upgrade your skills.<br>Unlock your future.</h1>
+      <p class="hero-sub">One platform to master programming, compete with talented students and build skills that matter. Designed for Indian college students chasing tech excellence.</p>
+      <div class="hero-actions">
+        <a class="btn btn-solid btn-lg" href="#tracks">Browse tracks
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
         </a>
-        <a class="btn btn-outline btn-lg" href="#arena" data-glare-hover>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3"/></svg>
+        <a class="btn btn-outline btn-lg" href="#arena">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 5H4v2a3 3 0 0 0 3 3"/><path d="M17 5h3v2a3 3 0 0 1-3 3"/></svg>
           Explore competitions
         </a>
       </div>
-      <div class="stats caption">
-        <span class="stars" aria-hidden="true">★★★★★</span>
-        <span><b data-count-up data-count-to="4.9" data-count-decimals="1" data-count-suffix="/5">4.9/5</b> rating</span><span class="sep">·</span>
-        <span><b data-count-up data-count-to="180" data-count-suffix="K+">180K+</b> students enrolled</span><span class="sep">·</span>
-        <span><b data-count-up data-count-to="550" data-count-suffix="+">550+</b> college campus hubs</span>
-      </div>
-    </div>
+      <p class="hero-meta">
+        <span>Courses</span><span class="meta-dot" aria-hidden="true"></span>
+        <span>Competitions</span><span class="meta-dot" aria-hidden="true"></span>
+        <span>Mentorship</span>
+      </p>
 
-    <div class="hero-art" aria-hidden="true">
-      <div class="cushion">
-        <div class="mock">
-          <div class="mock-head">
-            <div>
-              <div class="mock-title">My learning</div>
-              <div class="row-meta">Spring 2026 · CS track</div>
+      <div class="palette-wrap" aria-hidden="true">
+        <div class="palette-glow"></div>
+        <div class="palette">
+          <div class="palette-search">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+            <span class="palette-placeholder">Search courses, contests, mentors&hellip;</span>
+            <span class="keycap">&#8984;</span><span class="keycap">K</span>
+          </div>
+          <div class="palette-body">
+            <p class="palette-label">Quick actions</p>
+            <div class="palette-row is-active">
+              <span class="palette-icon">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/></svg>
+              </span>
+              <span class="palette-copy"><strong>Master C Programming</strong><small>Course &middot; Beginner</small></span>
+              <span class="palette-trail"><span class="keycap">&#9166;</span></span>
             </div>
-            <div class="avatars"><span></span><span></span><span></span></div>
+            <div class="palette-row">
+              <span class="palette-icon">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>
+              </span>
+              <span class="palette-copy"><strong>Java &amp; Data Structures</strong><small>Course &middot; Intermediate</small></span>
+              <span class="palette-trail"><span class="keycap">&#9166;</span></span>
+            </div>
+            <div class="palette-row">
+              <span class="palette-icon">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></svg>
+              </span>
+              <span class="palette-copy"><strong>Python &amp; Advanced Algorithms</strong><small>Course &middot; Advanced</small></span>
+              <span class="palette-trail"><span class="keycap">&#9166;</span></span>
+            </div>
+            <p class="palette-label">Arena</p>
+            <div class="palette-row">
+              <span class="palette-icon">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 5H4v2a3 3 0 0 0 3 3"/><path d="M17 5h3v2a3 3 0 0 1-3 3"/></svg>
+              </span>
+              <span class="palette-copy"><strong>All-India Summer Coding Clash</strong><small>Competition &middot; Arena</small></span>
+              <span class="mono-tag">Preview</span>
+            </div>
           </div>
-          <div class="mock-row"><span class="status status-done">Done</span><span class="row-title">C fundamentals</span><span class="row-meta">100%</span></div>
-          <div class="mock-row"><span class="status status-working">Working on it</span><span class="row-title">Data structures</span><span class="row-meta">64%</span></div>
-          <div class="mock-row"><span class="status status-stuck">Stuck</span><span class="row-title">Dynamic programming</span><span class="row-meta">32%</span></div>
-          <div class="mock-row"><span class="status status-live">Live</span><span class="row-title">Weekly contest</span><span class="row-meta">now</span></div>
-          <div class="mock-foot">
-            <span class="caption">Next up: graph algorithms</span>
-            <span class="badge">+120 pts</span>
+          <div class="palette-foot">
+            <span><span class="keycap">&#8593;</span><span class="keycap">&#8595;</span> Navigate</span>
+            <span><span class="keycap">&#9166;</span> Open</span>
+            <span><span class="keycap">esc</span> Close</span>
           </div>
         </div>
-        <div class="float float-a"><span class="status status-done"><span class="dot"></span>Rank #1</span> leaderboard</div>
-        <div class="float float-b">🏆 Weekly champion</div>
       </div>
     </div>
   </section>
 
-  <section class="tracks-wrap container" id="tracks">
-    <div class="tracks" data-animated-content data-animate-direction="up" data-animate-distance="20">
-      <h2 class="heading-lg">Master high-demand tech tracks</h2>
-      <p class="body-lg sub">Explore your route through India's most in-demand technology stacks, guided by industry mentors and structured for placement-ready skills.</p>
-      <div class="cards" data-animate-stagger="70">
-        <article class="card track" data-tilt>
-          <div class="track-media">
-            <svg width="52" height="52" viewBox="0 0 48 48" aria-hidden="true"><polygon points="24,3 42,13.5 42,34.5 24,45 6,34.5 6,13.5" fill="#6161ff"/><text x="24" y="31" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="17" font-weight="700" fill="#fff">C</text></svg>
+  <section class="section track-section" id="tracks" aria-labelledby="tracks-title">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-head-copy">
+          <h2 id="tracks-title">Master high-demand tech tracks</h2>
+          <p>Explore your route through India's most in-demand technology stacks, guided by industry mentors and structured for placement-ready skills.</p>
+        </div>
+        <a class="head-link" href="/dashboard">Browse all courses
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+        </a>
+      </div>
+      <div class="track-grid">
+        <article class="track-card" data-reveal data-reveal-delay="0">
+          <div class="track-top">
+            <span class="track-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/></svg>
+            </span>
+            <span class="badge">Beginner</span>
           </div>
-          <span class="badge" style="align-self:flex-start"><span class="dot" style="background:var(--primary-blue)"></span>Basic</span>
           <h3>Master C Programming from Scratch</h3>
-          <div class="meta"><span>45k+ students</span><span class="star">★ 4.8</span></div>
-          <a class="link" href="#tracks">View syllabus →</a>
+          <p>Build strong fundamentals with pointers, memory management, recursion and hands-on problem solving.</p>
+          <ul class="track-topics">
+            <li>Pointers</li><li>Memory</li><li>Recursion</li>
+          </ul>
+          <a class="card-link" href="/dashboard">Explore track
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+          </a>
         </article>
-        <article class="card track" data-tilt>
-          <div class="track-media">
-            <svg width="52" height="52" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20" fill="#fff"/><text x="24" y="30" text-anchor="middle" font-size="20">☕</text></svg>
+
+        <article class="track-card" data-reveal data-reveal-delay="1">
+          <div class="track-top">
+            <span class="track-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>
+            </span>
+            <span class="badge">Intermediate</span>
           </div>
-          <span class="badge" style="align-self:flex-start"><span class="dot" style="background:var(--status-marketing)"></span>Intermediate</span>
           <h3>Java &amp; Data Structures Mastery</h3>
-          <div class="meta"><span>72k+ students</span><span class="star">★ 4.9</span></div>
-          <a class="link" href="#tracks">View syllabus →</a>
+          <p>Go from object-oriented basics to arrays, trees, graphs and the interview patterns that use them.</p>
+          <ul class="track-topics">
+            <li>OOP</li><li>Trees</li><li>Graphs</li>
+          </ul>
+          <a class="card-link" href="/dashboard">Explore track
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+          </a>
         </article>
-        <article class="card track" data-tilt>
-          <div class="track-media">
-            <svg width="52" height="52" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20" fill="#fff"/><path d="M18 30c4 3 9 2 10-1 1-2-1-4-4-4-4 0-6-2-5-4 1-3 6-4 9-1" fill="none" stroke="#fdab3d" stroke-width="3" stroke-linecap="round"/><path d="M26 16c-4-3-9-2-10 1-1 2 1 4 4 4 4 0 6 2 5 4-1 3-6 4-9 1" fill="none" stroke="#6161ff" stroke-width="3" stroke-linecap="round"/></svg>
+
+        <article class="track-card" data-reveal data-reveal-delay="2">
+          <div class="track-top">
+            <span class="track-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></svg>
+            </span>
+            <span class="badge">Advanced</span>
           </div>
-          <span class="badge" style="align-self:flex-start"><span class="dot" style="background:var(--status-done)"></span>Advanced</span>
           <h3>Python &amp; Advanced Algorithms</h3>
-          <div class="meta"><span>89k+ students</span><span class="star">★ 4.9</span></div>
-          <a class="link" href="#tracks">View syllabus →</a>
+          <p>Work through dynamic programming, graph algorithms and complexity analysis with Python.</p>
+          <ul class="track-topics">
+            <li>DP</li><li>Graphs</li><li>Complexity</li>
+          </ul>
+          <a class="card-link" href="/dashboard">Explore track
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+          </a>
         </article>
       </div>
     </div>
-
-    <aside class="side" id="arena">
-      <div class="card-ink arena" data-animated-content data-animate-direction="up" data-animate-distance="20">
-        <h3>Think. Code. Triumph.</h3>
-        <p class="caption arena-sub">All-India Live Coding Arena</p>
-        <div class="comp">
-          <div class="comp-top"><span class="comp-ic">⌘</span><span class="status status-live">Live now</span></div>
-          <h4>All-India Summer Coding Clash</h4>
-          <div class="crow">🏆 <b>₹2,00,000</b> prize pool</div>
-          <div class="crow">👥 <b>24,000+</b> competitors</div>
-          <div class="crow timer">02d : 14h : 35m</div>
-          <a class="link-light" href="#arena">Participate now →</a>
-        </div>
-        <div class="comp">
-          <div class="comp-top"><span class="comp-ic">⚡</span><span class="status status-done">Registration open</span></div>
-          <h4>ByteCraft Hackathon 2026</h4>
-          <div class="crow">🏢 Top placement interviews</div>
-          <div class="crow">👥 <b>18.4K+</b> registered</div>
-          <a class="link-light" href="#arena">Register free →</a>
-        </div>
-        <div class="board">
-          <span class="cup"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3"/></svg></span>
-          <div class="ent"><b>Aarav S.</b> · IIT Bombay<br>2,490 pts</div>
-          <div class="board-div"></div>
-          <div class="ent"><b>Naha M.</b> · NIT Trichy<br>2,420 pts</div>
-        </div>
-      </div>
-      <div class="card next" data-animated-content data-animate-direction="up" data-animate-distance="20">
-        <h3 class="heading-sm">Your next achievement starts here.</h3>
-        <p>Join India's fastest-growing student tech ecosystem.</p>
-        <a class="btn btn-primary" href="/register" data-magnet data-star-border data-glare-hover>Join EduNexa →</a>
-      </div>
-    </aside>
   </section>
 
+  <section class="section arena-section" id="arena" aria-labelledby="arena-title">
+    <div class="container">
+      <div class="arena-shell" data-reveal>
+        <div class="arena-copy">
+          <h2 id="arena-title">Think. Code. Triumph.</h2>
+          <p>Enter the All-India live coding arena. Solve real problems, climb the leaderboard and turn practice into placement-ready proof.</p>
+          <a class="btn btn-solid" href="/competitions">Open the arena
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+          </a>
+        </div>
+        <div class="arena-list">
+          <div class="arena-item">
+            <span class="arena-item-icon">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+            </span>
+            <div class="arena-item-copy">
+              <strong>Live contests</strong>
+              <p>Compete in real time against students across India.</p>
+            </div>
+            <span class="mono-tag">Arena</span>
+          </div>
+          <div class="arena-item">
+            <span class="arena-item-icon">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
+            </span>
+            <div class="arena-item-copy">
+              <strong>Leaderboards</strong>
+              <p>See where you stand and what to solve next.</p>
+            </div>
+            <span class="mono-tag">Ranked</span>
+          </div>
+          <div class="arena-item">
+            <span class="arena-item-icon">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/></svg>
+            </span>
+            <div class="arena-item-copy">
+              <strong>Placement challenges</strong>
+              <p>Practice the patterns that interviews actually test.</p>
+            </div>
+            <span class="mono-tag">Open</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section cta-section" aria-labelledby="cta-title">
+    <div class="container">
+      <div class="cta-panel" data-reveal>
+        <div class="cta-copy">
+          <h2 id="cta-title">Your next achievement starts here.</h2>
+          <p>Join the EduNexa student ecosystem and learn beyond limits.</p>
+        </div>
+        <a class="btn btn-solid btn-lg" href="/register">Create your account
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+        </a>
+      </div>
+    </div>
+  </section>
 </main>
 
-<footer class="foot" id="about">
-  <div class="container foot-in" data-animated-content data-animate-direction="up" data-animate-distance="20">
-    <span class="caption foot-brand"><img src="/assets/logos/logo-obj-black.svg" alt="EduNexa" class="foot-logo">© 2026 EduNexa · Learn Beyond Limits.</span>
-    <span class="caption">Made for Indian College students, by college students</span>
+<footer class="site-foot">
+  <div class="container foot-inner">
+    <section class="foot-about" id="about" aria-labelledby="about-title">
+      <h2 class="foot-about-title" id="about-title">About EduNexa</h2>
+      <p>EduNexa is a student ecosystem for Indian college students: structured programming tracks, an all-India coding arena and mentorship in one place.</p>
+    </section>
+    <div class="foot-top">
+      <a class="brand brand-foot" href="/" aria-label="EduNexa home">
+        <img class="brand-logo" src="/assets/logos/whitetext-blackbg.svg" alt="EduNexa" width="84" height="28">
+      </a>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="#tracks">Courses</a>
+        <a href="#arena">Competitions</a>
+        <a href="/login">Log in</a>
+        <a href="/register">Get started</a>
+      </nav>
+    </div>
+    <div class="foot-meta">
+      <span>&copy; 2026 EduNexa</span>
+      <span class="pipe" aria-hidden="true">|</span>
+      <span>Learn Beyond Limits.</span>
+      <span class="pipe" aria-hidden="true">|</span>
+      <span>Made for Indian college students.</span>
+    </div>
   </div>
 </footer>
-<script src="/assets/tilted-card.js" defer></script>
-<script defer src="/assets/motion/magnet.js"></script>
-<script defer src="/assets/motion/spotlight-card.js"></script>
-<script defer src="/assets/motion/star-border.js"></script>
-<script defer src="/assets/motion/glare-hover.js"></script>
-<script defer src="/assets/motion/click-spark.js"></script>
-<script defer src="/assets/motion/count-up.js"></script>
-<script defer src="/assets/motion/blur-text.js"></script>
-<script defer src="/assets/motion/animated-content.js"></script>
+
+<script src="/assets/raycast/motion.js" defer></script>
 </body>
 </html>

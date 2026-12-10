@@ -1,0 +1,119 @@
+/* Nav - sticky glass header for the EduNexa home page.
+   Owns .site-head, .nav-shell, .nav-links, .nav-link, .nav-actions and .login-link.
+   All breakpoints for this file live in responsive.css. */
+
+.site-head {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  padding: 16px 24px;
+  background-color: transparent;
+  transition: background-color 180ms ease-out;
+}
+
+.site-head[data-scrolled] {
+  background-color: rgba(4, 5, 6, .35);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+}
+
+.nav-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background-color: rgba(4, 5, 6, .75);
+  -webkit-backdrop-filter: blur(48px) saturate(140%);
+  backdrop-filter: blur(48px) saturate(140%);
+}
+
+.site-head .brand {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  text-decoration: none;
+}
+
+.site-head .brand-logo {
+  display: block;
+  width: auto;
+  height: 28px;
+}
+
+.nav-links {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.nav-link {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: var(--font-inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--color-ash, #9c9c9d);
+  text-decoration: none;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.nav-link:hover {
+  color: var(--color-pure-white, #ffffff);
+  background-color: rgba(255, 255, 255, .04);
+}
+
+.nav-link.is-active,
+.nav-link[aria-current="page"] {
+  color: var(--color-pure-white, #ffffff);
+  background-color: rgba(255, 255, 255, .06);
+}
+
+.nav-link:focus-visible {
+  outline: 2px solid var(--color-mist, #e6e6e6);
+  outline-offset: 3px;
+}
+
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.login-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: var(--font-inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--color-ash, #9c9c9d);
+  text-decoration: none;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.login-link:hover {
+  color: var(--color-pure-white, #ffffff);
+  background-color: rgba(255, 255, 255, .04);
+}
+
+.login-link:focus-visible {
+  outline: 2px solid var(--color-mist, #e6e6e6);
+  outline-offset: 3px;
+}
