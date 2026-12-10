@@ -69,7 +69,7 @@ compTabs?.addEventListener("click", (event) => {
   compTabs.querySelectorAll(".seg-tab").forEach((other) => {
     const active = other === tab;
     other.classList.toggle("active", active);
-    other.setAttribute("aria-selected", active ? "true" : "false");
+    other.setAttribute("aria-pressed", String(active));
   });
 
   state.filter = tab.dataset.filter || "all";

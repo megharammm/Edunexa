@@ -1,5 +1,9 @@
 # EduNexa student-area pages - design notes
 
+> **Superseded 2026-12-10** by the Raycast whole-site rebuild. See `DESIGN.md`
+> and `docs/design/raycast-site.design.md`. The notes below describe the
+> previous monday-inspired implementation and are kept for history.
+
 The student area extends the dashboard shell into four companion pages: `/overview`,
 `/competitions`, `/profile` and `/settings`. All four reuse the exact sidebar and topbar
 markup from `dashboard.html` and the monday.com design language in

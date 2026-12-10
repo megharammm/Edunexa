@@ -167,10 +167,10 @@ function renderBadges(profile, user) {
   const account = user || {};
   const labels = [];
 
-  if (data.rank === 1) labels.push("⭐ Rank #1");
-  if (data.weekly_champion === true) labels.push("🎉 Weekly Champion");
-  if (data.problem_solver === true) labels.push("🏆 Problem Solver");
-  if (account.email_confirmed_at) labels.push("✅ Verified");
+  if (data.rank === 1) labels.push("Rank #1");
+  if (data.weekly_champion === true) labels.push("Weekly Champion");
+  if (data.problem_solver === true) labels.push("Problem Solver");
+  if (account.email_confirmed_at) labels.push("Verified");
 
   list.textContent = "";
   labels.forEach((label) => {

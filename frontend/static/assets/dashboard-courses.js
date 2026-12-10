@@ -103,7 +103,9 @@ topicChips?.addEventListener("click", (event) => {
   if (!chip || !topicChips.contains(chip)) return;
 
   topicChips.querySelectorAll(".chip").forEach((other) => {
-    other.classList.toggle("active", other === chip);
+    const active = other === chip;
+    other.classList.toggle("active", active);
+    other.setAttribute("aria-pressed", String(active));
   });
 
   state.topic = chip.dataset.topic || "all";

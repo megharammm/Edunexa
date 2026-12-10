@@ -4,69 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Register - EduNexa</title>
-<link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/geist-mono-var.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="description" content="Register for a free EduNexa account and start your learning journey.">
-<link rel="stylesheet" href="/assets/monday-theme.css">
-<style>
-/* Register page: monday.com-inspired auth card. Shared tokens live in monday-theme.css. */
-body{background:var(--canvas-soft)}
-.auth-page{min-height:100vh;min-height:100dvh;display:flex;justify-content:center;padding:48px 24px;background:var(--canvas-soft)}
-.auth-card{width:100%;max-width:500px;margin:auto;padding:40px;border:0;border-radius:16px;box-shadow:var(--shadow-blue);background:var(--surface)}
-.brand{display:flex;justify-content:center;margin:0 auto 28px}
-.welcome{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1.15;text-align:center;color:var(--ink);margin:0 0 6px}
-.form-sub{text-align:center;color:var(--body);font-size:14px;letter-spacing:-.01em;line-height:1.5;margin:0 0 28px}
-.field{min-width:0;margin-bottom:16px}
-.field label{display:block;font-size:13px;font-weight:500;color:var(--ink);margin-bottom:6px}
-.field-row{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px}
-.field-row .field{margin-bottom:0}
-.control .lead{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--mute);pointer-events:none;display:flex;z-index:1}
-.control input{padding-left:40px}
-.control.has-eye input{padding-right:44px}
-.eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:transparent;padding:8px;color:var(--mute);cursor:pointer;display:grid;place-items:center;border-radius:var(--r-lg)}
-.eye:hover{background:var(--chip-mist)}
-.eye:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
-.err{margin-top:2px}
-.terms{display:flex;align-items:flex-start;gap:10px;margin:2px 0 18px;font-size:13px;line-height:1.5;color:var(--body);font-weight:400;cursor:pointer;user-select:none}
-.terms input{width:16px;height:16px;margin:1px 0 0;accent-color:var(--primary);cursor:pointer;flex:none}
-.terms a{color:var(--link);font-weight:500;text-decoration:none}
-.terms a:hover{text-decoration:underline;text-underline-offset:2px}
-.btn{width:100%;height:48px;font-size:15px;font-weight:500}
-.btn-primary{box-shadow:0 8px 20px rgba(97,97,255,.24)}
-.btn-primary .arrow{transition:transform .15s ease}
-.btn-primary:hover .arrow{transform:translateX(2px)}
-.spinner{width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;animation:spin .7s linear infinite;display:none}
-@keyframes spin{to{transform:rotate(360deg)}}
-.btn.loading .spinner{display:block}
-.btn.loading .label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-.btn.loading .arrow{display:none}
-.divider{margin:24px 0}
-.btn-google{gap:10px}
-.switch{text-align:center;font-size:13px;color:var(--body);margin:20px 0 0}
-.switch a{color:var(--link);font-weight:500;text-decoration:none}
-.switch a:hover{text-decoration:underline;text-underline-offset:2px}
-.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;pointer-events:none;background:var(--surface-ink);color:#fff;padding:12px 20px;border-radius:var(--r-full);font-size:13px;font-weight:500;box-shadow:var(--shadow-md);transition:opacity .2s,transform .2s;z-index:60;max-width:min(90vw,420px);text-align:center;overflow-wrap:anywhere}
-.toast.show{opacity:1;transform:translate(-50%,0)}
-@media (max-width:560px){
-  .auth-page{padding:24px 16px}
-  .auth-card{padding:28px 22px;border-radius:14px}
-  .welcome{font-size:25px}
-  .field-row{grid-template-columns:1fr;gap:0}
-  .field-row .field{margin-bottom:16px}
-}
-@media (max-width:400px){
-  .auth-card{padding:24px 16px}
-}
-@media (prefers-reduced-motion:reduce){
-  .spinner{animation:none}
-  .toast,.arrow{transition:none}
-}
-</style>
+<link rel="stylesheet" href="/assets/raycast/tokens.css">
+<link rel="stylesheet" href="/assets/raycast/base.css">
+<link rel="stylesheet" href="/assets/raycast/auth.css">
 </head>
 <body>
 <main class="auth-page">
   <section class="auth-card card" aria-label="Register">
-    <div class="brand"><span class="logo-lockup" role="img" aria-label="EduNexa"><img class="logo-mark" src="/assets/logos/logo-obj-black.svg" alt=""><img class="logo-word" src="/assets/logos/blacktext-transparentbg.svg" alt=""></span></div>
-    <h2 class="welcome">Register</h2>
+    <div class="brand"><img class="brand-logo" src="/assets/logos/whitetext-blackbg.svg" alt="EduNexa" width="84" height="28"></div>
+    <h1 class="welcome">Register</h1>
     <p class="form-sub">Get started with your free EduNexa account.</p>
 
     <form id="regForm" novalidate method="post" action="/register">
