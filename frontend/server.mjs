@@ -34,6 +34,7 @@ const MIME = {
 const ROUTES = [
   [/^\/admin(?:\/courses)?\/?$/, "admin-courses.html"],
   [/^\/(dashboard|my-courses)\/?$/, "dashboard.html"],
+  [/^\/dashboard\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?\/?$/, "dashboard.html"],
   [/^\/overview\/?$/, "overview.html"],
   [/^\/competitions\/?$/, "competitions.html"],
   [/^\/profile\/?$/, "profile.html"],

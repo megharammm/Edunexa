@@ -51,6 +51,24 @@ const languageClass = (language) => {
   return "media-dsa";
 };
 
+function slugify(value) {
+  return String(value || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+function coursePath(course, lesson) {
+  const base = `/dashboard/${slugify(course?.title) || "course"}`;
+  return lesson ? `${base}/${slugify(lesson.title)}` : base;
+}
+
+let suppressUrlPush = false;
+
+function syncCourseUrl(course, lesson, mode) {
+  const url = course ? coursePath(course, lesson) : "/dashboard";
+  if (location.pathname === url) return;
+  if (mode === "push") history.pushState({}, "", url);
+  else history.replaceState({}, "", url);
+}
+
 function showToast(message) {
   if (!toast) return;
   toast.textContent = message;
@@ -476,6 +494,10 @@ function renderLearningWorkspace(courseId, modules, lessonId, focusHeading = fal
   layout.append(sidebar, backdrop, renderLessonArea(courseId, modules, lessonId));
   dialogBody.replaceChildren(layout);
   setSidebarOpen(false);
+  syncCourseUrl(
+    state.data.courses.find((course) => course.id === courseId),
+    courseLessonList(modules).find((lesson) => lesson.id === lessonId) || null
+  );
 
   if (focusHeading) {
     const heading = dialogBody.querySelector(".course-learning-lesson-heading, .course-learning-welcome");
@@ -500,7 +522,7 @@ function renderCourseLoadError(courseId, lessonId, resume, error) {
   dialogBody.replaceChildren(content);
 }
 
-async function openCourse(courseId, lessonId = null, resume = false) {
+async function openCourse(courseId, lessonId = null, resume = false, lessonSlug = null) {
   const requestId = ++state.courseLoadId;
   const course = state.data.courses.find((item) => item.id === courseId);
   if (!course) return;
@@ -513,12 +535,16 @@ async function openCourse(courseId, lessonId = null, resume = false) {
     dialog.showModal();
     document.body.classList.add("course-learning-open");
   }
+  if (!suppressUrlPush && !location.pathname.startsWith("/dashboard/")) syncCourseUrl(course, null, "push");
 
   try {
     const modules = await loadCourseModules(courseId);
     if (requestId !== state.courseLoadId) return;
     const lessons = courseLessonList(modules);
     let activeLessonId = lessons.some((lesson) => lesson.id === lessonId) ? lessonId : null;
+    if (lessonSlug) {
+      activeLessonId = lessons.find((lesson) => slugify(lesson.title) === lessonSlug)?.id || activeLessonId;
+    }
     if (resume) {
       const completed = new Set(progressFor(courseId).completedLessonIds);
       activeLessonId = lessons.find((lesson) => !completed.has(lesson.id))?.id
@@ -597,6 +623,11 @@ dialogBody.addEventListener("click", async (event) => {
       await openCourse(courseId, lessonId);
       return;
     }
+    syncCourseUrl(
+      state.data.courses.find((course) => course.id === courseId),
+      courseLessonList(learning.modules).find((lesson) => lesson.id === lessonId) || null,
+      "push"
+    );
     renderLearningWorkspace(courseId, learning.modules, lessonId, true);
   } else if (button.dataset.courseAction === "retry-course") {
     await openCourse(
@@ -650,11 +681,38 @@ dialog.addEventListener("cancel", (event) => {
   }
 });
 dialog.addEventListener("close", () => {
+  if (!suppressUrlPush) syncCourseUrl(null, null, "push");
   document.body.classList.remove("course-learning-open");
   state.courseLoadId += 1;
   state.learning = null;
   courseLearningProgress.replaceChildren();
   courseSidebarToggle.setAttribute("aria-expanded", "false");
+});
+
+window.addEventListener("popstate", () => {
+  const match = location.pathname.match(/^\/dashboard\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/);
+  suppressUrlPush = true;
+  try {
+    if (!match) {
+      if (dialog.open) dialog.close();
+      return;
+    }
+    const course = state.data?.courses.find((item) => slugify(item.title) === match[1]);
+    if (!course) {
+      if (dialog.open) dialog.close();
+      showToast("That course could not be opened.");
+      return;
+    }
+    if (dialog.open && state.learning?.courseId === course.id) {
+      const lesson = courseLessonList(state.learning.modules)
+        .find((item) => slugify(item.title) === match[2]);
+      renderLearningWorkspace(course.id, state.learning.modules, lesson?.id || null, true);
+      return;
+    }
+    void openCourse(course.id, null, false, match[2] || null);
+  } finally {
+    suppressUrlPush = false;
+  }
 });
 
 courseSearch?.addEventListener("input", () => {
@@ -693,8 +751,16 @@ topicChips?.addEventListener("click", (event) => {
 async function init() {
   try {
     await refresh();
+    const pathMatch = location.pathname.match(/^\/dashboard\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/);
     const requestedCourse = new URLSearchParams(location.search).get("course");
-    if (requestedCourse) {
+    if (pathMatch) {
+      const course = state.data.courses.find((item) => slugify(item.title) === pathMatch[1]);
+      if (course && state.data.enrollments.some((enrollment) => enrollment.course_id === course.id)) {
+        await openCourse(course.id, null, false, pathMatch[2] || null);
+      } else {
+        showToast("That course could not be opened.");
+      }
+    } else if (requestedCourse) {
       if (state.data.enrollments.some((enrollment) => enrollment.course_id === requestedCourse)) {
         await openCourse(requestedCourse);
       } else {
