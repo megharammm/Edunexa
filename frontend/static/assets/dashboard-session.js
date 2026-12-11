@@ -22,9 +22,6 @@ function setUser({ name, email, degree }) {
   const emailEl = document.getElementById("userEmail");
   if (emailEl) emailEl.textContent = email;
 
-  const nameInlineEl = document.getElementById("userNameInline");
-  if (nameInlineEl) nameInlineEl.textContent = name;
-
   const degreeEl = document.getElementById("userDegree");
   if (degreeEl) degreeEl.textContent = degree;
 

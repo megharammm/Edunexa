@@ -135,9 +135,11 @@ function renderLeaderboard(snapshot) {
 
   for (const row of rows) {
     const item = el("div", `lb-row${row.is_you ? " me" : ""}`);
+    const avatar = el("span", "avatar avatar-sm", initials(row.full_name));
+    avatar.setAttribute("aria-hidden", "true");
     item.append(
       el("span", "lb-rank", String(row.rank)),
-      el("span", "avatar avatar-sm", initials(row.full_name)),
+      avatar,
       el("span", "lb-name", row.full_name || "Student"),
       el("span", "lb-pts", `${Number(row.total_points).toLocaleString("en-IN")} pts`)
     );

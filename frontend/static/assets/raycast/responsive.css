@@ -1,0 +1,213 @@
+/* responsive.css - every media query for the EduNexa home page.
+   Loaded after tokens, base, nav, hero, palette, tracks, arena, closing and motion,
+   so each block only overrides layout, spacing and type scale - no base rules here. */
+
+@media (max-width: 1120px) {
+  .container {
+    width: min(var(--container-max), 100% - var(--space-40));
+  }
+
+  .site-head {
+    padding-inline: var(--space-20);
+  }
+
+  .hero {
+    padding-top: var(--space-80);
+  }
+
+  .hero-title {
+    font-size: clamp(40px, 5.2vw, 58px);
+  }
+
+  .arena-shell {
+    gap: var(--space-32);
+  }
+
+  .palette-wrap {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 960px) {
+  .section {
+    padding-block: var(--space-48);
+  }
+
+  .hero-title {
+    font-size: clamp(38px, 5.1vw, 52px);
+  }
+
+  .arena-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arena-copy p {
+    max-width: none;
+  }
+
+  .cta-panel {
+    padding: var(--space-32);
+  }
+}
+
+@media (max-width: 840px) {
+  .nav-links {
+    display: none;
+  }
+
+  .nav-shell {
+    gap: 12px;
+  }
+
+  .hero {
+    padding-top: var(--space-72);
+  }
+}
+
+@media (max-width: 720px) {
+  .section {
+    padding-block: var(--space-40);
+  }
+
+  .section-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-16);
+  }
+
+  .track-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-actions {
+    flex-wrap: wrap;
+  }
+
+  .foot-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .cta-panel {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 640px) {
+  .section-head-copy h2,
+  .arena-copy h2 {
+    font-size: 30px;
+  }
+
+  .cta-copy h2 {
+    font-size: 24px;
+  }
+
+  .palette-search {
+    padding: 10px 12px;
+  }
+
+  .palette-trail {
+    display: none;
+  }
+
+  .palette-foot {
+    gap: 12px;
+  }
+
+  .cta-panel {
+    padding: var(--space-24);
+  }
+
+  .track-card {
+    padding: 20px;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    width: calc(100% - 32px);
+  }
+
+  .site-head {
+    padding-inline: var(--space-16);
+  }
+
+  .nav-shell {
+    padding: 6px 6px 6px 12px;
+  }
+
+  .site-head .brand-logo {
+    height: 24px;
+  }
+
+  .login-link {
+    padding: 6px 8px;
+    font-size: var(--text-12);
+  }
+
+  .btn-sm {
+    padding: 6px 8px;
+  }
+
+  .hero-meta {
+    gap: var(--space-8);
+    letter-spacing: .06em;
+  }
+
+  .hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .hero-actions .btn {
+    width: 100%;
+  }
+
+  .track-card {
+    padding: 20px;
+  }
+}
+
+@media (max-width: 420px) {
+  .hero-title {
+    font-size: 36px;
+  }
+
+  .palette-search {
+    padding: 10px 12px;
+  }
+
+  .palette-foot > span:nth-child(n + 2) {
+    display: none;
+  }
+
+  .foot-links {
+    flex-wrap: wrap;
+    gap: var(--space-16);
+  }
+
+  .foot-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-8);
+  }
+
+  .pipe {
+    display: none;
+  }
+
+  .arena-shell {
+    padding: 20px;
+  }
+
+  .arena-item {
+    align-items: flex-start;
+  }
+
+  .cta-panel {
+    padding: 20px;
+  }
+}

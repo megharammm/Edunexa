@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Course administration - EduNexa</title>
-<link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/monday-theme.css">
-<link rel="stylesheet" href="/assets/dashboard-shell.css">
-<link rel="stylesheet" href="/assets/admin-courses.css">
+<link rel="stylesheet" href="/assets/raycast/tokens.css">
+<link rel="stylesheet" href="/assets/raycast/base.css">
+<link rel="stylesheet" href="/assets/raycast/app-shell.css">
+<link rel="stylesheet" href="/assets/raycast/app-ui.css">
+<link rel="stylesheet" href="/assets/raycast/glass.css">
+<link rel="stylesheet" href="/assets/raycast/page-admin.css">
 </head>
 <body class="dash">
 <div class="dash-layout">
-  <aside class="sidebar" aria-label="Sidebar">
+  <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
     <div class="side-brand">
-      <a href="/overview" aria-label="EduNexa dashboard"><span class="logo-lockup" role="img" aria-label="EduNexa"><img class="logo-mark" src="/assets/logos/logo-obj-black.svg" alt=""><img class="logo-word" src="/assets/logos/blacktext-transparentbg.svg" alt=""></span></a>
+      <a href="/overview" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>
       <span class="badge student-badge">Admin</span>
     </div>
     <nav class="side-nav" aria-label="Dashboard sections">
@@ -27,7 +29,7 @@
     </div>
   </aside>
   <div class="main">
-    <header class="topbar">
+    <header class="topbar" data-glass>
       <div class="page-head">
         <h1 class="heading-md">Course administration</h1>
         <p class="body-sm page-sub">Manage course pricing, content, and publication.</p>
@@ -77,7 +79,7 @@
   </div>
 </div>
 <p class="toast" id="toast" role="status" aria-live="polite"></p>
-<dialog id="courseContentDialog" class="admin-dialog" aria-labelledby="courseContentTitle">
+<dialog id="courseContentDialog" class="admin-dialog" data-glass="panel" aria-labelledby="courseContentTitle">
   <div class="admin-dialog-inner">
     <div class="course-dialog-head">
       <h2 class="heading-sm" id="courseContentTitle"></h2>
@@ -90,5 +92,6 @@
 </dialog>
 <script type="module" src="/assets/dashboard-session.js"></script>
 <script type="module" src="/assets/admin-courses.js"></script>
+<script src="/assets/raycast/glass.js" defer></script>
 </body>
 </html>

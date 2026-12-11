@@ -1,0 +1,184 @@
+/* EduNexa - Raycast home
+   tracks.css - courses section: heading row, "Browse all courses" link,
+   three-column track card grid, card icons, topic chips and card links.
+   All values come from tokens.css; no media queries live here. */
+
+/* Section frame */
+.track-section {
+  border-top: 1px solid var(--line-soft);
+}
+
+/* Heading row: copy on the left, browse link anchored to the baseline */
+.section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-32);
+  margin-bottom: var(--space-40);
+}
+
+.section-head-copy h2 {
+  margin-bottom: 12px;
+  color: var(--color-pure-white);
+  font-family: var(--font-inter);
+  font-size: var(--text-32);
+  font-weight: 400;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.section-head-copy p {
+  max-width: 560px;
+  color: var(--color-ash);
+  font-family: var(--font-inter);
+  font-size: var(--text-16);
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.head-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 24px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid transparent;
+  color: var(--color-mist);
+  font-family: var(--font-inter);
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.head-link:hover {
+  border-color: var(--color-pure-white);
+  color: var(--color-pure-white);
+}
+
+.head-link svg {
+  flex: none;
+}
+
+/* Card grid */
+.track-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--space-16);
+}
+
+/* Key card: raised by the inset key stack, never an outer drop shadow */
+.track-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-width: 0;
+  padding: var(--space-24);
+  border-radius: var(--radius-16);
+  background-color: var(--wash-1);
+  box-shadow: var(--shadow-key);
+  transition: background-color 160ms var(--ease-out);
+}
+
+.track-card:hover,
+.track-card:focus-within {
+  background-color: var(--wash-2);
+}
+
+/* Card head: icon left, difficulty badge right */
+.track-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+
+.track-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--color-graphite);
+  border-radius: var(--radius-circle);
+  background-color: var(--color-obsidian);
+  color: var(--color-mist);
+}
+
+.track-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.track-card h3 {
+  color: var(--color-pure-white);
+  font-family: var(--font-inter);
+  font-size: var(--text-20);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.track-card p {
+  color: var(--color-ash);
+  font-family: var(--font-inter);
+  font-size: var(--text-14);
+  font-weight: 400;
+  line-height: 1.65;
+}
+
+/* Topic chips: mono technical metadata inside recessed badges */
+.track-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.track-topics li {
+  padding: 4px 8px;
+  border: 1px solid var(--color-graphite);
+  border-radius: 6px;
+  background-color: var(--color-obsidian);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Card action pinned to the bottom, arrow slides out on hover */
+.card-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-8);
+  min-height: 24px;
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--color-pure-white);
+  font-family: var(--font-inter);
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 1.2;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.card-link:hover {
+  color: var(--color-mist);
+}
+
+.card-link svg {
+  flex: none;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.card-link:hover svg {
+  transform: translateX(4px);
+}

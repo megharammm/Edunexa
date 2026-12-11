@@ -1,0 +1,567 @@
+/* EduNexa student app - shared UI
+   app-ui.css - panels, shared typography, status, progress, fields,
+   actions, certificates, stats, settings cards, toast and motion guards.
+   Tokens come from tokens.css; .btn/.badge primitives from base.css. */
+
+/* ── Shared typography ─────────────────────────────── */
+.heading-md {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.heading-sm {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-16);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.body-sm {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.5;
+}
+
+.caption {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-11);
+  line-height: 1.4;
+}
+
+.dotsep {
+  color: var(--color-smoke);
+  user-select: none;
+}
+
+/* ── Panels ────────────────────────────────────────── */
+.panel {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  padding: var(--space-20);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background-color: var(--color-ink);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  margin-bottom: var(--space-12);
+}
+
+.panel-head h2 {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-16);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.panel-link {
+  color: var(--color-mist);
+  font-size: var(--text-12);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.panel-link:hover {
+  color: var(--color-pure-white);
+}
+
+.panel-link:active {
+  color: var(--color-ash);
+}
+
+/* ── Badges ───────────────────────────────────────── */
+/* .badge is defined in base.css; app contexts only extend it. */
+.badge {
+  vertical-align: middle;
+}
+
+/* ── Status ───────────────────────────────────────── */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-4);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.status-live {
+  border-color: rgba(255, 99, 99, .3);
+  background-color: rgba(255, 99, 99, .12);
+  color: var(--color-coral-pulse);
+}
+
+.status-live::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-circle);
+  background-color: currentColor;
+}
+
+.status-done {
+  background-color: var(--wash-2);
+  color: var(--color-mist);
+}
+
+.status-done-soft {
+  border-color: transparent;
+  background-color: var(--wash-1);
+  color: var(--color-ash);
+}
+
+/* ── Progress ─────────────────────────────────────── */
+.progress {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-graphite);
+}
+
+.progress-bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--color-mist);
+  transition: width .5s var(--ease-out);
+}
+
+/* ── Empty states ─────────────────────────────────── */
+.empty-text,
+.empty-state {
+  display: block;
+  margin: 0;
+  padding: var(--space-24);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-8);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ── Fields and controls ──────────────────────────── */
+.field {
+  display: grid;
+  gap: 4px;
+}
+
+.field + .field {
+  margin-top: var(--space-12);
+}
+
+.field > label {
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.field:focus-within > label {
+  color: var(--color-mist);
+}
+
+.control input:where(:not([type="checkbox"], [type="radio"], [type="hidden"])),
+.control select,
+.select {
+  height: 36px;
+  min-width: 0;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--color-smoke);
+  border-radius: var(--radius-8);
+  background-color: var(--color-obsidian);
+  color: var(--color-pure-white);
+  font-family: var(--font-inter);
+  font-size: var(--text-13);
+  line-height: 1.2;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.control input:where(:not([type="checkbox"], [type="radio"], [type="hidden"])),
+.control select {
+  width: 100%;
+}
+
+.control select,
+.select {
+  padding-right: 30px;
+  cursor: pointer;
+}
+
+.select {
+  min-width: 140px;
+}
+
+.control input:where(:not([type="checkbox"], [type="radio"], [type="hidden"])):hover:not(:disabled):not([readonly]),
+.control select:hover:not(:disabled),
+.select:hover:not(:disabled) {
+  border-color: var(--color-ash);
+}
+
+.control input:where(:not([type="checkbox"], [type="radio"], [type="hidden"])):focus,
+.control select:focus,
+.select:focus {
+  border-color: var(--color-mist);
+  box-shadow: 0 0 0 3px rgba(230, 230, 230, .18);
+}
+
+.control input:focus-visible,
+.control select:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--color-mist);
+  outline-offset: 3px;
+}
+
+.control input::placeholder {
+  color: var(--color-ash);
+  opacity: 1;
+}
+
+.control input[readonly] {
+  color: var(--color-ash);
+  cursor: default;
+}
+
+.control input:disabled,
+.control select:disabled,
+.select:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.control input.invalid,
+.control select.invalid,
+.select.invalid,
+.control input[aria-invalid="true"],
+.control select[aria-invalid="true"] {
+  border-color: var(--color-coral-pulse);
+  background-color: var(--color-ember-hush);
+}
+
+.control input.invalid:focus-visible,
+.control select.invalid:focus-visible,
+.select.invalid:focus-visible,
+.control input[aria-invalid="true"]:focus-visible,
+.control select[aria-invalid="true"]:focus-visible {
+  outline-color: var(--color-coral-pulse);
+}
+
+.err {
+  display: none;
+  margin-top: 2px;
+  color: var(--color-coral-pulse);
+  font-size: var(--text-11);
+  line-height: 1.4;
+}
+
+.err.show {
+  display: block;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: 4px;
+}
+
+/* ── Actions ──────────────────────────────────────── */
+.btn-primary {
+  border-color: var(--color-mist);
+  background-color: var(--color-mist);
+  color: var(--color-iron);
+  box-shadow: var(--shadow-action);
+}
+
+.btn-primary:not(:disabled):not([aria-disabled="true"]):hover {
+  border-color: var(--color-pure-white);
+  background-color: var(--color-pure-white);
+}
+
+.btn-primary:not(:disabled):not([aria-disabled="true"]):active {
+  border-color: var(--color-mist);
+  background-color: var(--color-mist);
+  transform: translateY(1px);
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--color-ash);
+}
+
+.btn-ghost:not(:disabled):not([aria-disabled="true"]):hover {
+  background-color: var(--wash-2);
+  color: var(--color-pure-white);
+}
+
+.btn-ghost:not(:disabled):not([aria-disabled="true"]):active {
+  background-color: var(--wash-3);
+  color: var(--color-pure-white);
+  transform: translateY(1px);
+}
+
+.btn-danger {
+  border-color: rgba(255, 99, 99, .35);
+  background-color: var(--color-ember-hush);
+  color: #ffb3b3;
+}
+
+.btn-danger:not(:disabled):not([aria-disabled="true"]):hover {
+  border-color: rgba(255, 99, 99, .5);
+  background-color: #5a2b2c;
+  color: var(--color-pure-white);
+}
+
+.btn-danger:not(:disabled):not([aria-disabled="true"]):active {
+  background-color: var(--color-ember-hush);
+  transform: translateY(1px);
+}
+
+.btn-primary:disabled,
+.btn-ghost:disabled,
+.btn-danger:disabled,
+.btn-primary[aria-disabled="true"],
+.btn-ghost[aria-disabled="true"],
+.btn-danger[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+/* ── Certificates ─────────────────────────────────── */
+.cert-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-10) 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.cert-row:first-of-type {
+  border-top: 0;
+}
+
+.cert-row > div:not(.cert-icon) {
+  flex: 1;
+  min-width: 0;
+}
+
+.cert-row h3 {
+  margin: 0 0 2px;
+  color: var(--color-pure-white);
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.cert-row .caption {
+  font-size: var(--text-11);
+}
+
+.cert-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-circle);
+  background-color: var(--color-obsidian);
+  color: var(--color-mist);
+}
+
+/* ── Stats ────────────────────────────────────────── */
+.stat-label {
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.stat-value {
+  color: var(--color-pure-white);
+  font-size: var(--text-20);
+  font-weight: 500;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Settings cards ───────────────────────────────── */
+.settings-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: var(--space-20);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background-color: var(--color-ink);
+  scroll-margin-top: 88px;
+}
+
+/* ── Toast ────────────────────────────────────────── */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  z-index: 80;
+  max-width: min(90vw, 420px);
+  margin: 0;
+  padding: 10px var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background-color: var(--color-ink);
+  color: var(--color-mist);
+  font-family: var(--font-inter);
+  font-size: var(--text-12);
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 12px);
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ── Reduced motion ──────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .toast {
+    transform: translate(-50%, 0);
+  }
+}
+
+.reduce-motion {
+  scroll-behavior: auto;
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.reduce-motion .toast {
+  transform: translate(-50%, 0);
+}
+
+/* ---------- Overlay dialogs (course content, competition exam) ---------- */
+dialog,
+.course-dialog,
+.competition-dialog {
+  width: min(92vw, 720px);
+  max-width: 720px;
+  max-height: min(86vh, 820px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background-color: var(--color-ink);
+  color: var(--color-pure-white);
+  box-shadow: 0 40px 80px rgba(0, 0, 0, .6);
+}
+
+dialog::backdrop {
+  background-color: rgba(4, 5, 6, .72);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.course-dialog-inner,
+.competition-dialog-inner {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: min(86vh, 820px);
+}
+
+.course-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-12) var(--space-20);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.course-dialog-head h2 {
+  margin: 0;
+  font-size: var(--text-18);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+#courseDialogBody,
+#examBody {
+  min-height: 0;
+  padding: var(--space-20);
+  overflow-y: auto;
+}
+
+@media (max-width: 420px) {
+  dialog {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 48px);
+  }
+
+  .course-dialog-head {
+    padding: var(--space-12) var(--space-16);
+  }
+
+  #courseDialogBody,
+  #examBody {
+    padding: var(--space-16);
+  }
+}
+

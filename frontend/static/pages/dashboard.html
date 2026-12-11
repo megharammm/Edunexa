@@ -4,25 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dashboard - EduNexa</title>
-<<<<<<< HEAD
-<link rel="stylesheet" href="/assets/monday-theme.css">
-<link rel="stylesheet" href="/assets/dashboard-shell.css">
-<link rel="stylesheet" href="/assets/dashboard-courses.css">
-<link rel="stylesheet" href="/assets/tilted-card.css">
-=======
 <link rel="stylesheet" href="/assets/raycast/tokens.css">
 <link rel="stylesheet" href="/assets/raycast/base.css">
 <link rel="stylesheet" href="/assets/raycast/app-shell.css">
 <link rel="stylesheet" href="/assets/raycast/app-ui.css">
+<link rel="stylesheet" href="/assets/raycast/glass.css">
 <link rel="stylesheet" href="/assets/raycast/page-courses.css">
 <link rel="stylesheet" href="/assets/dashboard-courses.css">
->>>>>>> 0c9f801 (feat: complete Python Basics student learning experience)
 </head>
 <body class="dash">
 <div class="dash-layout">
-  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+  <aside class="sidebar" data-glass="rail" id="sidebar" aria-label="Sidebar">
     <div class="side-brand">
-      <a href="/overview" aria-label="EduNexa dashboard"><span class="logo-lockup" role="img" aria-label="EduNexa"><img class="logo-mark" src="/assets/logos/logo-obj-black.svg" alt=""><img class="logo-word" src="/assets/logos/blacktext-transparentbg.svg" alt=""></span></a>
+      <a href="/overview" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>
       <span class="badge student-badge">Student</span>
     </div>
     <nav class="side-nav" aria-label="Dashboard sections">
@@ -35,16 +29,16 @@
     <div class="side-foot">
       <a class="side-link" href="/login" id="logoutBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg> Logout</a>
       <div class="pro-card" id="proCard">
-        <img class="pro-logo" src="/assets/logos/logo-obj-black.svg" alt="" width="20">
+        <img class="pro-logo" src="/assets/logos/logo-obj-white.svg" alt="" width="20">
         <div class="pro-copy"><b>Student workspace</b><small>Learning dashboard</small></div>
       </div>
     </div>
   </aside>
   <div class="main">
-    <header class="topbar">
+    <header class="topbar" data-glass>
       <div class="page-head">
         <h1 class="heading-md" id="pageTitle">Courses</h1>
-        <p class="body-sm page-sub" id="pageSub">Explore &amp; manage your learning journey <span class="dotsep">·</span> <span id="userNameInline">Student</span> <span class="dotsep">·</span> <span id="userDegree"></span></p>
+        <p class="body-sm page-sub" id="pageSub">Explore &amp; manage your learning journey <span class="dotsep">·</span> <span id="userDegree"></span></p>
       </div>
       <div class="topbar-tools">
         <div class="control global-search"><input id="globalSearch" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search"></div>
@@ -65,7 +59,7 @@
     </header>
     <main class="content">
       <section class="explore" id="courses">
-        <h2 class="heading-md">Explore Courses</h2>
+        <h2 class="heading-sm">Explore Courses</h2>
         <p class="body-sm">Build skills that prepare you for tomorrow.</p>
         <div class="course-toolbar">
           <div class="control course-search">
@@ -87,14 +81,14 @@
           </select>
         </div>
         <div class="chips" id="topicChips" role="group" aria-label="Topics">
-          <button class="chip active" type="button" data-topic="all">All Courses</button>
+          <button class="chip active" type="button" data-topic="all" aria-pressed="true">All Courses</button>
         </div>
         <p class="empty-state" id="courseLoading" role="status">Loading published courses...</p>
         <div class="course-grid" id="courseGrid"></div>
         <p class="empty-state" id="courseEmpty" hidden>No courses match your filters.</p>
       </section>
       <section class="my-courses" id="myCourses">
-        <h2 class="heading-md">My Courses</h2>
+        <h2 class="heading-sm">My Courses</h2>
         <p class="body-sm">Continue where you left off.</p>
         <p class="empty-state" id="myCourseLoading" role="status">Loading your enrollments...</p>
         <div class="my-grid" id="myCourseGrid"></div>
@@ -108,7 +102,7 @@
   <div class="course-dialog-inner course-learning-inner">
     <header class="course-learning-topbar">
       <a class="course-learning-brand" href="/overview" aria-label="EduNexa dashboard">
-        <img src="/assets/logos/whitetext-blackbg.svg" alt="EduNexa" width="84" height="28">
+        <img src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="114" height="22">
       </a>
       <div class="course-learning-identity">
         <span class="course-learning-eyebrow">LEARNING</span>
@@ -131,6 +125,8 @@
 </dialog>
 <script type="module" src="/assets/dashboard-session.js"></script>
 <script type="module" src="/assets/dashboard-courses.js"></script>
-<script src="/assets/tilted-card.js" defer></script>
+<script type="module" src="/assets/global-search.js"></script>
+
+<script src="/assets/raycast/glass.js" defer></script>
 </body>
 </html>

@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Competitions - EduNexa</title>
-<link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/monday-theme.css">
-<link rel="stylesheet" href="/assets/dashboard-shell.css">
-<link rel="stylesheet" href="/assets/dashboard-competitions.css">
+<link rel="stylesheet" href="/assets/raycast/tokens.css">
+<link rel="stylesheet" href="/assets/raycast/base.css">
+<link rel="stylesheet" href="/assets/raycast/app-shell.css">
+<link rel="stylesheet" href="/assets/raycast/app-ui.css">
+<link rel="stylesheet" href="/assets/raycast/glass.css">
+<link rel="stylesheet" href="/assets/raycast/page-competitions.css">
 </head>
 <body class="dash">
 <div class="dash-layout">
-  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+  <aside class="sidebar" data-glass="rail" id="sidebar" aria-label="Sidebar">
     <div class="side-brand">
-      <a href="/overview" aria-label="EduNexa dashboard"><span class="logo-lockup" role="img" aria-label="EduNexa"><img class="logo-mark" src="/assets/logos/logo-obj-black.svg" alt=""><img class="logo-word" src="/assets/logos/blacktext-transparentbg.svg" alt=""></span></a>
+      <a href="/overview" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>
       <span class="badge student-badge">Student</span>
     </div>
     <nav class="side-nav" aria-label="Dashboard sections">
@@ -26,16 +28,16 @@
     <div class="side-foot">
       <a class="side-link" href="/login" id="logoutBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg> Logout</a>
       <div class="pro-card" id="proCard">
-        <img class="pro-logo" src="/assets/logos/logo-obj-black.svg" alt="" width="20">
+        <img class="pro-logo" src="/assets/logos/logo-obj-white.svg" alt="" width="20">
         <div class="pro-copy"><b>Student workspace</b><small>Learning dashboard</small></div>
       </div>
     </div>
   </aside>
   <div class="main">
-    <header class="topbar">
+    <header class="topbar" data-glass>
       <div class="page-head">
         <h1 class="heading-md" id="pageTitle">Competitions</h1>
-        <p class="body-sm page-sub" id="pageSub">Compete, climb the ranks and win rewards <span class="dotsep">·</span> <span id="userNameInline">Student</span> <span class="dotsep">·</span> <span id="userDegree"></span></p>
+        <p class="body-sm page-sub" id="pageSub">Compete, climb the ranks and win rewards <span class="dotsep">·</span> <span id="userDegree"></span></p>
       </div>
       <div class="topbar-tools">
         <div class="control global-search"><input id="globalSearch" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search"></div>
@@ -55,11 +57,11 @@
       </div>
     </header>
     <main class="content">
-      <div class="seg-tabs" id="compTabs" role="tablist" aria-label="Filter competitions">
-        <button class="seg-tab active" type="button" role="tab" data-filter="all" aria-selected="true">All</button>
-        <button class="seg-tab" type="button" role="tab" data-filter="live" aria-selected="false">Live</button>
-        <button class="seg-tab" type="button" role="tab" data-filter="upcoming" aria-selected="false">Upcoming</button>
-        <button class="seg-tab" type="button" role="tab" data-filter="past" aria-selected="false">Past</button>
+      <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
+        <button class="seg-tab active" type="button" data-filter="all" aria-pressed="true">All</button>
+        <button class="seg-tab" type="button" data-filter="live" aria-pressed="false">Live</button>
+        <button class="seg-tab" type="button" data-filter="upcoming" aria-pressed="false">Upcoming</button>
+        <button class="seg-tab" type="button" data-filter="past" aria-pressed="false">Past</button>
       </div>
       <div class="field">
         <div class="topbar-tools">
@@ -72,6 +74,7 @@
         </div>
       </div>
       <p class="empty-state" id="compLoading" role="status">Loading competitions...</p>
+      <h2 class="sr-only">Competitions</h2>
       <div class="comp-grid" id="compGrid"></div>
       <p class="empty-state" id="compEmpty" hidden>No competitions match your filters.</p>
       <section class="panel board-panel">
@@ -91,7 +94,7 @@
   </div>
 </div>
 <p class="toast" id="toast" role="status" aria-live="polite"></p>
-<dialog id="competitionDialog" class="competition-dialog" aria-labelledby="examTitle">
+<dialog id="competitionDialog" class="competition-dialog" data-glass="panel" aria-labelledby="examTitle">
   <div class="competition-dialog-inner">
     <div class="course-dialog-head">
       <h2 id="examTitle"></h2>
@@ -102,5 +105,7 @@
 </dialog>
 <script type="module" src="/assets/dashboard-session.js"></script>
 <script type="module" src="/assets/dashboard-competitions.js"></script>
+<script type="module" src="/assets/global-search.js"></script>
+<script src="/assets/raycast/glass.js" defer></script>
 </body>
 </html>

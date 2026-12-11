@@ -1,0 +1,117 @@
+/* arena.css - Competitions section for the EduNexa home page.
+   Owns .arena-section, .arena-shell, .arena-copy, .arena-list, .arena-item,
+   .arena-item-icon and .arena-item-copy. The warm corner tint sits behind
+   the panel content; all breakpoints for this file live in responsive.css. */
+
+.arena-section {
+  position: relative;
+}
+
+.arena-shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.05fr .95fr;
+  align-items: center;
+  gap: var(--space-48);
+  overflow: hidden;
+  padding: var(--space-40);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-20);
+  background-color: var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+/* Soft coral-tinted glow in the top-right corner, kept behind the content. */
+.arena-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(
+    ellipse 55% 75% at 100% 0%,
+    rgba(69, 35, 36, .62) 0%,
+    rgba(69, 35, 36, 0) 72%
+  );
+}
+
+.arena-shell > * {
+  position: relative;
+  z-index: 1;
+}
+
+.arena-copy h2 {
+  margin-bottom: 12px;
+  font-family: var(--font-inter);
+  font-size: var(--text-32);
+  font-weight: 400;
+  line-height: 1.15;
+  color: var(--color-pure-white);
+}
+
+.arena-copy p {
+  max-width: 440px;
+  margin-bottom: var(--space-24);
+  font-size: var(--text-16);
+  line-height: 1.6;
+  color: var(--color-ash);
+}
+
+.arena-list {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.arena-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background-color: var(--wash-1);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.arena-item-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--color-graphite);
+  border-radius: var(--radius-circle);
+  background-color: var(--color-obsidian);
+  color: var(--color-mist);
+}
+
+.arena-item-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.arena-item-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.arena-item-copy strong {
+  font-size: var(--text-13);
+  font-weight: 500;
+  color: var(--color-pure-white);
+}
+
+.arena-item-copy p {
+  font-size: var(--text-12);
+  line-height: 1.5;
+  color: var(--color-ash);
+}
+
+/* Layout context only - the tags themselves are styled in base.css. */
+.arena-item .live-tag,
+.arena-item .mono-tag {
+  flex: none;
+  margin-left: auto;
+}

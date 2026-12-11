@@ -1,5 +1,9 @@
 # EduNexa dashboard page - design notes
 
+> **Superseded 2026-12-10** by the Raycast whole-site rebuild. See `DESIGN.md`
+> and `docs/design/raycast-site.design.md`. The notes below describe the
+> previous monday-inspired implementation and are kept for history.
+
 The student dashboard (`/dashboard`) is the post-sign-in / post-registration home for
 students. It shows the "Courses" view: a persistent account shell around an
 "Explore Courses" catalogue and a "My Courses" progress list, styled only with the

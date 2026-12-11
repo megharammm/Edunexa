@@ -76,6 +76,27 @@ async function getMyEnrollments(userId) {
   return data || [];
 }
 
+let searchCatalogCache = null;
+
+export async function loadSearchCatalog() {
+  if (searchCatalogCache) return searchCatalogCache;
+  await requireUser();
+  const [courses, competitionsResult] = await Promise.all([
+    getPublishedCourses(),
+    supabase
+      .from("competitions")
+      .select("id,title,description,status,start_at")
+      .neq("status", "cancelled")
+      .order("start_at")
+  ]);
+  if (competitionsResult.error) throw competitionsResult.error;
+  searchCatalogCache = {
+    courses,
+    competitions: competitionsResult.data || []
+  };
+  return searchCatalogCache;
+}
+
 export async function loadCoursesPage() {
   const user = await requireUser();
   const [courses, enrollments] = await Promise.all([

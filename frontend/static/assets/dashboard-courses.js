@@ -37,6 +37,11 @@ const state = {
   learning: null
 };
 
+const initialQuery = new URLSearchParams(location.search).get("q") || "";
+state.query = initialQuery;
+if (courseSearch) courseSearch.value = initialQuery;
+if (globalSearch) globalSearch.value = initialQuery;
+
 const levelOrder = { Basic: 0, Intermediate: 1, Advanced: 2 };
 const languageClass = (language) => {
   const value = String(language || "").toLowerCase();
@@ -240,6 +245,7 @@ function populateLanguageFilters(courses) {
     const chip = element("button", "chip", language);
     chip.type = "button";
     chip.dataset.topic = language;
+    chip.setAttribute("aria-pressed", "false");
     topicChips.append(chip);
   }
 }
@@ -406,10 +412,16 @@ function renderLessonArea(courseId, modules, lessonId) {
   }
 
   const module = modules.find((item) => item.lessons.some((entry) => entry.id === lesson.id));
+  let lessonBody;
+  try {
+    lessonBody = renderLessonMarkdown(lesson.content || "No lesson content is available yet.");
+  } catch {
+    lessonBody = element("pre", "lesson-markdown", lesson.content || "");
+  }
   reading.append(
     element("p", "course-learning-breadcrumb", `${module?.title || "Course"} · Lesson ${lesson.sort_order}`),
     element("h1", "course-learning-lesson-heading", lesson.title),
-    renderLessonMarkdown(lesson.content || "No lesson content is available yet.")
+    lessonBody
   );
 
   const controls = element("nav", "course-learning-controls");
@@ -489,15 +501,18 @@ function renderCourseLoadError(courseId, lessonId, resume, error) {
 }
 
 async function openCourse(courseId, lessonId = null, resume = false) {
+  const requestId = ++state.courseLoadId;
   const course = state.data.courses.find((item) => item.id === courseId);
   if (!course) return;
 
   dialogTitle.textContent = course.title;
-  const requestId = ++state.courseLoadId;
   const loading = element("p", "course-learning-loading", "Loading course content…");
   loading.setAttribute("role", "status");
   dialogBody.replaceChildren(loading);
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    dialog.showModal();
+    document.body.classList.add("course-learning-open");
+  }
 
   try {
     const modules = await loadCourseModules(courseId);
@@ -510,7 +525,7 @@ async function openCourse(courseId, lessonId = null, resume = false) {
         || lessons[0]?.id
         || null;
     }
-    renderLearningWorkspace(courseId, modules, activeLessonId, Boolean(activeLessonId));
+    renderLearningWorkspace(courseId, modules, activeLessonId, true);
   } catch (error) {
     if (requestId !== state.courseLoadId) return;
     renderCourseLoadError(courseId, lessonId, resume, error);
@@ -592,14 +607,18 @@ dialogBody.addEventListener("click", async (event) => {
   } else if (button.dataset.courseAction === "close-sidebar") {
     setSidebarOpen(false);
   } else if (button.dataset.courseAction === "complete-lesson") {
+    const lessonId = button.dataset.lessonId;
     button.disabled = true;
     try {
-      await markLessonComplete(button.dataset.lessonId);
-      addCompletedLesson(courseId, button.dataset.lessonId);
+      await markLessonComplete(lessonId);
+      addCompletedLesson(courseId, lessonId);
       render();
       showToast("Lesson completion saved.");
-      if (state.learning?.courseId === courseId) {
-        renderLearningWorkspace(courseId, state.learning.modules, button.dataset.lessonId);
+      if (state.learning?.courseId === courseId && state.learning?.lessonId === lessonId) {
+        const scrollTop = dialogBody.querySelector(".course-learning-main")?.scrollTop || 0;
+        renderLearningWorkspace(courseId, state.learning.modules, lessonId, true);
+        const restored = dialogBody.querySelector(".course-learning-main");
+        if (restored) restored.scrollTop = scrollTop;
       }
     } catch (error) {
       button.disabled = false;
@@ -614,6 +633,11 @@ courseSidebarToggle.addEventListener("click", () => {
   setSidebarOpen(!isOpen);
 });
 
+const sidebarQuery = window.matchMedia("(max-width: 900px)");
+sidebarQuery.addEventListener("change", () => {
+  if (!sidebarQuery.matches) setSidebarOpen(false);
+});
+
 dialog.querySelector("[data-close-course-dialog]")?.addEventListener("click", () => dialog.close());
 dialog.addEventListener("click", (event) => {
   if (event.target === dialog) dialog.close();
@@ -626,6 +650,7 @@ dialog.addEventListener("cancel", (event) => {
   }
 });
 dialog.addEventListener("close", () => {
+  document.body.classList.remove("course-learning-open");
   state.courseLoadId += 1;
   state.learning = null;
   courseLearningProgress.replaceChildren();
@@ -634,12 +659,6 @@ dialog.addEventListener("close", () => {
 
 courseSearch?.addEventListener("input", () => {
   state.query = courseSearch.value;
-  render();
-});
-
-globalSearch?.addEventListener("input", () => {
-  state.query = globalSearch.value;
-  if (courseSearch) courseSearch.value = globalSearch.value;
   render();
 });
 
@@ -662,7 +681,9 @@ topicChips?.addEventListener("click", (event) => {
   const chip = event.target instanceof Element ? event.target.closest(".chip") : null;
   if (!chip || !topicChips.contains(chip)) return;
   topicChips.querySelectorAll(".chip").forEach((item) => {
-    item.classList.toggle("active", item === chip);
+    const active = item === chip;
+    item.classList.toggle("active", active);
+    item.setAttribute("aria-pressed", String(active));
   });
   state.language = chip.dataset.topic || "all";
   filterLanguage.value = state.language;
@@ -673,11 +694,12 @@ async function init() {
   try {
     await refresh();
     const requestedCourse = new URLSearchParams(location.search).get("course");
-    if (
-      requestedCourse &&
-      state.data.enrollments.some((enrollment) => enrollment.course_id === requestedCourse)
-    ) {
-      await openCourse(requestedCourse);
+    if (requestedCourse) {
+      if (state.data.enrollments.some((enrollment) => enrollment.course_id === requestedCourse)) {
+        await openCourse(requestedCourse);
+      } else {
+        showToast("That course could not be opened.");
+      }
     }
   } catch (error) {
     showToast(error.message || "Unable to load courses.");

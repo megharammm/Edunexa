@@ -1,0 +1,185 @@
+/* Overview - Raycast cockpit
+   page-overview.css - greeting, stat tiles, continue-learning rows,
+   upcoming-competition rows and the leaderboard list.
+   Shared components (.panel, .progress, .status, .caption, .stat-label,
+   .stat-value, .cert-row) are owned by app-ui.css; .avatar-sm by app-shell.css.
+   Every color, type, space and radius value comes from tokens.css. */
+
+/* ── Greeting ─────────────────────────────────────── */
+.overview-greeting {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-20);
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+/* ── Stat tiles ───────────────────────────────────── */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-12);
+}
+
+.stat-card {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  background-color: var(--color-ink);
+}
+
+.stat-trend {
+  color: var(--color-mist);
+  font-size: var(--text-11);
+  line-height: 1.3;
+}
+
+/* ── Continue learning ────────────────────────────── */
+.resume-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.resume-media {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background-color: var(--color-obsidian);
+  background-image: radial-gradient(circle at 30% 25%, var(--wash-3), transparent 70%);
+}
+
+.resume-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.resume-copy h3 {
+  margin: 0 0 2px;
+  color: var(--color-pure-white);
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.resume-copy .progress {
+  max-width: 220px;
+  margin-top: var(--space-6);
+}
+
+/* ── Upcoming competitions ────────────────────────── */
+.event-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-12) 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.event-row > div {
+  min-width: 0;
+}
+
+.event-row h3 {
+  margin: 0 0 2px;
+  color: var(--color-pure-white);
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+/* ── Leaderboard ─────────────────────────────────── */
+.lb-row {
+  display: grid;
+  grid-template-columns: 28px 26px 1fr auto;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.lb-rank {
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.lb-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lb-pts {
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.lb-row.me {
+  margin-inline: calc(var(--space-8) * -1);
+  padding-inline: var(--space-8);
+  border-radius: var(--radius-8);
+  background-color: var(--wash-2);
+  color: var(--color-pure-white);
+}
+
+.lb-row.me .lb-name {
+  color: var(--color-pure-white);
+}
+
+/* ── Overview responsiveness ─────────────────────── */
+@media (max-width: 1120px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Page-scoped reuse of the course media identity + countdown emphasis. */
+.resume-media.media-python-sm {
+  background:
+    radial-gradient(120% 130% at 50% 0%, var(--color-cobalt-edge), transparent 68%),
+    var(--color-deep-space);
+}
+
+.resume-media.media-c-sm {
+  background:
+    radial-gradient(120% 130% at 50% 0%, var(--wash-4), transparent 68%),
+    var(--color-obsidian);
+}
+
+.resume-media.media-java-sm {
+  background:
+    radial-gradient(120% 130% at 50% 0%, var(--color-ember-hush), transparent 68%),
+    var(--color-ink);
+}
+
+.event-row .countdown {
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+}

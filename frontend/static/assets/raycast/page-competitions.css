@@ -1,0 +1,351 @@
+/* Competitions - Raycast result cards, segmented filters and the board.
+   Page layer: consumes tokens.css + base.css, runs after app-shell.css and
+   app-ui.css. Only page-specific selectors live here; shell chrome, panels,
+   badges, statuses and buttons stay in their owning layers. */
+
+/* ── Segmented filter ─────────────────────────────── */
+
+.seg-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-self: start;
+  max-width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background-color: var(--wash-1);
+}
+
+.seg-tab {
+  padding: var(--space-6) var(--space-12);
+  border: 0;
+  border-radius: var(--radius-6);
+  background-color: transparent;
+  color: var(--color-ash);
+  font-family: var(--font-inter);
+  font-size: var(--text-12);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.seg-tab:hover:not(.active) {
+  color: var(--color-pure-white);
+  background-color: var(--wash-2);
+}
+
+.seg-tab:active:not(.active) {
+  background-color: var(--wash-3);
+}
+
+.seg-tab.active {
+  background-color: var(--color-mist);
+  color: var(--color-iron);
+}
+
+.seg-tab:focus-visible {
+  outline: 2px solid var(--color-mist);
+  outline-offset: 2px;
+}
+
+/* ── Search row ──────────────────────────────────── */
+
+.comp-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ── Competition grid ────────────────────────────── */
+
+.comp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-16);
+  min-width: 0;
+}
+
+/* ── Competition card ────────────────────────────── */
+
+.comp-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  min-width: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-16);
+  background-color: var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+.comp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.comp-prize {
+  flex: none;
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.comp-title {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+.comp-meta {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.5;
+}
+
+.comp-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-6);
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-11);
+  line-height: 1.4;
+}
+
+.countdown {
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.comp-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.comp-tags:empty {
+  display: none;
+}
+
+.comp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin-top: auto;
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--line-soft);
+}
+
+.comp-foot .caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-foot .btn {
+  flex: none;
+}
+
+.comp-done {
+  border: 1px solid var(--line-soft);
+  background-color: var(--wash-1);
+  color: var(--color-ash);
+  font-weight: 500;
+}
+
+/* ── Leaderboard board ──────────────────────────── */
+
+.board-panel {
+  min-width: 0;
+  margin-top: 0;
+}
+
+.board-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-table th {
+  padding: var(--space-8) var(--space-10);
+  border-bottom: 1px solid var(--line);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: .08em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.board-table td {
+  padding: var(--space-10);
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.4;
+}
+
+.board-table th:first-child,
+.board-table td:first-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.board-table td:first-child {
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-weight: 500;
+}
+
+.board-table tbody tr {
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.board-table tbody tr:hover {
+  background-color: var(--wash-1);
+}
+
+.board-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.board-note {
+  margin-top: var(--space-12);
+}
+
+/* ── Responsive ─────────────────────────────────── */
+
+@media (max-width: 1120px) {
+  .comp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .comp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .board-table th:nth-child(3),
+  .board-table td:nth-child(3) {
+    display: none;
+  }
+}
+
+/* ---------- Competition exam dialog ---------- */
+.exam-question {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.exam-options {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.exam-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background-color: var(--wash-1);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.exam-option:hover {
+  border-color: var(--wash-4);
+  background-color: var(--wash-2);
+  color: var(--color-pure-white);
+}
+
+.exam-option input {
+  flex: none;
+  margin-top: 2px;
+  accent-color: var(--color-mist);
+}
+
+.exam-option:has(input:checked) {
+  border-color: var(--color-mist);
+  background-color: var(--wash-3);
+  color: var(--color-pure-white);
+}
+
+.exam-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
+}
+
+.exam-question-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  margin-top: var(--space-16);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--line-soft);
+}
+
+.exam-question-nav .btn {
+  min-width: 34px;
+  justify-content: center;
+}
+
+.exam-question-nav .btn.active {
+  border-color: var(--color-mist);
+  background-color: var(--color-mist);
+  color: var(--color-iron);
+}
+
+.exam-question-nav .btn.answered:not(.active) {
+  border-color: var(--color-ash);
+  color: var(--color-pure-white);
+}
+
+.exam-result {
+  display: grid;
+  gap: var(--space-8);
+}
+
