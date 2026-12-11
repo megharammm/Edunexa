@@ -1,6 +1,6 @@
 /* Liquid glass chrome - vanilla port of the liquid-glass surface look.
    Owns [data-glass]: the home nav capsule, the app topbar and the sidebar rail.
-   Loaded last so it overrides the flat fills in nav.css and app-shell.css. */
+   Loaded after the shell so it overrides the flat fills in nav.css and app-shell.css. */
 
 /* Surfaces keep their own positioning (sticky rail and topbar); only the
    paint changes. */
