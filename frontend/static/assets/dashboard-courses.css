@@ -218,11 +218,7 @@ body.course-learning-open {
 }
 
 .course-learning-module-description {
-  margin: 0;
-  padding: 0 var(--space-8) var(--space-6);
-  color: var(--color-ash);
-  font-size: var(--text-11);
-  line-height: 1.5;
+  display: none;
 }
 
 .course-learning-module-progress {
