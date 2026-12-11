@@ -30,8 +30,8 @@
   pointer-events: none;
   background-image: radial-gradient(
     ellipse 55% 75% at 100% 0%,
-    rgba(69, 35, 36, .5) 0%,
-    rgba(69, 35, 36, 0) 70%
+    rgba(69, 35, 36, .62) 0%,
+    rgba(69, 35, 36, 0) 72%
   );
 }
 

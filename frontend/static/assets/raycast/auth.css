@@ -6,8 +6,9 @@
 body {
   background-color: var(--color-void-black);
   background-image:
-    radial-gradient(52% 38% at 50% 16%, rgba(20, 60, 163, .30), transparent 70%),
-    radial-gradient(40% 30% at 88% 94%, rgba(255, 99, 99, .07), transparent 70%);
+    radial-gradient(ellipse 58% 44% at 50% -4%, rgba(20, 60, 163, .46), transparent 70%),
+    radial-gradient(ellipse 44% 38% at 94% 4%, rgba(255, 99, 99, .14), transparent 72%),
+    radial-gradient(ellipse 62% 48% at 6% 102%, rgba(69, 35, 36, .34), transparent 72%);
   background-repeat: no-repeat;
 }
 
@@ -50,7 +51,7 @@ body {
 .welcome {
   margin: 0 0 var(--space-8);
   color: var(--color-pure-white);
-  font-size: 28px;
+  font-size: 32px;
   font-weight: 400;
   line-height: 1.15;
   letter-spacing: -.01em;
@@ -463,7 +464,7 @@ body {
   margin: var(--space-16) 0;
   color: var(--color-ash);
   font-family: var(--font-geistmono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 500;
   line-height: 1.4;
   letter-spacing: .08em;
@@ -674,7 +675,7 @@ dialog[open]::backdrop {
 
   .auth-title,
   .welcome {
-    font-size: 24px;
+    font-size: 28px;
   }
 
 }
@@ -691,7 +692,7 @@ dialog[open]::backdrop {
 
   .divider {
     gap: var(--space-8);
-    font-size: 8px;
+    font-size: 10px;
   }
 
   .dlg {

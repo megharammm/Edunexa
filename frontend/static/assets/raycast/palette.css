@@ -23,8 +23,8 @@
     radial-gradient(ellipse 50% 60% at 24% 40%, var(--color-cobalt-edge), transparent 70%),
     radial-gradient(ellipse 46% 54% at 78% 32%, var(--color-deep-space), transparent 72%),
     radial-gradient(ellipse 42% 50% at 68% 82%, var(--color-coral-pulse), transparent 70%);
-  opacity: .22;
-  filter: blur(60px);
+  opacity: .34;
+  filter: blur(70px);
 }
 
 .palette {
@@ -77,7 +77,7 @@
 .palette-label {
   padding: 10px var(--space-8) 6px;
   font-family: var(--font-geistmono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.2;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -167,7 +167,7 @@
   padding: var(--space-8) var(--space-16);
   border-top: 1px solid var(--color-graphite);
   font-family: var(--font-geistmono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
   text-transform: uppercase;
   color: var(--color-ash);

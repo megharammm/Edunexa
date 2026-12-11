@@ -30,7 +30,7 @@
   z-index: 0;
   width: 46%;
   background: radial-gradient(ellipse at 100% 50%, var(--color-ember-hush), transparent 70%);
-  opacity: .7;
+  opacity: .85;
   pointer-events: none;
 }
 

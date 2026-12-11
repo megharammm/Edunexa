@@ -286,7 +286,7 @@ p {
   background-color: var(--color-obsidian);
   color: var(--color-ash);
   font-family: var(--font-geistmono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
   line-height: 1;
   letter-spacing: .02em;
@@ -307,7 +307,7 @@ p {
   gap: 6px;
   color: var(--color-coral-pulse);
   font-family: var(--font-geistmono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1;
   letter-spacing: .06em;

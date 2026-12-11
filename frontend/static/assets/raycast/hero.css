@@ -1,6 +1,13 @@
 /* hero.css - Hero atmosphere, headline, subcopy, actions and capability line.
    EduNexa home page, Raycast-style dark system. */
 
+body.home {
+  background-image:
+    radial-gradient(ellipse 92% 44% at 50% -8%, rgba(20, 60, 163, .20), transparent 68%),
+    radial-gradient(ellipse 58% 30% at 98% 16%, rgba(255, 99, 99, .06), transparent 70%);
+  background-repeat: no-repeat;
+}
+
 .hero {
   position: relative;
   isolation: isolate;
@@ -25,26 +32,35 @@
 }
 
 .hero-glow-blue {
-  inset: 0;
-  background-image: radial-gradient(
-    ellipse 58% 46% at 50% 24%,
-    rgba(4, 63, 150, .55) 0%,
-    rgba(4, 63, 150, 0) 62%
-  );
+  inset: 0 -8% auto;
+  height: 120%;
+  background-image:
+    radial-gradient(
+      ellipse 62% 50% at 50% 12%,
+      rgba(20, 60, 163, .58) 0%,
+      rgba(20, 60, 163, 0) 66%
+    ),
+    radial-gradient(
+      ellipse 30% 26% at 20% 32%,
+      rgba(99, 161, 255, .10) 0%,
+      transparent 70%
+    );
 }
 
 .hero-glow-coral {
-  top: -80px;
-  right: -120px;
-  width: 560px;
-  height: 200px;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-coral-pulse);
-  opacity: .28;
-  filter: blur(60px);
-  rotate: -20deg;
-  -webkit-mask-image: radial-gradient(ellipse 55% 70% at 72% 32%, #000 0%, rgba(0, 0, 0, .5) 45%, transparent 78%);
-  mask-image: radial-gradient(ellipse 55% 70% at 72% 32%, #000 0%, rgba(0, 0, 0, .5) 45%, transparent 78%);
+  top: -260px;
+  right: -200px;
+  width: 780px;
+  height: 640px;
+  border-radius: var(--radius-circle);
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 99, 99, .22) 0%,
+    rgba(255, 99, 99, .10) 36%,
+    rgba(255, 99, 99, 0) 68%
+  );
+  opacity: 1;
+  filter: blur(26px);
 }
 
 .hero-inner {
@@ -58,7 +74,7 @@
 .hero-title {
   margin: 0 0 var(--space-24);
   font-family: var(--font-inter);
-  font-size: clamp(38px, 5.2vw, 56px);
+  font-size: clamp(40px, 5.4vw, 62px);
   font-weight: 400;
   line-height: 1.08;
   letter-spacing: .004em;

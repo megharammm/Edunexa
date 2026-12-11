@@ -75,21 +75,20 @@ A near-black canvas (`#040506`) with barely-visible surface steps, hairline bord
 
 | Size | Weight | Use |
 |---|---|---|
-| 56px | 400 | Home hero at desktop (clamps down to 38px) |
-| 32px | 400 | Home section headings |
-| 28px | 400 | Auth card title |
-| 24px | 400 | Home CTA heading |
-| 22px | 400 | App page title (`.heading-md`) |
-| 20px | 400-500 | Home card titles, app stat values |
-| 18px | 500 | Dialog title, profile name |
-| 16px | 400-500 | Body, hero subcopy, app panel titles |
-| 15px | 500 | Course and competition card titles |
-| 14px | 400-500 | Home buttons, palette placeholder, card body |
-| 13px | 400-500 | App body, sidebar links, nav links, auth subcopy, field text |
-| 12px | 400-500 | App captions, table cells, field labels |
-| 11px | 500 | Badges, mono tags, stat captions |
-| 10px | 400-500 | Mono micro: keycaps, palette labels, table headers, Student badge |
-| 9px | 500 | App status labels (mono, uppercase) |
+| 62px | 400 | Home hero at desktop (clamps down to 40px) |
+| 36px | 400 | Home section headings |
+| 32px | 400 | Auth card title (28px under 480px) |
+| 27px | 400 | Home CTA heading |
+| 24px | 400 | App page title (`.page-head h1`, `.heading-md`) |
+| 23px | 400-500 | Home card titles, app stat values |
+| 20px | 500 | Dialog title, profile name |
+| 18px | 400-500 | Body, hero subcopy, section copy, app panel titles |
+| 16px | 400-500 | Buttons, card body, course and competition card titles |
+| 15px | 400-500 | App body, sidebar links, auth subcopy, exam options |
+| 14px | 400-500 | App captions, table cells, field labels, nav links |
+| 12px | 500 | Badges, mono tags, captions, stat captions |
+| 11px | 400-500 | Mono micro: keycaps, palette labels, stat labels, Student badge |
+| 10px | 500 | App status labels (mono, uppercase) |
 
 Line-height 1.15 for headings, 1.5 for body, 1.6 for marketing paragraphs, 1.2 for controls. Letter-spacing: hero `+0.004em`; mono uppercase `+0.06em` to `+0.08em`; no negative tracking on the Raycast layer. Headline weight stays 400 at large sizes - size carries the emphasis. No gradient text.
 

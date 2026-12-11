@@ -63,7 +63,7 @@
   padding: 8px 12px;
   border-radius: 8px;
   font-family: var(--font-inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 1;
   color: var(--color-ash, #9c9c9d);
@@ -100,7 +100,7 @@
   padding: 8px 12px;
   border-radius: 8px;
   font-family: var(--font-inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 1;
   color: var(--color-ash, #9c9c9d);

@@ -16,7 +16,7 @@
   }
 
   .hero-title {
-    font-size: clamp(38px, 5vw, 54px);
+    font-size: clamp(40px, 5.2vw, 58px);
   }
 
   .arena-shell {
@@ -34,7 +34,7 @@
   }
 
   .hero-title {
-    font-size: clamp(36px, 5vw, 48px);
+    font-size: clamp(38px, 5.1vw, 52px);
   }
 
   .arena-shell {
@@ -97,11 +97,11 @@
 @media (max-width: 640px) {
   .section-head-copy h2,
   .arena-copy h2 {
-    font-size: 28px;
+    font-size: 30px;
   }
 
   .cta-copy h2 {
-    font-size: 22px;
+    font-size: 24px;
   }
 
   .palette-search {
@@ -173,7 +173,7 @@
 
 @media (max-width: 420px) {
   .hero-title {
-    font-size: 34px;
+    font-size: 36px;
   }
 
   .palette-search {
