@@ -14,4 +14,4 @@ Read docs/senior_engineer.md before implementing: investigate first, then produc
 - Verify visual parity at 1440/1120/960/640/420 before deleting a legacy page.
 - Parallel subagents: one workstream = one path set; never edit another stream's files.
 - Never commit tools/rea or tools/archive (gitignored).
-- Before starting any work in this repo: git fetch and pull origin/main first. Never push directly to main – work on a feature branch and open a Pull Request (GitHub issue #1).
+- Before starting any work in this repo: git fetch and pull origin/main first. Work on a feature branch, never push directly to main. When development is finished, ask the user before pushing anything to GitHub; once they approve, push the branch. Do not open a Pull Request unless the user asks.
