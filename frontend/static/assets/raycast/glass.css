@@ -81,6 +81,40 @@
     0 18px 48px -30px rgba(0, 0, 0, .8);
 }
 
+/* Auth card and dialogs: a heavier tint than the chrome so form and exam
+   text keep their contrast, with the same rim and specular. */
+[data-glass="panel"] {
+  --glass-tint: rgba(7, 8, 10, .74);
+  -webkit-backdrop-filter: blur(32px) saturate(150%);
+  backdrop-filter: blur(32px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .10),
+    inset 0 0 0 1px rgba(255, 255, 255, .04),
+    0 30px 80px -40px rgba(0, 0, 0, .8);
+}
+
+/* Dialogs carry their own page stylesheet after this file, and the dialog
+   element itself is already positioned by the UA modal style. */
+dialog[data-glass="panel"] {
+  background-color: var(--glass-tint);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .10),
+    inset 0 0 0 1px rgba(255, 255, 255, .04),
+    0 30px 80px -40px rgba(0, 0, 0, .8);
+}
+
+/* The auth card is the only in-flow panel, so it needs its own containing
+   block for the specular layers. */
+.auth-card[data-glass="panel"] {
+  position: relative;
+}
+
+[data-glass="panel"]::before {
+  background:
+    radial-gradient(320px circle at var(--glass-x) var(--glass-y), rgba(255, 255, 255, .12), rgba(255, 255, 255, .04) 38%, transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, .05), transparent 34%);
+}
+
 /* Under 960px the rail turns into a horizontal bar: no side rim. */
 @media (max-width: 960px) {
   [data-glass="rail"] {
@@ -107,7 +141,8 @@
 
 /* No backdrop support: fall back to the original solid chrome. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  [data-glass] {
+  [data-glass],
+  dialog[data-glass="panel"] {
     background-color: var(--color-ink);
   }
 

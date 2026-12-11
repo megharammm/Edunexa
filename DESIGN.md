@@ -135,6 +135,10 @@ Sticky, `z-index 40`, 16/24 padding, bottom hairline, `rgba(4,5,6,.55)` glass ov
 **Global search:** on Courses and Competitions the field drives that page's list filter. Everywhere else it opens a results panel below the field — Obsidian, hairline, 12px radius, overlay shadow. At rest it lists Jump to pages; while typing it groups matching Pages, Courses and Competitions. Rows are 8/10 with an 8px radius, 14/500 white title over a 12px Ash hint, active on `--wash-3`. Escape closes; Up/Down and Enter move through results.
 **Do:** keep one page title. **Don't:** repeat it in the content or let the topbar wrap before 720.
 
+### Glass panels
+
+`[data-glass="panel"]`: `rgba(7,8,10,.74)` tint over `blur(32px) saturate(150%)` (20px under 720px via the general `[data-glass]` rule), heavier than chrome so form/exam text keeps contrast. Inset top highlight + inner rim + `0 30px 80px -40px rgba(0,0,0,.8)`, with the same pointer specular (`::before` radial 320px). Applied to login/register `.auth-card`, `#resetDlg` (login), `#competitionDialog`, and admin `#courseContentDialog`. Deliberately not glass: the full-screen course learning dialog (solid void-black reading surface), course/marketing cards, toast, user menu, and search results panel — reading/content surfaces and small floating UI stay solid.
+
 ### User menu
 
 Button is a pill: 28px avatar, 12px name, 10px Ash email, 16px chevron, hairline, `--wash-1`, 4/8 padding. Popover: absolute right 0, top `calc(100% + 8px)`, min 180px, Ink, hairline, 8px radius, overlay shadow, 6px padding, 2px gap. Links 13px Ash, 8/10, 6px radius; hover white on `--wash-2`.
@@ -241,7 +245,7 @@ Fixed bottom 24px, centered, `translate(-50%, 12px)`, opacity 0, pointer-events 
 
 ### Dialog
 
-Native `<dialog>`: Ink, hairline, 16px radius, white, 0 padding, `width: min(92vw, 400px)`, overlay shadow. `::backdrop` is black at 65%. Inner `.dlg`: 24px padding, 10px gap; h3 18/500; p 12px Ash; actions right aligned with 8-10px gap, ghost Cancel plus primary Send. Focus moves in on open and returns to the trigger on close.
+Native `<dialog>`: Ink, hairline, 16px radius, white, 0 padding, `width: min(92vw, 400px)`, overlay shadow. `::backdrop` is black at 65%. Panel variant `[data-glass="panel"]` (see Glass panels) applies to `#resetDlg`, `#competitionDialog`, and admin `#courseContentDialog`; `dialog[data-glass="panel"]` wins over later page stylesheets (`page-competitions.css`/`page-admin.css` load after `glass.css`). Inner `.dlg`: 24px padding, 10px gap; h3 18/500; p 12px Ash; actions right aligned with 8-10px gap, ghost Cancel plus primary Send. Focus moves in on open and returns to the trigger on close.
 **Do:** keep the native modal behavior. **Don't:** animate a bounce or hide the backdrop.
 
 ### Empty state
@@ -251,7 +255,7 @@ Dashed hairline box, 24px padding, 8px radius, centered Ash 12px. Used when a fi
 
 ### Auth card
 
-Centered in a full-height page with a subtle blue radial at 50% 16% and one faint coral corner wash. Card max 460px (login) or 500px (register), Ink, hairline, 16px radius, 32px padding, key shadow. Brand centered, 28px logo, 24px bottom margin. Title 28/400 white centered; sub 13px Ash centered, 24px bottom. Fields stacked (register uses two-column field rows that collapse at 560). Primary full width, 44-48px. Divider: hairline rules either side of mono 9px uppercase Ash. Google button is an outline action with the brand mark. Bottom line 13px Ash with a Mist link. Toast and dialog live outside the card. At 480 the page padding is 16 and the card 24/20.
+Centered in a full-height page with a subtle blue radial at 50% 16% and one faint coral corner wash. Card max 460px (login) or 500px (register), Ink, hairline, 16px radius, 32px padding, key shadow; panel glass (`[data-glass="panel"]`, see Glass panels) — `.auth-card[data-glass="panel"]` is the only native (in-flow) panel needing `position:relative`. Brand centered, 28px logo, 24px bottom margin. Title 28/400 white centered; sub 13px Ash centered, 24px bottom. Fields stacked (register uses two-column field rows that collapse at 560). Primary full width, 44-48px. Divider: hairline rules either side of mono 9px uppercase Ash. Google button is an outline action with the brand mark. Bottom line 13px Ash with a Mist link. Toast and dialog live outside the card. At 480 the page padding is 16 and the card 24/20.
 **Do:** keep one primary path plus Google. **Don't:** put the card on a light background or add a second competing CTA.
 
 ### Command palette mock
@@ -312,8 +316,8 @@ One authored system, not scattered effects:
 - Easing: `cubic-bezier(.16, 1, .3, 1)` for entrances; linear only for the loading spinner.
 - **Home:** hero copy rises 12-16px and fades in on load, staggered 60-80ms. Sections reveal once on scroll via IntersectionObserver, 16px rise, 700ms. The ambient hero glow breathes slowly (18-24s), barely perceptible. Hover transitions are 140-180ms on color, border and background only.
 - **Auth and app:** no page-load choreography. Only state feedback: hover and focus 140-200ms, toast 200ms, progress 500ms, switch knob 200ms, user menu 140ms. The spinner is the only loop and only while loading.
-- Nothing tilts, magnets, sparks, parallaxes or loops. The only pointer-driven light is the glass specular on the chrome surfaces. The old tilted-card motion is retired.
-- **Glass chrome:** the specular pool follows a fine pointer with a 260ms fade; it is the only light that moves. Touch and reduced motion keep the static glass, and nothing animates on its own.
+- Nothing tilts, magnets, sparks, parallaxes or loops. The only pointer-driven light is the glass specular on the chrome and panel surfaces. The old tilted-card motion is retired.
+- **Glass chrome and panels:** the specular pool follows a fine pointer with a 260ms fade; it is the only light that moves. Touch and reduced motion keep the static glass, and nothing animates on its own.
 - **Reduced motion:** `prefers-reduced-motion: reduce` removes all animations, transitions and smooth scrolling, resets transforms, opacity and filters, shows revealed content immediately and stops the spinner. No content is hidden.
 
 ## Responsive
@@ -355,7 +359,7 @@ Every layout is checked at 1440, 1120, 960, 640 and 420 with no horizontal overf
 | Home | `nav.css`, `hero.css`, `palette.css`, `tracks.css`, `arena.css`, `closing.css`, `motion.css`, `motion.js`, `responsive.css` | Nav, hero atmosphere, palette mock, track cards, arena panel, CTA and footer, reveals, home breakpoints |
 | Auth | `auth.css` | Login and register layout, auth card, fields, Google action, divider, toast, reset dialog |
 | App shell | `app-shell.css` | Sidebar, brand, student badge, nav links, Pro card, topbar, page head, search, icon button, user menu, avatars, shell breakpoints |
-| Glass chrome | `glass.css`, `glass.js` | Liquid-glass tint, rim light and pointer specular for the home nav capsule, app topbar and sidebar rail; reduced-motion and no-backdrop fallbacks |
+| Glass chrome | `glass.css`, `glass.js` | Liquid-glass tint, rim light and pointer specular for the home nav capsule, app topbar, sidebar rail, auth card and dialogs (`[data-glass="panel"]`); reduced-motion and no-backdrop fallbacks |
 | App UI | `app-ui.css` | Panels, headings, badges, status, progress, empty text, fields, errors, buttons, certificate rows, stat labels, settings cards, toast, reduced motion |
 | Courses | `page-courses.css` | Explore section, chips, course grid and cards, My Courses, course content dialog, module list, lesson rows |
 | Overview | `page-overview.css` | Greeting, stat grid, resume rows, event rows, leaderboard rows |

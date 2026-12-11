@@ -10,10 +10,11 @@
 <link rel="stylesheet" href="/assets/raycast/tokens.css">
 <link rel="stylesheet" href="/assets/raycast/base.css">
 <link rel="stylesheet" href="/assets/raycast/auth.css">
+<link rel="stylesheet" href="/assets/raycast/glass.css">
 </head>
 <body>
 <main class="auth-page">
-  <section class="auth-card card" aria-label="Register">
+  <section class="auth-card card" data-glass="panel" aria-label="Register">
     <div class="brand"><img class="brand-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="145" height="28"></div>
     <h1 class="welcome">Register</h1>
     <p class="form-sub">Get started with your free EduNexa account.</p>
@@ -297,5 +298,6 @@ document.getElementById('googleBtn').addEventListener('click', async function ()
 });
 })();
 </script>
+<script src="/assets/raycast/glass.js" defer></script>
 </body>
 </html>

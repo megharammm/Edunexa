@@ -38,13 +38,14 @@ All pages keep `tokens.css` and `base.css` first.
 
 | Page | Stylesheets after tokens + base |
 |---|---|
-| login | auth.css |
-| register | auth.css |
-| dashboard | app-shell.css, app-ui.css, page-courses.css, glass.css |
-| overview | app-shell.css, app-ui.css, page-overview.css, glass.css |
-| competitions | app-shell.css, app-ui.css, page-competitions.css, glass.css |
-| profile | app-shell.css, app-ui.css, page-profile.css, glass.css |
-| settings | app-shell.css, app-ui.css, page-settings.css, glass.css |
+| login | auth.css, glass.css |
+| register | auth.css, glass.css |
+| dashboard | app-shell.css, app-ui.css, glass.css, page-courses.css, ../dashboard-courses.css (learning workspace; assets root) |
+| overview | app-shell.css, app-ui.css, glass.css, page-overview.css |
+| competitions | app-shell.css, app-ui.css, glass.css, page-competitions.css |
+| profile | app-shell.css, app-ui.css, glass.css, page-profile.css |
+| settings | app-shell.css, app-ui.css, glass.css, page-settings.css |
+| admin-courses (/admin) | app-shell.css, app-ui.css, glass.css, page-admin.css |
 
 Remove every old stylesheet from these pages (monday-theme.css, dashboard-shell.css, dashboard-*.css, tilted-card.css).
 Files are created under `frontend/static/assets/raycast/`.
@@ -53,13 +54,13 @@ Files are created under `frontend/static/assets/raycast/`.
 
 ### login.html and register.html
 - Remove the plus-jakarta font preload, the monday-theme stylesheet and the whole inline `<style>` block.
-- Add Inter + Geist Mono preloads and the three stylesheets from the table.
+- Add Inter + Geist Mono preloads and the stylesheets from the table.
 - Replace the `.logo-lockup` span (two black logo images) with:
   `<img class="brand-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="145" height="28">`
 - Change nothing in the form, dialog, toast or module script.
 
 ### Student pages (dashboard, overview, competitions, profile, settings)
-- Replace the old stylesheet links with the three Raycast ones.
+- Replace the old stylesheet links with the Raycast stylesheets from the table.
 - Replace the `.side-brand` logo lockup with:
   `<a href="/overview" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>`
 - `pro-card` image: `/assets/logos/logo-obj-white.svg`.
@@ -71,7 +72,7 @@ Files are created under `frontend/static/assets/raycast/`.
 | File | Owns |
 |---|---|
 | app-shell.css | `.dash`, `.dash-layout`, `.sidebar`, `.side-brand`, `.side-mark`, `.side-logo`, `.student-badge`, `.side-nav`, `.side-link`, `.side-foot`, `.pro-card`, `.pro-logo`, `.pro-copy`, `.main`, `.topbar`, `.page-head`, `.page-sub`, `.topbar-tools`, `.control` (base field), `.global-search`, `.search-panel`, `.search-label`, `.search-hit`, `.search-hit-copy`, `.search-empty`, `.icon-btn`, `.user-menu`, `.user-btn`, `.user-meta`, `.avatar`, `.avatar-sm`, `.avatar-xl`, `.user-pop`, `.user-pop-link`, `[hidden]`, shell media queries for 1120/960/720/480 |
-| glass.css | `[data-glass]`, `[data-glass="rail"]`, `.nav-shell[data-glass]`, `.topbar[data-glass]`, glass pseudo-elements, glass media queries and fallbacks |
+| glass.css | `[data-glass]`, `[data-glass="rail"]`, `[data-glass="panel"]`, `dialog[data-glass="panel"]`, `.auth-card[data-glass="panel"]`, `.nav-shell[data-glass]`, `.topbar[data-glass]`, glass pseudo-elements, glass media queries and fallbacks |
 | app-ui.css | `.panel`, `.panel-head`, `.panel-link`, `.heading-md`, `.heading-sm`, `.body-sm`, `.caption`, `.dotsep`, `.badge`, `.status`, `.status-live`, `.status-done`, `.status-done-soft`, `.progress`, `.progress-bar`, `.empty-text`, `.field`, `.control input`, `.control select`, `.select`, `.err`, `.form-actions`, `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.cert-row`, `.cert-icon`, `.stat-label`, `.stat-value`, `.settings-card`, `.toast`, `.toast.show`, `.reduce-motion` overrides, reduced-motion media query |
 | auth.css | auth page layout, `.auth-card`, `.page`/`.auth-page`, `.brand`, `.auth-title`, `.welcome`, `.auth-sub`, `.form-sub`, `.field`, `.field-row`, `.control` + `.lead`/`.eye` inside auth, `.remember`, `.forgot`, `.row`, `.divider`, `.btn-block`, `.btn-primary`, `.btn-google`, `.btn-ghost`, `.spinner`, `.loading`, `.terms`, `.switch` (the auth bottom line only), `.err`, `.toast`, `dialog`, `.dlg`, `.actions`, auth media queries, reduced motion |
 | page-courses | `.explore`, `.my-courses`, `.course-toolbar`, `.course-search`, `.chips`, `.chip`, `.course-grid`, `.course-card`, `.course-media` variants, `.media-glyph`, `.media-code`, `.course-body`, `.course-row`, `.level-badge`, `.level-basic`, `.level-intermediate`, `.level-advanced`, `.course-hours`, `.course-title`, `.course-desc`, `.course-meta`, `.course-foot`, `.price`, `.my-grid`, `.my-card`, `.my-head`, `.my-media` variants, `.my-copy`, `.my-title`, `.my-status`, `.my-meta`, `.my-foot`, `.my-active`, `.empty-state`, course media queries |
@@ -79,17 +80,25 @@ Files are created under `frontend/static/assets/raycast/`.
 | page-competitions | `.seg-tabs`, `.seg-tab`, `.comp-search`, `.comp-grid`, `.comp-card`, `.comp-top`, `.comp-prize`, `.comp-title`, `.comp-meta`, `.comp-time`, `.comp-tags`, `.comp-foot`, `.comp-done`, `.countdown`, `.board-panel`, `.board-table`, `.board-note`, `.empty-state`, competitions media queries |
 | page-profile | `.profile-head`, `.card-lite`, `.profile-id`, `.profile-meta`, `.badge-list`, `.profile-stats`, `.stat-mini`, `.profile-grid`, page-profile media queries |
 | page-settings | `.settings-layout`, `.settings-nav`, `.settings-nav-link`, `.settings-panels`, `.settings-row`, `.toggle-row`, `.toggle-copy`, `.switch` (checkbox toggle), `.settings-hint`, `.danger-zone`, settings media queries |
+| page-admin | `.admin-panel`, `.admin-panel-head`, `.admin-search-label`, `.admin-course-grid`, `.admin-course-card`, `.admin-course-head`, `.admin-course-title`, `.admin-course-subtitle`, `.admin-statuses`, `.admin-status`, `.admin-course-facts`, `.admin-course-fact`, `.admin-course-actions`, `.admin-price-section`, `.admin-price-row`, `.admin-price-actions`, `.admin-module-head`, `.admin-lesson-head`, `.admin-editor-actions`, `.admin-dialog`, `.admin-dialog-inner`, `.admin-module`, `.admin-lesson`, admin media queries |
+| dashboard-courses.css (assets root) | `.course-learning-dialog`, `.course-learning-inner`, `.course-learning-topbar`, `.course-learning-brand`, `.course-learning-layout`, `.course-learning-sidebar`, `.course-learning-main`, `.course-learning-reading`, `.lesson-markdown` and `.lesson-code-*` / `.lesson-output` / `.lesson-callout` / `.lesson-disclosure` blocks, `body.course-learning-open` |
 
 Do not duplicate another file's selectors. Shared components live in app-ui or app-shell; page files add only layout or page-specific pieces.
 
 ## Glass chrome (glass.css, glass.js)
 
-Loaded last on the home page and every app page so it overrides only the chrome fill. Markup is one attribute: `data-glass` on `.nav-shell` and `.topbar`, `data-glass="rail"` on `.sidebar`.
+Loaded on the home page and every app page after the shell stylesheets, and on login/register after `auth.css`, so it overrides only the chrome/panel fill. Markup is one attribute: `data-glass` on `.nav-shell` and `.topbar`, `data-glass="rail"` on `.sidebar`, `data-glass="panel"` on dialogs and auth cards.
 
 - Paint: tint, `backdrop-filter: blur(28px) saturate(160%)` (20px under 720), inset top highlight, hairline rim and a diagonal refraction streak.
 - Specular: `glass.js` writes `--glass-x`, `--glass-y` and `--glass-light` on pointermove with one rAF per surface. Fine pointers only; touch and reduced motion keep the static glass.
 - Fallback: `@supports not (backdrop-filter)` restores the flat canvas fill and hides the pseudo layers.
-- Layout: the CSS never sets `position`, so the sticky sidebar and topbar keep their own behavior. Under 960 the rail becomes a horizontal bar with no side rim.
+- **Glass panels** (`[data-glass="panel"]`): tint `rgba(7, 8, 10, .74)`, `backdrop-filter: blur(32px) saturate(150%)`, inset rim highlights (`inset 0 1px 0 rgba(255, 255, 255, .10)`, `inset 0 0 0 1px rgba(255, 255, 255, .04)`), shadow `0 30px 80px -40px rgba(0, 0, 0, .8)`, radial specular `::before` following `--glass-x`/`--glass-y`.
+  - Applied surfaces: `#resetDlg` (login), `#competitionDialog` (competitions), `#courseContentDialog` (admin-courses), `.auth-card[data-glass="panel"]` (login/register).
+  - Script: `glass.js` must load on login/register too (defer, before `</body>`; it now does) for the panel pointer specular, as on the other panel pages.
+  - Specificity/load order: `dialog[data-glass="panel"]` (element+attribute) beats the `.admin-dialog`/`dialog` rules in `page-admin.css`, `auth.css` and `app-ui.css` even though those stylesheets load after `glass.css` on competitions/admin pages. `.auth-card[data-glass="panel"]` gets `position: relative` — the only in-flow panel needing a containing block for the pseudo layers; dialogs are already positioned by the UA modal style.
+  - Fallbacks inherited from `[data-glass]`: `@supports not (backdrop-filter)` restores the solid fill and hides the pseudo layers; reduced-motion hides the `::before` specular and keeps the static glass.
+  - Non-surfaces: course learning dialog, course cards, toast, user menu and search panel stay solid — reading/small surfaces.
+- Layout: the CSS sets no `position` on chrome surfaces (panel exception above), so the sticky sidebar and topbar keep their own behavior. Under 960 the rail becomes a horizontal bar with no side rim.
 
 ## Shell spec (app-shell.css)
 
@@ -139,7 +148,7 @@ Loaded last on the home page and every app page so it overrides only the chrome 
 - Titles 28px/400 white centered; sub 13px Ash centered margin-bottom 24.
 - Fields, controls, eyes, errors, buttons, Google button, divider, switch line, toast and dialog follow the shared treatment above. Primary button full width, 44px.
 - `.divider`: flex center gap 12, mono 9px uppercase Ash, margin 16px 0, hairline rules either side.
-- `dialog`: Ink, hairline, radius 16, color white, padding 0, width min(92vw, 400px), shadow-xl; `::backdrop` rgba(0,0,0,.65).
+- `dialog`: Ink, hairline, radius 16, color white, padding 0, width min(92vw, 400px), shadow-xl; `::backdrop` rgba(0,0,0,.65). Panel dialogs (`data-glass="panel"`, e.g. `#resetDlg`) use the glass tint `rgba(7, 8, 10, .74)` from glass.css instead of solid Ink.
 - `.dlg`: padding 24, grid gap 10. h3 18px/500. p 12px Ash.
 - Keep `.eye-open`/`.eye-closed` inline display behavior from the JS.
 - Responsive: <=480 padding 16, card padding 24 20.

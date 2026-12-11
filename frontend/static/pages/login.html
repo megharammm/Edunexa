@@ -10,10 +10,11 @@
 <link rel="stylesheet" href="/assets/raycast/tokens.css">
 <link rel="stylesheet" href="/assets/raycast/base.css">
 <link rel="stylesheet" href="/assets/raycast/auth.css">
+<link rel="stylesheet" href="/assets/raycast/glass.css">
 </head>
 <body>
 <div class="page">
-  <main class="card auth-card" aria-label="Sign in">
+  <main class="card auth-card" data-glass="panel" aria-label="Sign in">
     <div class="brand">
       <img class="brand-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="145" height="28">
     </div>
@@ -74,7 +75,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<dialog id="resetDlg" aria-labelledby="resetTitle">
+<dialog id="resetDlg" data-glass="panel" aria-labelledby="resetTitle">
   <div class="dlg">
     <h3 id="resetTitle">Reset your password</h3>
     <p>Enter the email you signed up with and we'll send you a reset link.</p>
@@ -323,5 +324,6 @@ document.getElementById('googleBtn').addEventListener('click', async function ()
   });
 })();
 </script>
+<script src="/assets/raycast/glass.js" defer></script>
 </body>
 </html>
