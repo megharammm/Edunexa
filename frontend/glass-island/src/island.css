@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+/* Kit sources are copied verbatim into ./liquid-glass (shadcn model). */
+@source "./liquid-glass";
+
+/*
+ * The kit sets data-glass-tone from what the glass ends up over; plain
+ * <button> hosts carry no tone-aware text colour of their own, and the
+ * site's unlayered .btn-primary colour (iron) would win over the kit's
+ * layered utilities. Readable text in both tones, buttons only.
+ */
+button[data-glass-host][data-glass-tone="dark"] {
+  color: #ffffff;
+}
+
+button[data-glass-host][data-glass-tone="light"] {
+  color: #17181a;
+}
