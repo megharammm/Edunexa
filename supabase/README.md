@@ -25,3 +25,9 @@ The admin allowlist is managed through trusted SQL Editor access only. Authentic
 For competition questions, store choices in `competition_questions.options` as an array of strings or objects with a `value`/`id` and `label`/`text`. Set `correct_answer` to the corresponding choice value. Student-facing functions return only the question and choices; PostgreSQL compares submissions and records scores.
 
 Do not put a service-role or secret key in frontend code. Student pages use the existing Supabase client and publishable key.
+
+## Python Beginner Module 1 pilot curriculum
+
+The Module 1 content update is a data-only script at `content/python_beginner_module_1.sql`. Run it only after confirming the expected course/module IDs, zero progress on the two reused lessons, and an unpublished course. It reuses the existing course/module and lesson IDs, inserts the remaining eight lessons, leaves all ten lessons unpublished, and does not change Modules 2 or 3, schema, authentication, RLS, enrollments, or progress rows.
+
+The script does not publish the course or lessons. Publishing must use the existing admin workflow, which requires approved pricing and preserves the existing enrollment checks.
