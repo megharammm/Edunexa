@@ -16,3 +16,16 @@ button[data-glass-host][data-glass-tone="dark"] {
 button[data-glass-host][data-glass-tone="light"] {
   color: #17181a;
 }
+
+/*
+ * Flush panes (rail, topbar) stay on glass.css - see island.tsx. Their
+ * old specular/refraction glow layers read as bright bars along the
+ * screen edges, so they come off for good; the flat tint, blur and
+ * hairline rim from glass.css remain.
+ */
+.sidebar[data-glass]::before,
+.sidebar[data-glass]::after,
+.topbar[data-glass]::before,
+.topbar[data-glass]::after {
+  background: none;
+}

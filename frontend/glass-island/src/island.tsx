@@ -56,8 +56,19 @@ function surfaceLayer(host: HTMLElement) {
   return <GlassLayer material="clear" tint={tint} blur={blur} swell={false} />
 }
 
+/*
+ * Flush-to-viewport panes stay on glass.css: the kit canvas overshoots
+ * its host for the lens effect, which on edge-to-edge panes reads as
+ * glowing bars along the screen edge and repaints while page data loads
+ * under it (visible flicker). The home palette is also excluded: at
+ * that size the rim/refraction warps the corners and looks unnatural
+ * over what is mostly a content mock. Floating surfaces keep the kit.
+ */
+const FLUSH_PANES = ['sidebar', 'topbar', 'palette']
+
 function mountGlassSurfaces() {
   document.querySelectorAll<HTMLElement>('[data-glass]:not([data-glass-host])').forEach((host) => {
+    if (FLUSH_PANES.some((cls) => host.classList.contains(cls))) return
     glassify(host, surfaceLayer(host))
   })
 }
