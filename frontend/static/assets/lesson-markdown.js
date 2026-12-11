@@ -93,6 +93,11 @@ function appendPythonCode(code, source) {
   if (cursor < source.length) code.append(document.createTextNode(source.slice(cursor)));
 }
 
+export function highlightPythonCode(code, source) {
+  code.replaceChildren();
+  appendPythonCode(code, String(source || ""));
+}
+
 function appendCodeBlock(parent, source, language) {
   const output = /^(?:text|output|console)$/i.test(language);
   const wrapper = document.createElement("div");

@@ -5,6 +5,17 @@ import {
   markLessonComplete
 } from "/assets/learning-data.js";
 import { renderLessonMarkdown } from "/assets/lesson-markdown.js";
+import {
+  getPythonProjectLesson,
+  getPythonPractice,
+  isPythonProjectLesson,
+  projectCompletedInStorage,
+  PYTHON_COURSE_SLUG,
+  stripEmbeddedPythonProject,
+  validatePractice
+} from "/assets/python-learning.mjs";
+import { createPythonRunner } from "/assets/python-runner.mjs";
+import { mountPythonProject } from "/assets/python-project.mjs";
 
 const $ = (selector) => document.querySelector(selector);
 const courseSearch = $("#courseSearch");
@@ -34,7 +45,9 @@ const state = {
   data: null,
   toastTimer: 0,
   courseLoadId: 0,
-  learning: null
+  learning: null,
+  pythonRunner: null,
+  pythonProject: null
 };
 
 const levelOrder = { Basic: 0, Intermediate: 1, Advanced: 2 };
@@ -69,6 +82,78 @@ function createButton(text, className, action, disabled = false) {
   return button;
 }
 
+function getPythonRunner() {
+  if (!state.pythonRunner) state.pythonRunner = createPythonRunner();
+  return state.pythonRunner;
+}
+
+function renderPythonPractice(practice) {
+  const section = element("section", "python-practice");
+  section.dataset.practiceId = practice.id;
+  section.dataset.lessonOrder = String(practice.lessonOrder);
+  section.append(
+    element("p", "course-learning-eyebrow", "QUICK PRACTICE"),
+    element("h2", "python-practice-title", practice.title),
+    element("p", "python-practice-prompt", practice.prompt)
+  );
+
+  if (practice.kind === "choice") {
+    const options = document.createElement("fieldset");
+    options.className = "python-practice-options";
+    options.append(element("legend", "", "Choose one answer"));
+    for (const option of practice.options) {
+      const label = element("label", "python-practice-option");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = practice.id;
+      input.value = option.value;
+      label.append(input, element("span", "", option.label));
+      options.append(label);
+    }
+    section.append(options);
+  } else if (practice.kind === "text") {
+    const answer = document.createElement("input");
+    answer.className = "python-practice-answer";
+    answer.type = "text";
+    answer.autocomplete = "off";
+    answer.setAttribute("aria-label", "Your answer");
+    answer.placeholder = "Type your answer";
+    section.append(answer);
+  } else {
+    const editorLabel = element("label", "python-practice-editor-label", "Your Python code");
+    const editor = document.createElement("textarea");
+    editor.className = "python-practice-editor";
+    editor.setAttribute("aria-label", "Python practice code");
+    editor.setAttribute("spellcheck", "false");
+    editor.value = practice.starterCode;
+    section.append(editorLabel, editor);
+  }
+
+  const actions = element("div", "python-practice-actions");
+  if (practice.kind === "code") {
+    actions.append(
+      createButton("Run Code", "btn btn-outline btn-sm", "run-python-practice"),
+      createButton("Check Answer", "btn btn-primary btn-sm", "check-python-practice")
+    );
+  } else {
+    actions.append(createButton("Check Answer", "btn btn-primary btn-sm", "check-python-practice"));
+  }
+  const hint = document.createElement("details");
+  hint.className = "python-practice-hint";
+  hint.append(
+    element("summary", "", "Show hint"),
+    element("p", "", practice.hint)
+  );
+  const output = element("pre", "python-practice-output");
+  output.setAttribute("aria-label", "Python practice output");
+  output.hidden = true;
+  const feedback = element("p", "python-practice-feedback");
+  feedback.setAttribute("role", "status");
+  feedback.setAttribute("aria-live", "polite");
+  section.append(actions, hint, output, feedback);
+  return section;
+}
+
 function formatPrice(price) {
   return Number(price) === 0
     ? "Free"
@@ -99,6 +184,37 @@ function addCompletedLesson(courseId, lessonId) {
     percent: current.total ? Math.round((completed / current.total) * 100) : 0,
     completedLessonIds
   });
+}
+
+function projectCompletedFor(lessonId) {
+  if (!state.data?.user?.id || !lessonId) return false;
+  try {
+    return projectCompletedInStorage(window.localStorage, state.data.user.id, lessonId);
+  } catch {
+    return false;
+  }
+}
+
+function applyProjectState(projectButton, completed, active) {
+  if (!projectButton) return;
+  const icon = projectButton.querySelector(".course-learning-project-icon");
+  if (icon) {
+    icon.classList.toggle("completed", completed);
+    icon.textContent = completed ? "✓" : "✦";
+  }
+  const stateLabel = projectButton.querySelector(".course-learning-project-state");
+  if (stateLabel) {
+    stateLabel.textContent = completed
+      ? "Completed on this device"
+      : "Start Final Project · 7 coding steps";
+  }
+  projectButton.classList.toggle("active", active);
+  if (active) projectButton.setAttribute("aria-current", "page");
+  else projectButton.removeAttribute("aria-current");
+  projectButton.setAttribute(
+    "aria-label",
+    `Final Project: Personal Introduction Generator${completed ? ", completed on this device" : ""}${active ? ", current activity" : ""}`
+  );
 }
 
 function progressWidget(progress, label, className) {
@@ -294,6 +410,7 @@ function courseLessonList(modules) {
 function renderCourseSidebar(courseId, modules, activeLessonId) {
   const enrolled = Boolean(enrollmentFor(courseId));
   const completed = new Set(progressFor(courseId).completedLessonIds);
+  const course = state.data.courses.find((item) => item.id === courseId);
   const sidebar = element("aside", "course-learning-sidebar");
   sidebar.id = "courseLearningSidebar";
   sidebar.append(
@@ -313,6 +430,7 @@ function renderCourseSidebar(courseId, modules, activeLessonId) {
   for (const module of modules) {
     const section = document.createElement("details");
     section.className = "course-learning-module";
+    section.dataset.moduleId = module.id;
     section.open = module.lessons.some((lesson) => lesson.id === activeLessonId)
       || (!activeLessonId && module === firstModuleWithLessons);
     const summary = document.createElement("summary");
@@ -368,6 +486,32 @@ function renderCourseSidebar(courseId, modules, activeLessonId) {
         lessons.append(button);
       }
       section.append(lessons);
+
+      const projectLesson = getPythonProjectLesson(course, module);
+      if (projectLesson) {
+        const isActive = Boolean(
+          state.learning?.projectOpen
+          && state.learning.courseId === courseId
+          && state.learning.lessonId === projectLesson.id
+        );
+        const projectSection = element("section", "course-learning-project-section");
+        projectSection.append(element("p", "course-learning-project-label", "FINAL PROJECT"));
+        const projectButton = createButton(
+          "",
+          "course-learning-project",
+          "start-python-project"
+        );
+        projectButton.dataset.lessonId = projectLesson.id;
+        projectButton.dataset.courseId = courseId;
+        projectButton.append(
+          element("span", "course-learning-project-icon"),
+          element("span", "course-learning-project-title", "Personal Introduction Generator"),
+          element("span", "course-learning-project-state")
+        );
+        applyProjectState(projectButton, projectCompletedFor(projectLesson.id), isActive);
+        projectSection.append(projectButton);
+        section.append(projectSection);
+      }
     }
     nav.append(section);
   }
@@ -406,11 +550,20 @@ function renderLessonArea(courseId, modules, lessonId) {
   }
 
   const module = modules.find((item) => item.lessons.some((entry) => entry.id === lesson.id));
+  const isProject = isPythonProjectLesson(course, module, lesson);
   reading.append(
     element("p", "course-learning-breadcrumb", `${module?.title || "Course"} · Lesson ${lesson.sort_order}`),
-    element("h1", "course-learning-lesson-heading", lesson.title),
-    renderLessonMarkdown(lesson.content || "No lesson content is available yet.")
+    element("h1", "course-learning-lesson-heading", lesson.title)
   );
+
+  const lessonContent = isProject
+    ? stripEmbeddedPythonProject(lesson.content || "")
+    : lesson.content || "No lesson content is available yet.";
+  reading.append(renderLessonMarkdown(lessonContent || "No lesson content is available yet."));
+  if (course.slug === PYTHON_COURSE_SLUG && module?.sort_order === 1) {
+    const practice = getPythonPractice(lesson.sort_order);
+    if (practice) reading.append(renderPythonPractice(practice));
+  }
 
   const controls = element("nav", "course-learning-controls");
   controls.setAttribute("aria-label", "Lesson navigation");
@@ -451,7 +604,7 @@ function enrolledForCourse(courseId) {
 }
 
 function renderLearningWorkspace(courseId, modules, lessonId, focusHeading = false) {
-  state.learning = { courseId, modules, lessonId };
+  state.learning = { courseId, modules, lessonId, projectOpen: false };
   dialogTitle.textContent = state.data.courses.find((course) => course.id === courseId)?.title || "Course learning";
   courseLearningProgress.replaceChildren(
     progressWidget(progressFor(courseId), "Course progress", "course-learning-overall-progress")
@@ -471,6 +624,59 @@ function renderLearningWorkspace(courseId, modules, lessonId, focusHeading = fal
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
     }
+  }
+}
+
+function updateSidebarSelection(sidebar, lessonId, projectOpen = false) {
+  sidebar.querySelectorAll(".course-learning-lesson").forEach((button) => {
+    const active = !projectOpen && button.dataset.lessonId === lessonId;
+    const completed = button.querySelector(".course-learning-lesson-indicator")
+      ?.classList.contains("completed");
+    const title = button.querySelector(".course-learning-lesson-title")?.textContent || "";
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+    button.setAttribute(
+      "aria-label",
+      `${title}${completed ? ", completed" : ""}${active ? ", current lesson" : ""}`
+    );
+  });
+
+  const projectButton = sidebar.querySelector(".course-learning-project");
+  if (!projectButton) return;
+  const active = projectOpen && projectButton.dataset.lessonId === lessonId;
+  applyProjectState(projectButton, projectCompletedFor(projectButton.dataset.lessonId), active);
+}
+
+function updateLearningLesson(courseId, modules, lessonId) {
+  const layout = dialogBody.querySelector(".course-learning-layout");
+  const sidebar = layout?.querySelector(".course-learning-sidebar");
+  const main = layout?.querySelector(".course-learning-main");
+  const selected = sidebar && [...sidebar.querySelectorAll(".course-learning-lesson")]
+    .find((button) => button.dataset.lessonId === lessonId);
+  if (!sidebar || !main || !selected) {
+    renderLearningWorkspace(courseId, modules, lessonId, true);
+    return;
+  }
+
+  state.learning = { courseId, modules, lessonId, projectOpen: false };
+  updateSidebarSelection(sidebar, lessonId);
+
+  const selectedModule = selected.closest("details");
+  if (selectedModule) selectedModule.open = true;
+  const sidebarBounds = sidebar.getBoundingClientRect();
+  const selectedBounds = selected.getBoundingClientRect();
+  if (selectedBounds.top < sidebarBounds.top) {
+    sidebar.scrollTop -= sidebarBounds.top - selectedBounds.top;
+  } else if (selectedBounds.bottom > sidebarBounds.bottom) {
+    sidebar.scrollTop += selectedBounds.bottom - sidebarBounds.bottom;
+  }
+
+  main.replaceWith(renderLessonArea(courseId, modules, lessonId));
+  const heading = dialogBody.querySelector(".course-learning-lesson-heading");
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
   }
 }
 
@@ -562,6 +768,112 @@ myCourseGrid.addEventListener("click", (event) => {
   if (button) void handleCourseAction(button);
 });
 
+function startPythonProject(courseId, lessonId) {
+  const learning = state.learning;
+  const layout = dialogBody.querySelector(".course-learning-layout");
+  if (!learning || learning.courseId !== courseId || !layout) return;
+  const lesson = courseLessonList(learning.modules).find((item) => item.id === lessonId);
+  const module = learning.modules.find((item) => item.lessons.some((item) => item.id === lessonId));
+  const course = state.data.courses.find((item) => item.id === courseId);
+  const main = layout.querySelector(".course-learning-main");
+  if (!lesson || !module || !isPythonProjectLesson(course, module, lesson) || !main) return;
+
+  const returnLessonId = learning.lessonId;
+  state.learning = { courseId, modules: learning.modules, lessonId, projectOpen: true };
+  const sidebar = layout.querySelector(".course-learning-sidebar");
+  if (sidebar) updateSidebarSelection(sidebar, lessonId, true);
+  layout.classList.add("python-project-open");
+  let project;
+  try {
+    project = mountPythonProject({
+      courseTitle: course.title,
+      lessonId,
+      studentId: state.data.user.id,
+      runner: getPythonRunner(),
+      onExit() {
+        if (state.pythonProject !== project) return;
+        project.destroy();
+        state.pythonProject = null;
+        state.learning = { courseId, modules: learning.modules, lessonId, projectOpen: false };
+        layout.classList.remove("python-project-open");
+        const workspace = layout.querySelector(".python-project-workspace");
+        if (workspace) workspace.replaceWith(renderLessonArea(courseId, learning.modules, lessonId));
+        updateLearningLesson(courseId, learning.modules, lessonId);
+      }
+    });
+  } catch (error) {
+    layout.classList.remove("python-project-open");
+    state.learning = {
+      courseId,
+      modules: learning.modules,
+      lessonId: returnLessonId,
+      projectOpen: false
+    };
+    if (sidebar) updateSidebarSelection(sidebar, returnLessonId);
+    showToast(error.message || "The guided project could not be opened.");
+    return;
+  }
+  state.pythonProject = project;
+  main.replaceWith(project.element);
+  const heading = project.element.querySelector(".python-project-heading");
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+}
+
+async function handlePythonPractice(button, checkAnswer) {
+  const practiceNode = button.closest(".python-practice");
+  const practice = practiceNode && getPythonPractice(Number(practiceNode.dataset.lessonOrder));
+  if (!practiceNode || !practice) return;
+  const feedback = practiceNode.querySelector(".python-practice-feedback");
+  const output = practiceNode.querySelector(".python-practice-output");
+  const actionButtons = [...practiceNode.querySelectorAll(".python-practice-actions button")];
+  actionButtons.forEach((actionButton) => {
+    actionButton.disabled = true;
+  });
+  try {
+    let result;
+    let answer = "";
+    let source = "";
+    if (practice.kind === "choice") {
+      answer = practiceNode.querySelector(`input[name="${practice.id}"]:checked`)?.value || "";
+    } else if (practice.kind === "text") {
+      answer = practiceNode.querySelector(".python-practice-answer").value;
+    } else {
+      source = practiceNode.querySelector(".python-practice-editor").value;
+      result = await getPythonRunner().run(source);
+      output.hidden = false;
+      output.textContent = [result.stdout, result.stderr, result.error]
+        .filter(Boolean)
+        .join("\n") || (result.ok ? "(No output)" : "");
+      if (!checkAnswer) {
+        feedback.textContent = result.ok
+          ? "Code ran in your browser. Review the output, then check your answer."
+          : `Python reported an error: ${result.error}`;
+        feedback.className = `python-practice-feedback ${result.ok ? "" : "error"}`;
+        return;
+      }
+    }
+
+    const validation = validatePractice(practice, {
+      answer,
+      source,
+      output: result?.stdout || "",
+      error: result && !result.ok ? result.error : ""
+    });
+    feedback.textContent = validation.feedback;
+    feedback.className = `python-practice-feedback ${validation.passed ? "success" : "error"}`;
+  } catch (error) {
+    feedback.textContent = error.message || "The practice could not be checked.";
+    feedback.className = "python-practice-feedback error";
+  } finally {
+    actionButtons.forEach((actionButton) => {
+      actionButton.disabled = false;
+    });
+  }
+}
+
 dialogBody.addEventListener("click", async (event) => {
   const button = event.target instanceof Element
     ? event.target.closest("[data-course-action]")
@@ -571,7 +883,13 @@ dialogBody.addEventListener("click", async (event) => {
   const courseId = button.dataset.courseId || state.learning?.courseId;
   if (!courseId) return;
 
-  if (button.dataset.courseAction === "open-lesson") {
+  if (button.dataset.courseAction === "start-python-project") {
+    startPythonProject(courseId, button.dataset.lessonId);
+  } else if (button.dataset.courseAction === "run-python-practice") {
+    await handlePythonPractice(button, false);
+  } else if (button.dataset.courseAction === "check-python-practice") {
+    await handlePythonPractice(button, true);
+  } else if (button.dataset.courseAction === "open-lesson") {
     const learning = state.learning;
     const lessonId = button.dataset.lessonId;
     if (!learning || learning.courseId !== courseId) {
@@ -582,7 +900,7 @@ dialogBody.addEventListener("click", async (event) => {
       await openCourse(courseId, lessonId);
       return;
     }
-    renderLearningWorkspace(courseId, learning.modules, lessonId, true);
+    updateLearningLesson(courseId, learning.modules, lessonId);
   } else if (button.dataset.courseAction === "retry-course") {
     await openCourse(
       courseId,
@@ -626,6 +944,10 @@ dialog.addEventListener("cancel", (event) => {
   }
 });
 dialog.addEventListener("close", () => {
+  state.pythonProject?.destroy();
+  state.pythonProject = null;
+  state.pythonRunner?.dispose();
+  state.pythonRunner = null;
   state.courseLoadId += 1;
   state.learning = null;
   courseLearningProgress.replaceChildren();
