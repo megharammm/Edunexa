@@ -12,7 +12,7 @@ UI/UX only. No backend, auth logic, Supabase config, schema or migrations.
 
 - Keep every existing ID, `name`, `form action`, `method`, `aria-*`, `data-*`, `hidden` attribute, inline module import and script tag. JS must keep finding everything it queries.
 - Keep the existing body DOM and class names. Re-skin through CSS; HTML agents only touch `<head>` links, logo `<img>` markup and removal of obsolete motion assets.
-- Never edit the artwork inside a logo SVG. Use the correct variant for the background: `whitetext-transparentbg.svg` on dark surfaces, `logo-obj-white.svg` for a compact white mark on dark.
+- Never edit the artwork inside a logo SVG. Use the correct variant for the background: `whitetext-transparentbg.svg` for the white wordmark on dark, `logo-obj-white.svg` for the compact white portal mark in the app-rail lockup.
 - No new JavaScript. Keep all existing JS behavior. Remove the old `tilted-card` motion assets from the dashboard.
 - No fabricated metrics, prizes, ratings or student counts. Existing demo fixtures stay as they are; do not add more.
 - Use tokens from `tokens.css` where they exist. No new palette colors.
@@ -61,7 +61,7 @@ Files are created under `frontend/static/assets/raycast/`.
 ### Student pages (dashboard, overview, competitions, profile, settings)
 - Replace the old stylesheet links with the three Raycast ones.
 - Replace the `.side-brand` logo lockup with:
-  `<a href="/overview" aria-label="EduNexa dashboard"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="145" height="28"></a>`
+  `<a href="/overview" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>`
 - `pro-card` image: `/assets/logos/logo-obj-white.svg`.
 - dashboard.html: also remove the tilted-card stylesheet and the tilted-card script.
 - Change nothing else in the body.
@@ -70,7 +70,7 @@ Files are created under `frontend/static/assets/raycast/`.
 
 | File | Owns |
 |---|---|
-| app-shell.css | `.dash`, `.dash-layout`, `.sidebar`, `.side-brand`, `.side-logo`, `.student-badge`, `.side-nav`, `.side-link`, `.side-foot`, `.pro-card`, `.pro-logo`, `.pro-copy`, `.main`, `.topbar`, `.page-head`, `.page-sub`, `.topbar-tools`, `.control` (base field), `.global-search`, `.search-panel`, `.search-label`, `.search-hit`, `.search-hit-copy`, `.search-empty`, `.icon-btn`, `.user-menu`, `.user-btn`, `.user-meta`, `.avatar`, `.avatar-sm`, `.avatar-xl`, `.user-pop`, `.user-pop-link`, `[hidden]`, shell media queries for 1120/960/720/480 |
+| app-shell.css | `.dash`, `.dash-layout`, `.sidebar`, `.side-brand`, `.side-mark`, `.side-logo`, `.student-badge`, `.side-nav`, `.side-link`, `.side-foot`, `.pro-card`, `.pro-logo`, `.pro-copy`, `.main`, `.topbar`, `.page-head`, `.page-sub`, `.topbar-tools`, `.control` (base field), `.global-search`, `.search-panel`, `.search-label`, `.search-hit`, `.search-hit-copy`, `.search-empty`, `.icon-btn`, `.user-menu`, `.user-btn`, `.user-meta`, `.avatar`, `.avatar-sm`, `.avatar-xl`, `.user-pop`, `.user-pop-link`, `[hidden]`, shell media queries for 1120/960/720/480 |
 | app-ui.css | `.panel`, `.panel-head`, `.panel-link`, `.heading-md`, `.heading-sm`, `.body-sm`, `.caption`, `.dotsep`, `.badge`, `.status`, `.status-live`, `.status-done`, `.status-done-soft`, `.progress`, `.progress-bar`, `.empty-text`, `.field`, `.control input`, `.control select`, `.select`, `.err`, `.form-actions`, `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.cert-row`, `.cert-icon`, `.stat-label`, `.stat-value`, `.settings-card`, `.toast`, `.toast.show`, `.reduce-motion` overrides, reduced-motion media query |
 | auth.css | auth page layout, `.auth-card`, `.page`/`.auth-page`, `.brand`, `.auth-title`, `.welcome`, `.auth-sub`, `.form-sub`, `.field`, `.field-row`, `.control` + `.lead`/`.eye` inside auth, `.remember`, `.forgot`, `.row`, `.divider`, `.btn-block`, `.btn-primary`, `.btn-google`, `.btn-ghost`, `.spinner`, `.loading`, `.terms`, `.switch` (the auth bottom line only), `.err`, `.toast`, `dialog`, `.dlg`, `.actions`, auth media queries, reduced motion |
 | page-courses | `.explore`, `.my-courses`, `.course-toolbar`, `.course-search`, `.chips`, `.chip`, `.course-grid`, `.course-card`, `.course-media` variants, `.media-glyph`, `.media-code`, `.course-body`, `.course-row`, `.level-badge`, `.level-basic`, `.level-intermediate`, `.level-advanced`, `.course-hours`, `.course-title`, `.course-desc`, `.course-meta`, `.course-foot`, `.price`, `.my-grid`, `.my-card`, `.my-head`, `.my-media` variants, `.my-copy`, `.my-title`, `.my-status`, `.my-meta`, `.my-foot`, `.my-active`, `.empty-state`, course media queries |
@@ -86,7 +86,7 @@ Do not duplicate another file's selectors. Shared components live in app-ui or a
 - `body.dash`: canvas, Inter, white, min-height 100vh.
 - `.dash-layout`: grid 248px minmax(0,1fr); min-height 100vh.
 - `.sidebar`: sticky top 0, height 100vh, flex column, gap 24, padding 16px 12px, Ink background, right hairline, overflow-y auto.
-- `.side-brand`: flex, align center, justify-between, gap 8, padding 8px 8px 16px. `.side-logo` height 28px, width auto; 20px between 961px and 1120px where the rail is 220px.
+- `.side-brand`: flex, align center, justify-between, gap 8, padding 8px 8px 16px. Lockup: `.side-mark` 22px (portal mark) then `.side-logo` 18px (wordmark), 8px gap. Between 961px and 1120px the rail is 220px, so `.side-logo` is hidden and only the mark stays.
 - `.student-badge`: mono 10px uppercase, Graphite fill, border hairline, radius 6, padding 3px 6px.
 - `.side-nav`: grid gap 2.
 - `.side-link`: flex align center gap 10, padding 8px 10px, radius 8, 13px/500 Ash; svg 18px flex none opacity .85. Hover: white + wash-2. Active: white + wash-3 + inset hairline. Focus ring.

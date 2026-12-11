@@ -69,13 +69,21 @@ body.dash {
 .side-brand a {
   display: inline-flex;
   align-items: center;
+  gap: var(--space-8);
+  flex: none;
+}
+
+.side-mark {
+  display: block;
+  width: auto;
+  height: 22px;
   flex: none;
 }
 
 .side-logo {
   display: block;
   width: auto;
-  height: 28px;
+  height: 18px;
   max-width: 100%;
 }
 
@@ -534,11 +542,15 @@ body.dash {
   }
 }
 
-/* The sidebar narrows to 220px in this range, so the wordmark steps down
-   to keep the student badge inside the rail. */
+/* The sidebar narrows to 220px in this range: keep the brand to the portal
+   mark so the student badge stays inside the rail. */
 @media (min-width: 961px) and (max-width: 1120px) {
+  .side-mark {
+    height: 22px;
+  }
+
   .side-logo {
-    height: 20px;
+    display: none;
   }
 }
 

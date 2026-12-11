@@ -17,7 +17,7 @@ A near-black canvas (`#040506`) with barely-visible surface steps, hairline bord
 
 **Voice.** Direct, encouraging, student-to-student. Say what the product does and name the next step; no hype that cannot be proved. Never fabricate metrics, testimonials, prizes, ratings or student counts - hide a number rather than invent one.
 
-**Brand.** EduNexa, "Learn Beyond Limits." Logo files are fixed: never recolor, reshape, stretch or crop the artwork. On dark surfaces use the white-on-transparent lockup (`whitetext-transparentbg.svg`) so it sits directly on the canvas at 28px; it steps down to 20px in the 220px sidebar rail and 24px on the home bar under 480px. Use the compact white mark (`logo-obj-white.svg`) only where a mark is needed. Keep clear space around the lockup.
+**Brand.** EduNexa, "Learn Beyond Limits." Logo files are fixed: never recolor, reshape, stretch or crop the artwork. The app rail uses a lockup: the 22px white portal mark (`logo-obj-white.svg`) left of the 18px white-on-transparent wordmark (`whitetext-transparentbg.svg`). Home and auth use the wordmark alone at 28px (24px under 480px). In the 220px sidebar rail the wordmark drops and the portal mark carries the brand. Keep clear space around the lockup.
 
 ## Color
 
@@ -124,7 +124,7 @@ Floating bar: `max-width 1200`, 8px radius, 1px `#363739` border, `rgba(4,5,6,.5
 
 ### Sidebar
 
-248px Ink rail, sticky, full height, right hairline, 16/12 padding, 24px gap. Brand row: 28px transparent logo plus mono "Student" badge, 8/8/16 padding (20px logo between 961px and 1120px so the badge stays inside the 220px rail). Nav is a 2px-gap stack. Link: 18px icon at .85 opacity, 13/500 Ash, 8/10 padding, 8px radius.
+248px Ink rail, sticky, full height, right hairline, 16/12 padding, 24px gap. Brand row: 22px portal mark + 18px transparent wordmark lockup plus mono "Student" badge, 8/8/16 padding (wordmark drops between 961px and 1120px so the badge stays inside the 220px rail). Nav is a 2px-gap stack. Link: 18px icon at .85 opacity, 13/500 Ash, 8/10 padding, 8px radius.
 **States:** hover white on `--wash-2`; active white on `--wash-3` plus inset hairline and `aria-current`; focus ring. Foot pins to the bottom: logout link, then the Pro card (hairline, `--wash-1`, 20px mark, 12px title, 11px Ash subtitle). At 960 it becomes a horizontal scrolling nav above the content.
 **Do:** keep exactly one active item. **Don't:** use coral for active, icon-only links, or a second sidebar.
 
