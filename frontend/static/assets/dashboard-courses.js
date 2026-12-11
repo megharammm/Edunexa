@@ -32,6 +32,11 @@ const state = {
   toastTimer: 0
 };
 
+const initialQuery = new URLSearchParams(location.search).get("q") || "";
+state.query = initialQuery;
+if (courseSearch) courseSearch.value = initialQuery;
+if (globalSearch) globalSearch.value = initialQuery;
+
 const levelOrder = { Basic: 0, Intermediate: 1, Advanced: 2 };
 const languageClass = (language) => {
   const value = String(language || "").toLowerCase();
@@ -402,12 +407,6 @@ dialog.addEventListener("click", (event) => {
 
 courseSearch?.addEventListener("input", () => {
   state.query = courseSearch.value;
-  render();
-});
-
-globalSearch?.addEventListener("input", () => {
-  state.query = globalSearch.value;
-  if (courseSearch) courseSearch.value = globalSearch.value;
   render();
 });
 

@@ -17,7 +17,7 @@ A near-black canvas (`#040506`) with barely-visible surface steps, hairline bord
 
 **Voice.** Direct, encouraging, student-to-student. Say what the product does and name the next step; no hype that cannot be proved. Never fabricate metrics, testimonials, prizes, ratings or student counts - hide a number rather than invent one.
 
-**Brand.** EduNexa, "Learn Beyond Limits." Logo files are fixed: never recolor, reshape, stretch, crop or edit them. On dark surfaces use the white-on-black lockup (`whitetext-blackbg.svg`) at one uniform height; use the compact white mark (`logo-obj-white.svg`) only where a mark is needed. Keep clear space around the lockup.
+**Brand.** EduNexa, "Learn Beyond Limits." Logo files are fixed: never recolor, reshape, stretch or crop the artwork. On dark surfaces use the white-on-transparent lockup (`whitetext-transparentbg.svg`) so it sits directly on the canvas at 28px; it steps down to 20px in the 220px sidebar rail and 24px on the home bar under 480px. Use the compact white mark (`logo-obj-white.svg`) only where a mark is needed. Keep clear space around the lockup.
 
 ## Color
 
@@ -124,14 +124,15 @@ Floating bar: `max-width 1200`, 8px radius, 1px `#363739` border, `rgba(4,5,6,.5
 
 ### Sidebar
 
-248px Ink rail, sticky, full height, right hairline, 16/12 padding, 24px gap. Brand row: 24px logo plus mono "Student" badge, 8/8/16 padding. Nav is a 2px-gap stack. Link: 18px icon at .85 opacity, 13/500 Ash, 8/10 padding, 8px radius.
+248px Ink rail, sticky, full height, right hairline, 16/12 padding, 24px gap. Brand row: 28px transparent logo plus mono "Student" badge, 8/8/16 padding (20px logo between 961px and 1120px so the badge stays inside the 220px rail). Nav is a 2px-gap stack. Link: 18px icon at .85 opacity, 13/500 Ash, 8/10 padding, 8px radius.
 **States:** hover white on `--wash-2`; active white on `--wash-3` plus inset hairline and `aria-current`; focus ring. Foot pins to the bottom: logout link, then the Pro card (hairline, `--wash-1`, 20px mark, 12px title, 11px Ash subtitle). At 960 it becomes a horizontal scrolling nav above the content.
 **Do:** keep exactly one active item. **Don't:** use coral for active, icon-only links, or a second sidebar.
 
 ### Topbar
 
-Sticky, `z-index 40`, 16/24 padding, bottom hairline, `rgba(4,5,6,.75)` with 24px blur. Page title 22/400 white; sub 12px Ash with Smoke dot separators. Right tools: global search (`min(340px, 30vw)`), 36px icon button, user menu. All controls are 36px.
+Sticky, `z-index 40`, 16/24 padding, bottom hairline, `rgba(4,5,6,.75)` with 24px blur. Page title 24/400 white; sub 12px Ash with Smoke dot separators. Right tools: global search (`min(340px, 30vw)`), 36px icon button, user menu. All controls are 36px.
 **States:** search focus ring; icon-button hover `--wash-2` and white.
+**Global search:** on Courses and Competitions the field drives that page's list filter. Everywhere else it opens a results panel below the field — Obsidian, hairline, 12px radius, overlay shadow. At rest it lists Jump to pages; while typing it groups matching Pages, Courses and Competitions. Rows are 8/10 with an 8px radius, 14/500 white title over a 12px Ash hint, active on `--wash-3`. Escape closes; Up/Down and Enter move through results.
 **Do:** keep one page title. **Don't:** repeat it in the content or let the topbar wrap before 720.
 
 ### User menu

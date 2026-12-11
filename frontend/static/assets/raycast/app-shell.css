@@ -261,6 +261,84 @@ body.dash {
   min-width: 0;
 }
 
+/* ── Global search results ─────────────────────────── */
+
+.search-panel {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  right: 0;
+  left: 0;
+  z-index: 10;
+  display: grid;
+  gap: 1px;
+  max-height: min(420px, 60vh);
+  padding: var(--space-6);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  background-color: var(--color-obsidian);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
+}
+
+.search-panel[hidden] {
+  display: none;
+}
+
+.search-label {
+  margin: var(--space-6) var(--space-8) 2px;
+  color: var(--color-smoke);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  font-weight: 500;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.search-hit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-8);
+  color: var(--color-mist);
+  text-decoration: none;
+}
+
+.search-hit:hover,
+.search-hit.active {
+  background-color: var(--wash-3);
+}
+
+.search-hit-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.search-hit-copy b {
+  overflow: hidden;
+  color: var(--color-pure-white);
+  font-size: var(--text-12);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-hit-copy small {
+  overflow: hidden;
+  color: var(--color-ash);
+  font-size: var(--text-11);
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-empty {
+  padding: var(--space-12) var(--space-10);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+}
+
 /* ── Icon button ───────────────────────────────────── */
 
 .icon-btn {
@@ -453,6 +531,14 @@ body.dash {
 
   .content {
     padding: var(--space-20);
+  }
+}
+
+/* The sidebar narrows to 220px in this range, so the wordmark steps down
+   to keep the student badge inside the rail. */
+@media (min-width: 961px) and (max-width: 1120px) {
+  .side-logo {
+    height: 20px;
   }
 }
 

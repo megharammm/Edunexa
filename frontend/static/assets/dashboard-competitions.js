@@ -35,6 +35,12 @@ const state = {
   toastTimer: 0
 };
 
+const initialQuery = new URLSearchParams(location.search).get("q") || "";
+state.query = initialQuery;
+if (compSearch) compSearch.value = initialQuery;
+const globalSearch = document.querySelector("#globalSearch");
+if (globalSearch) globalSearch.value = initialQuery;
+
 function showToast(message) {
   if (!toast) return;
   toast.textContent = message;
