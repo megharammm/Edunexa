@@ -69,9 +69,8 @@ body.course-learning-open {
   display: block;
   margin: 0 0 var(--space-4);
   color: var(--color-ash);
-  font-family: var(--font-geistmono);
-  font-size: var(--text-10);
-  letter-spacing: .07em;
+  font-size: var(--text-11);
+  letter-spacing: .01em;
 }
 
 .course-learning-identity h2 {
@@ -161,7 +160,7 @@ body.course-learning-open {
 .course-learning-layout {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+  grid-template-columns: 264px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -169,10 +168,10 @@ body.course-learning-open {
 
 .course-learning-sidebar {
   min-width: 0;
-  padding: var(--space-20) var(--space-16);
+  padding: var(--space-16) var(--space-12) var(--space-24);
   overflow: auto;
   border-right: 1px solid var(--line-soft);
-  background: var(--color-ink);
+  background: var(--color-void-black);
 }
 
 .course-learning-sidebar-label {
@@ -192,9 +191,6 @@ body.course-learning-open {
 
 .course-learning-module {
   min-width: 0;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-8);
-  background: var(--wash-1);
 }
 
 .course-learning-module summary {
@@ -202,9 +198,9 @@ body.course-learning-open {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-8);
-  padding: var(--space-10);
-  color: var(--color-pure-white);
-  font-size: var(--text-13);
+  padding: var(--space-16) var(--space-8) var(--space-6);
+  color: var(--color-ash);
+  font-size: var(--text-12);
   cursor: pointer;
   list-style: none;
 }
@@ -218,23 +214,19 @@ body.course-learning-open {
 }
 
 .course-learning-module-count {
-  flex: none;
-  color: var(--color-ash);
-  font-family: var(--font-geistmono);
-  font-size: var(--text-10);
-  white-space: nowrap;
+  display: none;
 }
 
 .course-learning-module-description {
   margin: 0;
-  padding: 0 var(--space-10) var(--space-10);
+  padding: 0 var(--space-8) var(--space-6);
   color: var(--color-ash);
   font-size: var(--text-11);
   line-height: 1.5;
 }
 
 .course-learning-module-progress {
-  padding: 0 var(--space-10) var(--space-10);
+  display: none;
 }
 
 .course-learning-module-progress .course-learning-progress-copy {
@@ -243,8 +235,8 @@ body.course-learning-open {
 
 .course-learning-lessons {
   display: grid;
-  gap: 2px;
-  padding: 0 var(--space-6) var(--space-6);
+  gap: 1px;
+  padding: 0 var(--space-4) var(--space-8);
 }
 
 .course-learning-lesson {
@@ -272,7 +264,6 @@ body.course-learning-open {
 
 .course-learning-lesson.active,
 .course-learning-lesson.active:hover {
-  border-color: var(--line);
   background: var(--wash-3);
   color: var(--color-pure-white);
 }
@@ -282,16 +273,12 @@ body.course-learning-open {
   place-items: center;
   width: 23px;
   min-height: 23px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-6);
-  color: var(--color-ash);
+  color: var(--color-smoke);
   font-family: var(--font-geistmono);
-  font-size: var(--text-10);
+  font-size: var(--text-11);
 }
 
 .course-learning-lesson-indicator.completed {
-  border-color: var(--wash-4);
-  background: var(--wash-2);
   color: var(--color-mist);
   font-family: var(--font-inter);
   font-size: 9px;
@@ -321,16 +308,15 @@ body.course-learning-open {
 }
 
 .course-learning-reading {
-  width: min(820px, calc(100% - 48px));
+  width: min(680px, calc(100% - 48px));
   margin: 0 auto;
-  padding: clamp(24px, 4vw, 56px) 0;
+  padding: clamp(32px, 5vw, 64px) 0;
 }
 
 .course-learning-breadcrumb {
-  margin: 0 0 var(--space-12);
+  margin: 0 0 var(--space-8);
   color: var(--color-ash);
-  font-family: var(--font-geistmono);
-  font-size: var(--text-11);
+  font-size: var(--text-12);
   line-height: 1.4;
 }
 
@@ -345,7 +331,7 @@ body.course-learning-open {
 .course-learning-welcome {
   margin: 0 0 var(--space-24);
   color: var(--color-pure-white);
-  font-size: clamp(24px, 3vw, 32px);
+  font-size: clamp(28px, 3.4vw, 36px);
   font-weight: 400;
   line-height: 1.2;
   letter-spacing: .004em;
@@ -549,7 +535,7 @@ body.course-learning-open {
 
 .course-learning-loading,
 .course-learning-error {
-  width: min(820px, calc(100% - 48px));
+  width: min(680px, calc(100% - 48px));
   margin: var(--space-48) auto;
   color: var(--color-ash);
 }
@@ -596,6 +582,7 @@ body.course-learning-open {
     inset: 0 auto 0 0;
     width: min(86vw, 340px);
     border-right: 1px solid var(--line);
+    background: var(--color-ink);
     box-shadow: 20px 0 48px rgba(0, 0, 0, .35);
     transform: translateX(-105%);
     /* visibility vars keep the off-canvas outline out of the tab order */
