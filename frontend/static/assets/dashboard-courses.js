@@ -4,6 +4,7 @@ import {
   loadCoursesPage,
   markLessonComplete
 } from "/assets/learning-data.js";
+import { renderLessonMarkdown } from "/assets/lesson-markdown.js";
 
 const $ = (selector) => document.querySelector(selector);
 const courseSearch = $("#courseSearch");
@@ -22,6 +23,8 @@ const toast = $("#toast");
 const dialog = $("#courseDialog");
 const dialogTitle = $("#courseDialogTitle");
 const dialogBody = $("#courseDialogBody");
+const courseLearningProgress = $("#courseLearningProgress");
+const courseSidebarToggle = $("#courseSidebarToggle");
 
 const state = {
   query: "",
@@ -29,7 +32,9 @@ const state = {
   level: "all",
   sort: "title",
   data: null,
-  toastTimer: 0
+  toastTimer: 0,
+  courseLoadId: 0,
+  learning: null
 };
 
 const initialQuery = new URLSearchParams(location.search).get("q") || "";
@@ -86,6 +91,45 @@ function progressFor(courseId) {
     percent: 0,
     completedLessonIds: []
   };
+}
+
+function addCompletedLesson(courseId, lessonId) {
+  const current = progressFor(courseId);
+  if (current.completedLessonIds.includes(lessonId)) return;
+  const completedLessonIds = [...current.completedLessonIds, lessonId];
+  const completed = Math.min(current.total, current.completed + 1);
+  state.data.progressByCourse.set(courseId, {
+    ...current,
+    completed,
+    percent: current.total ? Math.round((completed / current.total) * 100) : 0,
+    completedLessonIds
+  });
+}
+
+function progressWidget(progress, label, className) {
+  const widget = element("div", className);
+  const copy = element("div", "course-learning-progress-copy");
+  copy.append(
+    element("span", "", label),
+    element(
+      "span",
+      "course-learning-progress-value",
+      progress.total
+        ? `${progress.completed} of ${progress.total} · ${progress.percent}%`
+        : "No published lessons"
+    )
+  );
+  const track = element("div", "course-learning-progress-track");
+  track.setAttribute("role", "progressbar");
+  track.setAttribute("aria-label", `${label} completion`);
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  track.setAttribute("aria-valuenow", String(progress.percent));
+  const bar = element("span", "course-learning-progress-bar");
+  bar.style.width = `${progress.percent}%`;
+  track.append(bar);
+  widget.append(copy, track);
+  return widget;
 }
 
 function createCourseCard(course) {
@@ -242,82 +286,240 @@ async function refresh() {
   render();
 }
 
-function appendModuleList(modules, courseId) {
-  const progress = progressFor(courseId);
-  const completed = new Set(progress.completedLessonIds);
+function setSidebarOpen(open) {
+  const layout = dialogBody.querySelector(".course-learning-layout");
+  if (!layout) return;
+  layout.classList.toggle("sidebar-open", open);
+  courseSidebarToggle.setAttribute("aria-expanded", String(open));
+}
+
+function courseLessonList(modules) {
+  return modules.flatMap((module) => module.lessons);
+}
+
+function renderCourseSidebar(courseId, modules, activeLessonId) {
   const enrolled = Boolean(enrollmentFor(courseId));
-  const list = element("div", "course-module-list");
+  const completed = new Set(progressFor(courseId).completedLessonIds);
+  const sidebar = element("aside", "course-learning-sidebar");
+  sidebar.id = "courseLearningSidebar";
+  sidebar.append(
+    element("p", "course-learning-sidebar-label", "COURSE OUTLINE"),
+    progressWidget(progressFor(courseId), "Course progress", "course-learning-sidebar-progress")
+  );
+  const nav = element("nav", "course-learning-modules");
+  nav.setAttribute("aria-label", "Course modules and lessons");
 
   if (!modules.length) {
-    list.append(element("p", "empty-state", "No modules have been published for this course yet."));
-    return list;
+    nav.append(element("p", "course-learning-empty", "No modules are available for this course yet."));
+    sidebar.append(nav);
+    return sidebar;
   }
 
+  const firstModuleWithLessons = modules.find((module) => module.lessons.length);
   for (const module of modules) {
-    const section = element("section", "course-module");
-    section.append(
-      element("h3", "heading-sm", module.title),
-      element("p", "body-sm", module.description || "")
+    const section = document.createElement("details");
+    section.className = "course-learning-module";
+    section.open = module.lessons.some((lesson) => lesson.id === activeLessonId)
+      || (!activeLessonId && module === firstModuleWithLessons);
+    const summary = document.createElement("summary");
+    summary.append(
+      element("span", "course-learning-module-title", module.title),
+      element(
+        "span",
+        "course-learning-module-count",
+        enrolled ? `${module.lessons.length} ${module.lessons.length === 1 ? "lesson" : "lessons"}` : "Locked"
+      )
     );
+    section.append(summary);
+    if (module.description) {
+      section.append(element("p", "course-learning-module-description", module.description));
+    }
+
     if (!enrolled) {
-      section.append(element("p", "caption", "Enroll to access lesson content."));
+      section.append(element("p", "course-learning-empty", "Enroll to access lesson content."));
     } else if (!module.lessons.length) {
-      section.append(element("p", "caption", "No published lessons in this module yet."));
+      section.append(element("p", "course-learning-empty", "No published lessons in this module yet."));
     } else {
-      const lessons = element("div", "course-lesson-list");
+      const completedCount = module.lessons.filter((lesson) => completed.has(lesson.id)).length;
+      const moduleProgress = {
+        completed: completedCount,
+        total: module.lessons.length,
+        percent: Math.round((completedCount / module.lessons.length) * 100)
+      };
+      section.append(progressWidget(moduleProgress, "Module progress", "course-learning-module-progress"));
+      const lessons = element("div", "course-learning-lessons");
       for (const lesson of module.lessons) {
-        const row = element("div", "course-lesson-row");
-        const label = completed.has(lesson.id) ? `${lesson.title} · Completed` : lesson.title;
-        row.append(element("span", "body-sm", label));
-        row.append(createButton("Open lesson", "btn btn-outline btn-sm", "open-lesson"));
-        row.lastElementChild.dataset.lessonId = lesson.id;
-        row.lastElementChild.dataset.courseId = courseId;
-        lessons.append(row);
+        const isCompleted = completed.has(lesson.id);
+        const button = createButton(
+          "",
+          "course-learning-lesson",
+          "open-lesson"
+        );
+        button.dataset.lessonId = lesson.id;
+        button.dataset.courseId = courseId;
+        if (lesson.id === activeLessonId) {
+          button.classList.add("active");
+          button.setAttribute("aria-current", "page");
+        }
+        button.setAttribute(
+          "aria-label",
+          `${lesson.title}${isCompleted ? ", completed" : ""}${lesson.id === activeLessonId ? ", current lesson" : ""}`
+        );
+        button.append(
+          element("span", `course-learning-lesson-indicator${isCompleted ? " completed" : ""}`,
+            isCompleted ? "Done" : String(lesson.sort_order)),
+          element("span", "course-learning-lesson-title", lesson.title),
+          element("span", "course-learning-lesson-state", isCompleted ? "Completed" : "")
+        );
+        lessons.append(button);
       }
       section.append(lessons);
     }
-    list.append(section);
+    nav.append(section);
   }
-  return list;
+  sidebar.append(nav);
+  return sidebar;
 }
 
-async function openCourse(courseId, lessonId = null) {
+function renderLessonArea(courseId, modules, lessonId) {
+  const main = element("main", "course-learning-main");
+  const reading = element("div", "course-learning-reading");
+  const course = state.data.courses.find((item) => item.id === courseId);
+  const lessons = courseLessonList(modules);
+  const lessonIndex = lessons.findIndex((lesson) => lesson.id === lessonId);
+  const lesson = lessons[lessonIndex];
+
+  if (!lesson) {
+    reading.append(
+      element("p", "course-learning-eyebrow", "YOUR COURSE"),
+      element("h1", "course-learning-welcome", course?.title || "Course learning"),
+      element("p", "course-learning-description",
+        course?.description || "Choose a lesson from the course outline to begin.")
+    );
+    const firstLesson = enrolledForCourse(courseId) ? lessons[0] : null;
+    if (firstLesson) {
+      const start = createButton("Start course", "btn btn-primary", "open-lesson");
+      start.dataset.lessonId = firstLesson.id;
+      start.dataset.courseId = courseId;
+      reading.append(start);
+    } else if (!enrolledForCourse(courseId)) {
+      reading.append(element("p", "course-learning-empty", "Enroll in this course to access lesson content."));
+    } else if (modules.length && modules.every((module) => !module.lessons.length)) {
+      reading.append(element("p", "course-learning-empty", "No published lessons are available in this course yet."));
+    }
+    main.append(reading);
+    return main;
+  }
+
+  const module = modules.find((item) => item.lessons.some((entry) => entry.id === lesson.id));
+  reading.append(
+    element("p", "course-learning-breadcrumb", `${module?.title || "Course"} · Lesson ${lesson.sort_order}`),
+    element("h1", "course-learning-lesson-heading", lesson.title),
+    renderLessonMarkdown(lesson.content || "No lesson content is available yet.")
+  );
+
+  const controls = element("nav", "course-learning-controls");
+  controls.setAttribute("aria-label", "Lesson navigation");
+  const previous = createButton(
+    "Previous lesson",
+    "btn btn-outline btn-sm",
+    "open-lesson",
+    lessonIndex === 0
+  );
+  const next = createButton(
+    lessonIndex === lessons.length - 1 ? "End of course" : "Next lesson",
+    "btn btn-primary btn-sm",
+    "open-lesson",
+    lessonIndex === lessons.length - 1
+  );
+  for (const button of [previous, next]) {
+    button.dataset.courseId = courseId;
+  }
+  if (lessonIndex > 0) previous.dataset.lessonId = lessons[lessonIndex - 1].id;
+  if (lessonIndex + 1 < lessons.length) next.dataset.lessonId = lessons[lessonIndex + 1].id;
+  controls.append(previous, next);
+  reading.append(controls);
+
+  if (progressFor(courseId).completedLessonIds.includes(lesson.id)) {
+    reading.append(element("p", "course-learning-complete", "Lesson completed and saved."));
+  } else {
+    const complete = createButton("Mark lesson as complete", "btn btn-primary", "complete-lesson");
+    complete.dataset.courseId = courseId;
+    complete.dataset.lessonId = lesson.id;
+    reading.append(complete);
+  }
+  main.append(reading);
+  return main;
+}
+
+function enrolledForCourse(courseId) {
+  return Boolean(enrollmentFor(courseId));
+}
+
+function renderLearningWorkspace(courseId, modules, lessonId, focusHeading = false) {
+  state.learning = { courseId, modules, lessonId };
+  dialogTitle.textContent = state.data.courses.find((course) => course.id === courseId)?.title || "Course learning";
+  courseLearningProgress.replaceChildren(
+    progressWidget(progressFor(courseId), "Course progress", "course-learning-overall-progress")
+  );
+
+  const layout = element("div", "course-learning-layout");
+  const sidebar = renderCourseSidebar(courseId, modules, lessonId);
+  const backdrop = createButton("", "course-learning-backdrop", "close-sidebar");
+  backdrop.setAttribute("aria-label", "Close course outline");
+  layout.append(sidebar, backdrop, renderLessonArea(courseId, modules, lessonId));
+  dialogBody.replaceChildren(layout);
+  setSidebarOpen(false);
+
+  if (focusHeading) {
+    const heading = dialogBody.querySelector(".course-learning-lesson-heading, .course-learning-welcome");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  }
+}
+
+function renderCourseLoadError(courseId, lessonId, resume, error) {
+  const content = element("div", "course-learning-error");
+  content.append(
+    element("h3", "course-learning-error-title", "Course content could not be loaded"),
+    element("p", "course-learning-error-message", error.message || "Check your connection and try again.")
+  );
+  const retry = createButton("Try again", "btn btn-primary btn-sm", "retry-course");
+  retry.dataset.courseId = courseId;
+  retry.dataset.lessonId = lessonId || "";
+  retry.dataset.resume = String(resume);
+  content.append(retry);
+  dialogBody.replaceChildren(content);
+}
+
+async function openCourse(courseId, lessonId = null, resume = false) {
   const course = state.data.courses.find((item) => item.id === courseId);
   if (!course) return;
 
   dialogTitle.textContent = course.title;
-  dialogBody.replaceChildren(element("p", "body-sm", "Loading course content…"));
+  const requestId = ++state.courseLoadId;
+  const loading = element("p", "course-learning-loading", "Loading course content…");
+  loading.setAttribute("role", "status");
+  dialogBody.replaceChildren(loading);
   if (!dialog.open) dialog.showModal();
 
   try {
     const modules = await loadCourseModules(courseId);
-    if (!lessonId) {
-      dialogBody.replaceChildren(appendModuleList(modules, courseId));
-      return;
+    if (requestId !== state.courseLoadId) return;
+    const lessons = courseLessonList(modules);
+    let activeLessonId = lessons.some((lesson) => lesson.id === lessonId) ? lessonId : null;
+    if (resume) {
+      const completed = new Set(progressFor(courseId).completedLessonIds);
+      activeLessonId = lessons.find((lesson) => !completed.has(lesson.id))?.id
+        || lessons[0]?.id
+        || null;
     }
-
-    const lesson = modules.flatMap((module) => module.lessons).find((item) => item.id === lessonId);
-    if (!lesson) throw new Error("This lesson is unavailable. Refresh the course and try again.");
-    const wrapper = element("article", "course-lesson-content");
-    const backButton = createButton("Back to modules", "btn btn-outline btn-sm", "back-to-modules");
-    backButton.dataset.courseId = courseId;
-    wrapper.append(
-      backButton,
-      element("h3", "heading-sm", lesson.title),
-      element("div", "course-lesson-text body-sm", lesson.content || "No lesson content is available yet.")
-    );
-    wrapper.lastElementChild.style.whiteSpace = "pre-wrap";
-    if (!progressFor(courseId).completedLessonIds.includes(lesson.id)) {
-      const completeButton = createButton("Mark as complete", "btn btn-primary btn-sm", "complete-lesson");
-      completeButton.dataset.lessonId = lesson.id;
-      completeButton.dataset.courseId = courseId;
-      wrapper.append(completeButton);
-    } else {
-      wrapper.append(element("p", "caption", "Lesson completed."));
-    }
-    dialogBody.replaceChildren(wrapper);
+    renderLearningWorkspace(courseId, modules, activeLessonId, Boolean(activeLessonId));
   } catch (error) {
-    dialogBody.replaceChildren(element("p", "empty-state", error.message || "Unable to load course content."));
+    if (requestId !== state.courseLoadId) return;
+    renderCourseLoadError(courseId, lessonId, resume, error);
   }
 }
 
@@ -341,13 +543,7 @@ async function handleCourseAction(button) {
       }
       await refresh();
     } else if (button.dataset.courseAction === "continue") {
-      const modules = await loadCourseModules(courseId);
-      const progress = progressFor(courseId);
-      const completed = new Set(progress.completedLessonIds);
-      const lesson = modules
-        .flatMap((module) => module.lessons)
-        .find((item) => !completed.has(item.id));
-      await openCourse(courseId, lesson?.id || null);
+      await openCourse(courseId, null, true);
     } else {
       await openCourse(courseId);
     }
@@ -378,21 +574,39 @@ dialogBody.addEventListener("click", async (event) => {
     : null;
   if (!button) return;
 
-  const courseId = button.dataset.courseId || state.data.courses
-    .find((course) => course.title === dialogTitle.textContent)?.id;
+  const courseId = button.dataset.courseId || state.learning?.courseId;
   if (!courseId) return;
 
   if (button.dataset.courseAction === "open-lesson") {
-    await openCourse(courseId, button.dataset.lessonId);
-  } else if (button.dataset.courseAction === "back-to-modules") {
-    await openCourse(courseId);
+    const learning = state.learning;
+    const lessonId = button.dataset.lessonId;
+    if (!learning || learning.courseId !== courseId) {
+      await openCourse(courseId, lessonId);
+      return;
+    }
+    if (!courseLessonList(learning.modules).some((lesson) => lesson.id === lessonId)) {
+      await openCourse(courseId, lessonId);
+      return;
+    }
+    renderLearningWorkspace(courseId, learning.modules, lessonId, true);
+  } else if (button.dataset.courseAction === "retry-course") {
+    await openCourse(
+      courseId,
+      button.dataset.lessonId || null,
+      button.dataset.resume === "true"
+    );
+  } else if (button.dataset.courseAction === "close-sidebar") {
+    setSidebarOpen(false);
   } else if (button.dataset.courseAction === "complete-lesson") {
     button.disabled = true;
     try {
       await markLessonComplete(button.dataset.lessonId);
-      await refresh();
+      addCompletedLesson(courseId, button.dataset.lessonId);
+      render();
       showToast("Lesson completion saved.");
-      await openCourse(courseId, button.dataset.lessonId);
+      if (state.learning?.courseId === courseId) {
+        renderLearningWorkspace(courseId, state.learning.modules, button.dataset.lessonId);
+      }
     } catch (error) {
       button.disabled = false;
       showToast(error.message || "Could not save lesson progress.");
@@ -400,9 +614,28 @@ dialogBody.addEventListener("click", async (event) => {
   }
 });
 
+courseSidebarToggle.addEventListener("click", () => {
+  const isOpen = dialogBody.querySelector(".course-learning-layout")?.classList
+    .contains("sidebar-open");
+  setSidebarOpen(!isOpen);
+});
+
 dialog.querySelector("[data-close-course-dialog]")?.addEventListener("click", () => dialog.close());
 dialog.addEventListener("click", (event) => {
   if (event.target === dialog) dialog.close();
+});
+dialog.addEventListener("cancel", (event) => {
+  const layout = dialogBody.querySelector(".course-learning-layout");
+  if (layout?.classList.contains("sidebar-open")) {
+    event.preventDefault();
+    setSidebarOpen(false);
+  }
+});
+dialog.addEventListener("close", () => {
+  state.courseLoadId += 1;
+  state.learning = null;
+  courseLearningProgress.replaceChildren();
+  courseSidebarToggle.setAttribute("aria-expanded", "false");
 });
 
 courseSearch?.addEventListener("input", () => {

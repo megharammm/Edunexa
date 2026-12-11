@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/assets/raycast/app-ui.css">
 <link rel="stylesheet" href="/assets/raycast/glass.css">
 <link rel="stylesheet" href="/assets/raycast/page-courses.css">
+<link rel="stylesheet" href="/assets/dashboard-courses.css">
 </head>
 <body class="dash">
 <div class="dash-layout">
@@ -97,13 +98,29 @@
   </div>
 </div>
 <p class="toast" id="toast" role="status" aria-live="polite"></p>
-<dialog id="courseDialog" class="course-dialog" aria-labelledby="courseDialogTitle">
-  <div class="course-dialog-inner">
-    <div class="course-dialog-head">
-      <h2 id="courseDialogTitle"></h2>
-      <button class="btn btn-outline btn-sm" type="button" data-close-course-dialog>Close</button>
-    </div>
-    <div id="courseDialogBody"></div>
+<dialog id="courseDialog" class="course-dialog course-learning-dialog" aria-labelledby="courseDialogTitle">
+  <div class="course-dialog-inner course-learning-inner">
+    <header class="course-learning-topbar">
+      <a class="course-learning-brand" href="/overview" aria-label="EduNexa dashboard">
+        <img src="/assets/logos/whitetext-blackbg.svg" alt="EduNexa" width="84" height="28">
+      </a>
+      <div class="course-learning-identity">
+        <span class="course-learning-eyebrow">LEARNING</span>
+        <h2 id="courseDialogTitle"></h2>
+      </div>
+      <div id="courseLearningProgress" class="course-learning-progress" aria-live="polite"></div>
+      <button
+        id="courseSidebarToggle"
+        class="course-learning-menu"
+        type="button"
+        aria-expanded="false"
+        aria-controls="courseLearningSidebar"
+      >Course outline</button>
+      <button class="btn btn-outline btn-sm course-learning-return" type="button" data-close-course-dialog>
+        Return to dashboard
+      </button>
+    </header>
+    <div id="courseDialogBody" class="course-learning-body"></div>
   </div>
 </dialog>
 <script type="module" src="/assets/dashboard-session.js"></script>
