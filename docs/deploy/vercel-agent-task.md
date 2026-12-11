@@ -8,6 +8,7 @@
   - It is frontend-only. Do not merge it; the owner reviews it first.
 - Frontend: static HTML/CSS/JS in frontend/static, served locally by frontend/server.mjs with clean routes (/dashboard, /overview, /competitions, /profile, /settings, /login, /register, /admin/courses). No build step, no framework, no SSR.
 - Backend: Supabase (Auth / Postgres / PostgREST), called directly from the browser by frontend/static/assets/supabase-client.js with the public anon key. RLS is the security boundary.
+- Deployment status (2026-12-11): Vercel is already connected to this repository. Two projects exist, `edunexa` and `edunexa-leptos-app`, and both currently fail on every pull request, including a docs-only PR. Treat this as project misconfiguration; fix the existing projects instead of creating new ones.
 - Goal: host the static frontend on Vercel's CDN with working Supabase auth on the deployment and on preview URLs.
 - Roles: Sreeram owns frontend, UI/UX and components and will not handle keys or backend config. You own the Vercel and Supabase configuration described below. Do not change UI or application code.
 
@@ -32,19 +33,26 @@
 3. Confirm every path is under frontend/static/, docs/design/, DESIGN.md or PRODUCT.md.
 4. If anything touches supabase/, auth logic or backend files, report it and stop.
 
-### B. Create the Vercel project
+### B. Fix the existing Vercel projects - do not create new ones
 
-Ask the human to authorize the GitHub app if required, then:
+Vercel is already connected to this repository. Two projects exist and both currently fail on every pull request, including the docs-only PR #5. Because a Markdown-only change also fails, this is configuration, not code.
 
-- Import repository megharammm/Edunexa.
-- Framework Preset: Other.
-- Root Directory: frontend/static.
-- Build Command: leave empty (override off).
-- Output Directory: . (default).
-- Install Command: none.
-- Environment Variables: none. If Vercel offers Supabase integration variables, decline. Never add SUPABASE_SERVICE_ROLE_KEY, SUPABASE_SECRET_KEY, the JWT secret or database URLs to a client project.
-- Enable preview deployments for branches and pull requests.
-- Hobby plan is fine for now. If the owner says the project is commercial, flag the plan requirement instead of upgrading or billing anyone.
+1. Open the `edunexa` project settings and verify:
+   - Framework Preset: Other
+   - Root Directory: frontend/static
+   - Build Command: empty (override off)
+   - Output Directory: . (default)
+   - Install Command: none
+   - Environment Variables: none. Never add SUPABASE_SERVICE_ROLE_KEY, SUPABASE_SECRET_KEY, the JWT secret or database URLs to a client project.
+   - Git: production branch main; preview deployments enabled for pull requests.
+2. Read the latest failed deployment logs for `edunexa` (Vercel Dashboard -> Deployments -> failed deployment -> Logs, or `vercel inspect <deployment> --logs` after a human approves `vercel login`). Fix the actual cause. If the Root Directory was the repository root or a build command was set, correct it and redeploy.
+3. Decide `edunexa-leptos-app` with the human:
+   - If the Leptos scaffold is not being deployed yet, disconnect that project from this repository or disable its preview deployments so it stops failing PR checks.
+   - Do not delete the project or its deployment history without explicit human approval.
+4. Do not create a third project and do not rename existing ones unless the human asks.
+5. The Vercel CLI on the frontend owner's machine is not logged in. Login needs browser approval, so use the dashboard or ask the human to approve `vercel login`. Never ask for their password or token.
+
+Hobby plan is fine for now. If the owner says the project is commercial, flag the plan requirement instead of upgrading or billing anyone.
 
 ### C. Add routing config on its own branch
 
@@ -114,6 +122,7 @@ Use a test student account created through /register only if the human approves 
 
 ## 4. Acceptance criteria
 
+- Both Vercel checks on PR #4 and PR #5 pass, or `edunexa-leptos-app` is disconnected from previews for this repository.
 - Preview URL serves all routes above with 200 and styled assets.
 - No 404 for /assets/raycast/*.css or /assets/fonts/*.woff2.
 - Login and registration work on the deployment domain and redirect to /dashboard.
