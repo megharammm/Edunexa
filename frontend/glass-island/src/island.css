@@ -18,14 +18,13 @@ button[data-glass-host][data-glass-tone="light"] {
 }
 
 /*
- * Flush panes (rail, topbar) stay on glass.css - see island.tsx. Their
- * old specular/refraction glow layers read as bright bars along the
- * screen edges, so they come off for good; the flat tint, blur and
- * hairline rim from glass.css remain.
+ * Flush panes (rail, topbar) stay on glass.css - see island.tsx. The
+ * static refraction streak/rim layer (::after) reads as bright bars
+ * along the screen edges, so it stays off; the pointer specular
+ * (::before, opacity 0 at rest, raised by glass.js on hover) remains,
+ * so the panes still glow under the cursor like before.
  */
-.sidebar[data-glass]::before,
 .sidebar[data-glass]::after,
-.topbar[data-glass]::before,
 .topbar[data-glass]::after {
   background: none;
 }
