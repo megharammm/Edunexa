@@ -1,0 +1,118 @@
+/* Liquid glass chrome - vanilla port of the liquid-glass surface look.
+   Owns [data-glass]: the home nav capsule, the app topbar and the sidebar rail.
+   Loaded last so it overrides the flat fills in nav.css and app-shell.css. */
+
+/* Surfaces keep their own positioning (sticky rail and topbar); only the
+   paint changes. */
+[data-glass] {
+  --glass-x: 50%;
+  --glass-y: 0%;
+  --glass-light: 0;
+  --glass-tint: rgba(7, 8, 10, .68);
+  isolation: isolate;
+  background-color: var(--glass-tint);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(28px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .12),
+    inset 0 0 0 1px rgba(255, 255, 255, .035),
+    0 20px 50px -24px rgba(0, 0, 0, .65);
+}
+
+[data-glass]::before,
+[data-glass]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Specular pool that follows the pointer. */
+[data-glass]::before {
+  background:
+    radial-gradient(280px circle at var(--glass-x) var(--glass-y), rgba(255, 255, 255, .14), rgba(255, 255, 255, .05) 34%, transparent 66%),
+    linear-gradient(180deg, rgba(255, 255, 255, .06), transparent 38%);
+  opacity: var(--glass-light);
+  transition: opacity 260ms var(--ease-out, ease-out);
+}
+
+/* Refraction streak and the rim light. */
+[data-glass]::after {
+  background:
+    linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .045) 49%, rgba(255, 255, 255, .015) 54%, transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, .03), transparent 30%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, .10),
+    inset 0 -1px 1px rgba(0, 0, 0, .35);
+}
+
+/* The rail reads as one pane of glass: no drop shadow into the content. */
+[data-glass="rail"] {
+  --glass-tint: rgba(7, 8, 10, .66);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .08),
+    inset -1px 0 0 rgba(255, 255, 255, .04);
+}
+
+[data-glass="rail"]::before {
+  background:
+    radial-gradient(320px circle at var(--glass-x) var(--glass-y), rgba(255, 255, 255, .10), rgba(255, 255, 255, .03) 38%, transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, .05), transparent 30%);
+}
+
+/* Home bar: the floating capsule keeps its 8px radius and gets a brighter rim. */
+.nav-shell[data-glass] {
+  --glass-tint: rgba(4, 5, 6, .62);
+  border-color: rgba(255, 255, 255, .12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .14),
+    inset 0 0 0 1px rgba(255, 255, 255, .04),
+    0 22px 60px -28px rgba(0, 0, 0, .7);
+}
+
+/* The topbar is full-bleed: keep the hairline and drop only a soft edge. */
+.topbar[data-glass] {
+  --glass-tint: rgba(4, 5, 6, .68);
+  border-bottom-color: rgba(255, 255, 255, .10);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .08),
+    0 18px 48px -30px rgba(0, 0, 0, .8);
+}
+
+/* Under 960px the rail turns into a horizontal bar: no side rim. */
+@media (max-width: 960px) {
+  [data-glass="rail"] {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .08),
+      inset 0 -1px 0 rgba(255, 255, 255, .03);
+  }
+}
+
+/* Mobile: less blur over the full-width bar, so scrolling stays smooth. */
+@media (max-width: 720px) {
+  [data-glass] {
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    backdrop-filter: blur(20px) saturate(150%);
+  }
+}
+
+/* Reduced motion: keep the static glass, no pointer light. */
+@media (prefers-reduced-motion: reduce) {
+  [data-glass]::before {
+    display: none;
+  }
+}
+
+/* No backdrop support: fall back to the original solid chrome. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-glass] {
+    background-color: var(--color-ink);
+  }
+
+  [data-glass]::before,
+  [data-glass]::after {
+    display: none;
+  }
+}

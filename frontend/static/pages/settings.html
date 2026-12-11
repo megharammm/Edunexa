@@ -8,11 +8,12 @@
 <link rel="stylesheet" href="/assets/raycast/base.css">
 <link rel="stylesheet" href="/assets/raycast/app-shell.css">
 <link rel="stylesheet" href="/assets/raycast/app-ui.css">
+<link rel="stylesheet" href="/assets/raycast/glass.css">
 <link rel="stylesheet" href="/assets/raycast/page-settings.css">
 </head>
 <body class="dash">
 <div class="dash-layout">
-  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+  <aside class="sidebar" data-glass="rail" id="sidebar" aria-label="Sidebar">
     <div class="side-brand">
       <a href="/overview" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>
       <span class="badge student-badge">Student</span>
@@ -33,7 +34,7 @@
     </div>
   </aside>
   <div class="main">
-    <header class="topbar">
+    <header class="topbar" data-glass>
       <div class="page-head">
         <h1 class="heading-md" id="pageTitle">Settings</h1>
         <p class="body-sm page-sub" id="pageSub">Manage your account and preferences <span class="dotsep">·</span> <span id="userDegree"></span></p>
@@ -129,5 +130,6 @@
 <script type="module" src="/assets/dashboard-session.js"></script>
 <script type="module" src="/assets/dashboard-settings.js"></script>
 <script type="module" src="/assets/global-search.js"></script>
+<script src="/assets/raycast/glass.js" defer></script>
 </body>
 </html>

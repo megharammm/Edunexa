@@ -13,7 +13,7 @@ UI/UX only. No backend, auth logic, Supabase config, schema or migrations.
 - Keep every existing ID, `name`, `form action`, `method`, `aria-*`, `data-*`, `hidden` attribute, inline module import and script tag. JS must keep finding everything it queries.
 - Keep the existing body DOM and class names. Re-skin through CSS; HTML agents only touch `<head>` links, logo `<img>` markup and removal of obsolete motion assets.
 - Never edit the artwork inside a logo SVG. Use the correct variant for the background: `whitetext-transparentbg.svg` for the white wordmark on dark, `logo-obj-white.svg` for the compact white portal mark in the app-rail lockup.
-- No new JavaScript. Keep all existing JS behavior. Remove the old `tilted-card` motion assets from the dashboard.
+- No new JavaScript beyond the shared chrome modules (`global-search.js`, `glass.js`). Keep all existing JS behavior. Remove the old `tilted-card` motion assets from the dashboard.
 - No fabricated metrics, prizes, ratings or student counts. Existing demo fixtures stay as they are; do not add more.
 - Use tokens from `tokens.css` where they exist. No new palette colors.
 - Respect `[hidden] { display: none !important }`.
@@ -40,11 +40,11 @@ All pages keep `tokens.css` and `base.css` first.
 |---|---|
 | login | auth.css |
 | register | auth.css |
-| dashboard | app-shell.css, app-ui.css, page-courses.css |
-| overview | app-shell.css, app-ui.css, page-overview.css |
-| competitions | app-shell.css, app-ui.css, page-competitions.css |
-| profile | app-shell.css, app-ui.css, page-profile.css |
-| settings | app-shell.css, app-ui.css, page-settings.css |
+| dashboard | app-shell.css, app-ui.css, page-courses.css, glass.css |
+| overview | app-shell.css, app-ui.css, page-overview.css, glass.css |
+| competitions | app-shell.css, app-ui.css, page-competitions.css, glass.css |
+| profile | app-shell.css, app-ui.css, page-profile.css, glass.css |
+| settings | app-shell.css, app-ui.css, page-settings.css, glass.css |
 
 Remove every old stylesheet from these pages (monday-theme.css, dashboard-shell.css, dashboard-*.css, tilted-card.css).
 Files are created under `frontend/static/assets/raycast/`.
@@ -71,6 +71,7 @@ Files are created under `frontend/static/assets/raycast/`.
 | File | Owns |
 |---|---|
 | app-shell.css | `.dash`, `.dash-layout`, `.sidebar`, `.side-brand`, `.side-mark`, `.side-logo`, `.student-badge`, `.side-nav`, `.side-link`, `.side-foot`, `.pro-card`, `.pro-logo`, `.pro-copy`, `.main`, `.topbar`, `.page-head`, `.page-sub`, `.topbar-tools`, `.control` (base field), `.global-search`, `.search-panel`, `.search-label`, `.search-hit`, `.search-hit-copy`, `.search-empty`, `.icon-btn`, `.user-menu`, `.user-btn`, `.user-meta`, `.avatar`, `.avatar-sm`, `.avatar-xl`, `.user-pop`, `.user-pop-link`, `[hidden]`, shell media queries for 1120/960/720/480 |
+| glass.css | `[data-glass]`, `[data-glass="rail"]`, `.nav-shell[data-glass]`, `.topbar[data-glass]`, glass pseudo-elements, glass media queries and fallbacks |
 | app-ui.css | `.panel`, `.panel-head`, `.panel-link`, `.heading-md`, `.heading-sm`, `.body-sm`, `.caption`, `.dotsep`, `.badge`, `.status`, `.status-live`, `.status-done`, `.status-done-soft`, `.progress`, `.progress-bar`, `.empty-text`, `.field`, `.control input`, `.control select`, `.select`, `.err`, `.form-actions`, `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.cert-row`, `.cert-icon`, `.stat-label`, `.stat-value`, `.settings-card`, `.toast`, `.toast.show`, `.reduce-motion` overrides, reduced-motion media query |
 | auth.css | auth page layout, `.auth-card`, `.page`/`.auth-page`, `.brand`, `.auth-title`, `.welcome`, `.auth-sub`, `.form-sub`, `.field`, `.field-row`, `.control` + `.lead`/`.eye` inside auth, `.remember`, `.forgot`, `.row`, `.divider`, `.btn-block`, `.btn-primary`, `.btn-google`, `.btn-ghost`, `.spinner`, `.loading`, `.terms`, `.switch` (the auth bottom line only), `.err`, `.toast`, `dialog`, `.dlg`, `.actions`, auth media queries, reduced motion |
 | page-courses | `.explore`, `.my-courses`, `.course-toolbar`, `.course-search`, `.chips`, `.chip`, `.course-grid`, `.course-card`, `.course-media` variants, `.media-glyph`, `.media-code`, `.course-body`, `.course-row`, `.level-badge`, `.level-basic`, `.level-intermediate`, `.level-advanced`, `.course-hours`, `.course-title`, `.course-desc`, `.course-meta`, `.course-foot`, `.price`, `.my-grid`, `.my-card`, `.my-head`, `.my-media` variants, `.my-copy`, `.my-title`, `.my-status`, `.my-meta`, `.my-foot`, `.my-active`, `.empty-state`, course media queries |
@@ -81,11 +82,20 @@ Files are created under `frontend/static/assets/raycast/`.
 
 Do not duplicate another file's selectors. Shared components live in app-ui or app-shell; page files add only layout or page-specific pieces.
 
+## Glass chrome (glass.css, glass.js)
+
+Loaded last on the home page and every app page so it overrides only the chrome fill. Markup is one attribute: `data-glass` on `.nav-shell` and `.topbar`, `data-glass="rail"` on `.sidebar`.
+
+- Paint: tint, `backdrop-filter: blur(28px) saturate(160%)` (20px under 720), inset top highlight, hairline rim and a diagonal refraction streak.
+- Specular: `glass.js` writes `--glass-x`, `--glass-y` and `--glass-light` on pointermove with one rAF per surface. Fine pointers only; touch and reduced motion keep the static glass.
+- Fallback: `@supports not (backdrop-filter)` restores the flat canvas fill and hides the pseudo layers.
+- Layout: the CSS never sets `position`, so the sticky sidebar and topbar keep their own behavior. Under 960 the rail becomes a horizontal bar with no side rim.
+
 ## Shell spec (app-shell.css)
 
 - `body.dash`: canvas, Inter, white, min-height 100vh.
 - `.dash-layout`: grid 248px minmax(0,1fr); min-height 100vh.
-- `.sidebar`: sticky top 0, height 100vh, flex column, gap 24, padding 16px 12px, Ink background, right hairline, overflow-y auto.
+- `.sidebar`: sticky top 0, height 100vh, flex column, gap 24, padding 16px 12px, Ink tint over glass (glass.css), right hairline, overflow-y auto.
 - `.side-brand`: flex, align center, justify-between, gap 8, padding 8px 8px 16px. Lockup: `.side-mark` 22px (portal mark) then `.side-logo` 18px (wordmark), 8px gap. Between 961px and 1120px the rail is 220px, so `.side-logo` is hidden and only the mark stays.
 - `.student-badge`: mono 10px uppercase, Graphite fill, border hairline, radius 6, padding 3px 6px.
 - `.side-nav`: grid gap 2.
@@ -93,7 +103,7 @@ Do not duplicate another file's selectors. Shared components live in app-ui or a
 - `.side-foot`: margin-top auto, grid gap 8.
 - `.pro-card`: flex align center gap 10, padding 10, radius 8, hairline, wash-1. `.pro-logo` 20px. `.pro-copy b` 12px white, small 11px Ash.
 - `.main`: min-width 0, flex column.
-- `.topbar`: sticky top 0 z 40, flex align center gap 24, padding 16px 24px, bottom hairline, rgba(4,5,6,.75), blur 24. `.page-head h1` 22px/400 white. `.page-sub` 12px Ash margin-top 2.
+- `.topbar`: sticky top 0 z 40, flex align center gap 24, padding 16px 24px, bottom hairline, rgba(4,5,6,.55) glass over blur 28 (glass.css). `.page-head h1` 22px/400 white. `.page-sub` 12px Ash margin-top 2.
 - `.topbar-tools`: margin-left auto, flex align center gap 8.
 - `.control`: position relative. Inputs/selects: 36px height, Obsidian fill, Graphite border, 8px radius, white 13px, padding 0 10px, placeholder Ash, transition border/box-shadow. Focus: border #454647 + ring rgba(230,230,230,.15) 2px.
 - `.global-search`: width min(340px, 30vw).
