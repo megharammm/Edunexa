@@ -12,7 +12,7 @@ UI/UX only. No backend, auth logic, Supabase config, schema or migrations.
 
 - Keep every existing ID, `name`, `form action`, `method`, `aria-*`, `data-*`, `hidden` attribute, inline module import and script tag. JS must keep finding everything it queries.
 - Keep the existing body DOM and class names. Re-skin through CSS; HTML agents only touch `<head>` links, logo `<img>` markup and removal of obsolete motion assets.
-- Never edit the artwork inside a logo SVG. Use the correct variant for the background: `whitetext-transparentbg.svg` for the white wordmark on dark, `logo-obj-white.svg` for the compact white portal mark in the app-rail lockup.
+- Never edit the artwork inside a logo SVG. Use the correct variant for the background: `whitetext-transparentbg.svg` for the white wordmark on dark, `logo-obj-white.svg` for the compact white portal mark in the brand lockup.
 - No new JavaScript beyond the shared chrome modules (`global-search.js`, `glass.js`). Keep all existing JS behavior. Remove the old `tilted-card` motion assets from the dashboard.
 - No fabricated metrics, prizes, ratings or student counts. Existing demo fixtures stay as they are; do not add more.
 - Use tokens from `tokens.css` where they exist. No new palette colors.
@@ -56,7 +56,7 @@ Files are created under `frontend/static/assets/raycast/`.
 - Remove the plus-jakarta font preload, the monday-theme stylesheet and the whole inline `<style>` block.
 - Add Inter + Geist Mono preloads and the stylesheets from the table.
 - Replace the `.logo-lockup` span (two black logo images) with:
-  `<img class="brand-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="145" height="28">`
+  `<img class="brand-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="brand-word" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18">`
 - Change nothing in the form, dialog, toast or module script.
 
 ### Student pages (dashboard, overview, competitions, profile, settings)
@@ -105,7 +105,7 @@ Loaded on the home page and every app page after the shell stylesheets, and on l
 - `body.dash`: canvas, Inter, white, min-height 100vh.
 - `.dash-layout`: grid 248px minmax(0,1fr); min-height 100vh.
 - `.sidebar`: sticky top 0, height 100vh, flex column, gap 24, padding 16px 12px, Ink tint over glass (glass.css), right hairline, overflow-y auto.
-- `.side-brand`: flex, align center, justify-between, gap 8, padding 8px 8px 16px. Lockup: `.side-mark` 22px (portal mark) then `.side-logo` 18px (wordmark), 8px gap. Between 961px and 1120px the rail is 220px, so `.side-logo` is hidden and only the mark stays.
+- `.side-brand`: flex, align center, justify-between, gap 8, padding 8px 8px 16px. Lockup: `.side-mark` 22px (portal mark) then `.side-logo` 18px (wordmark), 8px gap. Between 961px and 1120px the rail is 220px, so the full lockup stays and `.student-badge` is hidden.
 - `.student-badge`: mono 10px uppercase, Graphite fill, border hairline, radius 6, padding 3px 6px.
 - `.side-nav`: grid gap 2.
 - `.side-link`: flex align center gap 10, padding 8px 10px, radius 8, 13px/500 Ash; svg 18px flex none opacity .85. Hover: white + wash-2. Active: white + wash-3 + inset hairline. Focus ring.
@@ -144,7 +144,7 @@ Loaded on the home page and every app page after the shell stylesheets, and on l
 
 - Body: canvas; a subtle blue radial at 50% 16% and a faint coral wash in one corner; content centered, min-height 100dvh, padding 24.
 - `.auth-card`: max-width 460 (login) / 500 (register), width 100%, Ink, hairline, radius 16, padding 32, key shadow.
-- `.brand`: flex center, margin-bottom 24. `.brand-logo` height 28px.
+- `.brand`: flex center, margin-bottom 24. Brand lockup: `.brand-mark` 22px + `.brand-word` 18px, 8px gap (base.css) — the same lockup on every page.
 - Titles 28px/400 white centered; sub 13px Ash centered margin-bottom 24.
 - Fields, controls, eyes, errors, buttons, Google button, divider, switch line, toast and dialog follow the shared treatment above. Primary button full width, 44px.
 - `.divider`: flex center gap 12, mono 9px uppercase Ash, margin 16px 0, hairline rules either side.

@@ -63,7 +63,7 @@ The HTML file is owned by the lead. Do not edit it. If markup is missing somethi
 ### Nav (`nav.css`)
 - `.site-head`: sticky, top 0, z-index 50, padding-block 16px, background transparent. `[data-scrolled]` adds a subtle canvas fade/blur behind the bar.
 - `.nav-shell`: max-width 1200px, margin auto, flex, align center, gap 24px, padding 8px 8px 8px 16px, border 1px solid `#363739`, radius 8px, `background: rgba(4,5,6,.55)`, `backdrop-filter: blur(48px) saturate(140%)` (+ -webkit).
-- `.brand`, `.brand-logo`: logo height 28px, width auto. Do not crop or recolor.
+- `.brand`: brand lockup flex row, 8px gap; `.brand-mark` height 22px + `.brand-word` height 18px (base.css). Do not crop or recolor.
 - `.nav-links`: flex, gap 2px, margin-inline auto (or absolutely centered - keep it simple and stable).
 - `.nav-link`: 13px/500 Inter, color `#9c9c9d`, padding 8px 12px, radius 8px, `transition: color/background 140ms`. Hover: white, `rgba(255,255,255,.04)`. `.is-active`: white, `rgba(255,255,255,.06)`.
 - `.nav-actions`: flex, align center, gap 8px. `.login-link`: 13px/500, padding 8px 12px, radius 8px, color `#9c9c9d`. Hover: white + wash. It must never overlap or share a pseudo-element with the Get started button.
@@ -128,7 +128,7 @@ The HTML file is owned by the lead. Do not edit it. If markup is missing somethi
 - `.foot-top`: flex, align center, justify-between, gap 24px, margin-bottom 32px.
 - `.foot-links`: flex, gap 24px. `a`: 13px `#9c9c9d`; hover white.
 - `.foot-meta`: flex, wrap, align center, gap 12px, mono 11px, color `#6a6b6c`. `.pipe`: color `#2f3031`.
-- `.brand-foot .brand-logo`: height 26px.
+- `.brand-foot`: same brand lockup (mark 22px + wordmark 18px).
 
 ### Motion (`motion.css` + `motion.js`)
 - `[data-reveal]`: opacity 0, translateY(16px), transition opacity/transform 700ms `--ease-out`, delay `calc(var(--reveal-index, 0) * 70ms)`. `[data-reveal-delay="1"]` -> 1, `"2"` -> 2, `"3"` -> 3. `.is-visible`: opacity 1, transform none.
@@ -145,7 +145,7 @@ Media queries only. Suggested breakpoints and required outcomes:
 - `max-width: 840px`: `.nav-links` display none; nav-shell gap 12px; hero padding-top 72px; hero title 48px if not already clamped.
 - `max-width: 720px`: track-grid 1 column; section-head stack (align start); foot-top stack; cta-panel stack (align start); hero-actions stack full-width? Keep wrap; section padding 72px.
 - `max-width: 640px`: hero title clamp handles it; palette label/padding tighter; hide `.palette-trail`; palette foot gap 12; h2 28px; cta panel 24px padding.
-- `max-width: 480px`: container width calc(100% - 32px); nav-shell padding 6px 6px 6px 12px; brand-logo 24px; login-link font 12px padding 6px 8px; btn-sm padding 7px 10px; hero-meta gap 8px letter-spacing .06em; track-card 20px padding.
+- `max-width: 480px`: container width calc(100% - 32px); nav-shell padding 6px 6px 6px 12px; login-link font 12px padding 6px 8px; btn-sm padding 7px 10px; hero-meta gap 8px letter-spacing .06em; track-card 20px padding.
 - `max-width: 420px`: hero title 34px; hero actions width 100% and each button justify center / flex 1; palette search padding 10px 12px; hide second and third `.palette-foot > span`; foot-meta stack with pipes hidden; arena-shell 20px padding; arena-item align start; cta panel 20px.
 - No horizontal scroll at 1440/1120/960/640/420.
 

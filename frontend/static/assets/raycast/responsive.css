@@ -138,10 +138,6 @@
     padding: 6px 6px 6px 12px;
   }
 
-  .site-head .brand-logo {
-    height: 24px;
-  }
-
   .login-link {
     padding: 6px 8px;
     font-size: var(--text-12);

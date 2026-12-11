@@ -17,7 +17,7 @@ A near-black canvas (`#040506`) with barely-visible surface steps, hairline bord
 
 **Voice.** Direct, encouraging, student-to-student. Say what the product does and name the next step; no hype that cannot be proved. Never fabricate metrics, testimonials, prizes, ratings or student counts - hide a number rather than invent one.
 
-**Brand.** EduNexa, "Learn Beyond Limits." Logo files are fixed: never recolor, reshape, stretch or crop the artwork. The app rail uses a lockup: the 22px white portal mark (`logo-obj-white.svg`) left of the 18px white-on-transparent wordmark (`whitetext-transparentbg.svg`). Home and auth use the wordmark alone at 28px (24px under 480px). In the 220px sidebar rail the wordmark drops and the portal mark carries the brand. Keep clear space around the lockup.
+**Brand.** EduNexa, "Learn Beyond Limits." Logo files are fixed: never recolor, reshape, stretch or crop the artwork. The app rail uses a lockup: the 22px white portal mark (`logo-obj-white.svg`) left of the 18px white-on-transparent wordmark (`whitetext-transparentbg.svg`). The same lockup appears on every page (home nav and footer, auth cards, learning dialog, app rails): 22px portal mark left of the 18px wordmark, 8px gap. Between 961px and 1120px the 220px rail keeps the lockup and hides the Student badge instead. Keep clear space around the lockup.
 
 ## Color
 
@@ -118,13 +118,13 @@ Line-height 1.15 for headings, 1.5 for body, 1.6 for marketing paragraphs, 1.2 f
 
 ### Glass nav (home)
 
-Floating liquid-glass capsule: `max-width 1200`, 8px radius, 1px `rgba(255,255,255,.12)` rim, `rgba(4,5,6,.58)` tint over `blur(28px) saturate(160%)`, an inset top highlight and a pointer-tracked specular pool. Logo left at 28px, four ghost links centered, "Log in" ghost and "Get started" Mist solid right. Links 13/500 Ash, 8/12 padding, 8px radius.
+Floating liquid-glass capsule: `max-width 1200`, 8px radius, 1px `rgba(255,255,255,.12)` rim, `rgba(4,5,6,.58)` tint over `blur(28px) saturate(160%)`, an inset top highlight and a pointer-tracked specular pool. Brand lockup left (22px portal mark + 18px wordmark), four ghost links centered, "Log in" ghost and "Get started" Mist solid right. Links 13/500 Ash, 8/12 padding, 8px radius.
 **States:** hover white on `--wash-2`; current white on `--wash-3` with `aria-current`; scrolled header adds a canvas fade behind the bar; focus ring Mist. The specular follows fine pointers only; reduced motion keeps the static glass and no-backdrop browsers fall back to the flat canvas fill.
 **Do:** keep each hover state inside its own control. **Don't:** let link hovers overlap the auth actions or share a pseudo-element.
 
 ### Sidebar
 
-248px glass rail (Ink tint over 28px blur, right hairline plus an inner rim), sticky, full height, 16/12 padding, 24px gap. Brand row: 22px portal mark + 18px transparent wordmark lockup plus mono "Student" badge, 8/8/16 padding (wordmark drops between 961px and 1120px so the badge stays inside the 220px rail). Nav is a 2px-gap stack. Link: 18px icon at .85 opacity, 13/500 Ash, 8/10 padding, 8px radius.
+248px glass rail (Ink tint over 28px blur, right hairline plus an inner rim), sticky, full height, 16/12 padding, 24px gap. Brand row: 22px portal mark + 18px transparent wordmark lockup plus mono "Student" badge, 8/8/16 padding (Student badge hides between 961px and 1120px so the lockup stays inside the 220px rail). Nav is a 2px-gap stack. Link: 18px icon at .85 opacity, 13/500 Ash, 8/10 padding, 8px radius.
 **States:** hover white on `--wash-2`; active white on `--wash-3` plus inset hairline and `aria-current`; focus ring. Foot pins to the bottom: logout link, then the Pro card (hairline, `--wash-1`, 20px mark, 12px title, 11px Ash subtitle). At 960 it becomes a horizontal scrolling nav above the content.
 **Do:** keep exactly one active item. **Don't:** use coral for active, icon-only links, or a second sidebar.
 
@@ -255,7 +255,7 @@ Dashed hairline box, 24px padding, 8px radius, centered Ash 12px. Used when a fi
 
 ### Auth card
 
-Centered in a full-height page with a subtle blue radial at 50% 16% and one faint coral corner wash. Card max 460px (login) or 500px (register), Ink, hairline, 16px radius, 32px padding, key shadow; panel glass (`[data-glass="panel"]`, see Glass panels) — `.auth-card[data-glass="panel"]` is the only native (in-flow) panel needing `position:relative`. Brand centered, 28px logo, 24px bottom margin. Title 28/400 white centered; sub 13px Ash centered, 24px bottom. Fields stacked (register uses two-column field rows that collapse at 560). Primary full width, 44-48px. Divider: hairline rules either side of mono 9px uppercase Ash. Google button is an outline action with the brand mark. Bottom line 13px Ash with a Mist link. Toast and dialog live outside the card. At 480 the page padding is 16 and the card 24/20.
+Centered in a full-height page with a subtle blue radial at 50% 16% and one faint coral corner wash. Card max 460px (login) or 500px (register), Ink, hairline, 16px radius, 32px padding, key shadow; panel glass (`[data-glass="panel"]`, see Glass panels) — `.auth-card[data-glass="panel"]` is the only native (in-flow) panel needing `position:relative`. Brand centered (22px portal mark + 18px wordmark lockup), 24px bottom margin. Title 28/400 white centered; sub 13px Ash centered, 24px bottom. Fields stacked (register uses two-column field rows that collapse at 560). Primary full width, 44-48px. Divider: hairline rules either side of mono 9px uppercase Ash. Google button is an outline action with the brand mark. Bottom line 13px Ash with a Mist link. Toast and dialog live outside the card. At 480 the page padding is 16 and the card 24/20.
 **Do:** keep one primary path plus Google. **Don't:** put the card on a light background or add a second competing CTA.
 
 ### Command palette mock

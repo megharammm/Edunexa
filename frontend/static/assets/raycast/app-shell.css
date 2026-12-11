@@ -542,14 +542,10 @@ body.dash {
   }
 }
 
-/* The sidebar narrows to 220px in this range: keep the brand to the portal
-   mark so the student badge stays inside the rail. */
+/* The sidebar narrows to 220px in this range: keep the full brand lockup
+   and hide the student badge so it stays inside the rail. */
 @media (min-width: 961px) and (max-width: 1120px) {
-  .side-mark {
-    height: 22px;
-  }
-
-  .side-logo {
+  .student-badge {
     display: none;
   }
 }

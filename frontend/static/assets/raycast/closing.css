@@ -92,10 +92,6 @@
   margin-bottom: var(--space-32);
 }
 
-.brand-foot .brand-logo {
-  height: 26px;
-}
-
 .foot-links {
   display: flex;
   gap: var(--space-24);
