@@ -137,7 +137,7 @@ Sticky, `z-index 40`, 16/24 padding, bottom hairline, `rgba(4,5,6,.55)` glass ov
 
 ### Glass panels
 
-`[data-glass="panel"]`: `rgba(7,8,10,.74)` tint over `blur(32px) saturate(150%)` (20px under 720px via the general `[data-glass]` rule), heavier than chrome so form/exam text keeps contrast. Inset top highlight + inner rim + `0 30px 80px -40px rgba(0,0,0,.8)`, with the same pointer specular (`::before` radial 320px). Applied to login/register `.auth-card`, `#resetDlg` (login), `#competitionDialog`, and admin `#courseContentDialog`. Deliberately not glass: the full-screen course learning dialog (solid void-black reading surface), course/marketing cards, toast, user menu, and search results panel — reading/content surfaces and small floating UI stay solid.
+`[data-glass="panel"]`: `rgba(7,8,10,.74)` tint over `blur(32px) saturate(150%)` (20px under 720px via the general `[data-glass]` rule), heavier than chrome so form/exam text keeps contrast. Inset top highlight + inner rim + `0 30px 80px -40px rgba(0,0,0,.8)`, with the same pointer specular (`::before` radial 320px). Applied to login/register `.auth-card`, `#resetDlg` (login), `#competitionDialog`, admin `#courseContentDialog`, the toast, the user menu popover, and the global search results panel. The home palette mock uses the default chrome glass (heavier glow shows through). Deliberately not glass: the full-screen course learning dialog (solid void-black reading surface) and course/marketing/content cards - reading surfaces stay solid. Toast, search panel and user menu get blur + rim; the pointer specular does not bind to the JS-created search panel or the pointer-events-none toast.
 
 ### User menu
 

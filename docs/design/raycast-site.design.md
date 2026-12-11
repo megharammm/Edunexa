@@ -93,11 +93,11 @@ Loaded on the home page and every app page after the shell stylesheets, and on l
 - Specular: `glass.js` writes `--glass-x`, `--glass-y` and `--glass-light` on pointermove with one rAF per surface. Fine pointers only; touch and reduced motion keep the static glass.
 - Fallback: `@supports not (backdrop-filter)` restores the flat canvas fill and hides the pseudo layers.
 - **Glass panels** (`[data-glass="panel"]`): tint `rgba(7, 8, 10, .74)`, `backdrop-filter: blur(32px) saturate(150%)`, inset rim highlights (`inset 0 1px 0 rgba(255, 255, 255, .10)`, `inset 0 0 0 1px rgba(255, 255, 255, .04)`), shadow `0 30px 80px -40px rgba(0, 0, 0, .8)`, radial specular `::before` following `--glass-x`/`--glass-y`.
-  - Applied surfaces: `#resetDlg` (login), `#competitionDialog` (competitions), `#courseContentDialog` (admin-courses), `.auth-card[data-glass="panel"]` (login/register).
+  - Applied surfaces: `#resetDlg` (login), `#competitionDialog` (competitions), `#courseContentDialog` (admin-courses), `.auth-card[data-glass="panel"]` (login/register), `.toast` (all pages), `.user-pop` (app pages), `.search-panel` (created by global-search.js with `data-glass="panel"`). The home `.palette` mock uses plain `data-glass` (chrome tint).
   - Script: `glass.js` must load on login/register too (defer, before `</body>`; it now does) for the panel pointer specular, as on the other panel pages.
   - Specificity/load order: `dialog[data-glass="panel"]` (element+attribute) beats the `.admin-dialog`/`dialog` rules in `page-admin.css`, `auth.css` and `app-ui.css` even though those stylesheets load after `glass.css` on competitions/admin pages. `.auth-card[data-glass="panel"]` gets `position: relative` — the only in-flow panel needing a containing block for the pseudo layers; dialogs are already positioned by the UA modal style.
   - Fallbacks inherited from `[data-glass]`: `@supports not (backdrop-filter)` restores the solid fill and hides the pseudo layers; reduced-motion hides the `::before` specular and keeps the static glass.
-  - Non-surfaces: course learning dialog, course cards, toast, user menu and search panel stay solid — reading/small surfaces.
+  - Non-surfaces: course learning dialog and content cards stay solid - reading surfaces. Toast/search/user-menu glass is blur + rim only (no pointer specular: toast is pointer-events-none, the search panel is JS-created after glass.js binds).
 - Layout: the CSS sets no `position` on chrome surfaces (panel exception above), so the sticky sidebar and topbar keep their own behavior. Under 960 the rail becomes a horizontal bar with no side rim.
 
 ## Shell spec (app-shell.css)

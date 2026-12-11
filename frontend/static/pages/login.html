@@ -45,8 +45,8 @@
         <div class="err" id="pwErr" role="alert">Password must be at least 6 characters.</div>
       </div>
 
-      <div class="row">
-        <label class="remember"><input type="checkbox" id="remember" checked> Remember me</label>
+      <div class="row" style="justify-content: flex-end">
+        
         <button class="forgot" id="forgot" type="button">Forgot password?</button>
       </div>
 
@@ -73,7 +73,7 @@
   </main>
 </div>
 
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></div>
 
 <dialog id="resetDlg" data-glass="panel" aria-labelledby="resetTitle">
   <div class="dlg">
@@ -159,10 +159,8 @@ import { supabase } from "/assets/supabase-client.js";
     password.focus();
   });
 
-  var remember = document.getElementById('remember');
   try {
-    var saved = localStorage.getItem('edunexa:email');
-    if (saved) { email.value = saved; }
+    localStorage.removeItem('edunexa:email');
   } catch (err) {}
 
   function markInvalid(input, errId, bad) {
@@ -217,16 +215,6 @@ form.addEventListener('submit', async function (e) {
     });
 
     if (error) throw error;
-
-    try {
-      if (remember.checked) {
-        localStorage.setItem('edunexa:email', emailValue);
-      } else {
-        localStorage.removeItem('edunexa:email');
-      }
-    } catch (storageError) {
-      console.warn('Could not save remembered email:', storageError);
-    }
 
     var first = emailValue.split('@')[0];
 

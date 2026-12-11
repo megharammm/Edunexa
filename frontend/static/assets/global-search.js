@@ -74,6 +74,7 @@ function start(input) {
   const host = input.closest(".global-search") || input.parentElement;
   const panel = document.createElement("div");
   panel.className = "search-panel";
+  panel.dataset.glass = "panel";
   panel.id = "globalSearchPanel";
   panel.setAttribute("aria-label", "Search results");
   panel.hidden = true;

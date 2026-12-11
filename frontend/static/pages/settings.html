@@ -48,7 +48,7 @@
             <span class="user-meta"><b id="userName">Student</b><small id="userEmail"></small></span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </button>
-          <div class="user-pop" id="userMenu" hidden>
+          <div class="user-pop" id="userMenu" data-glass="panel" hidden>
             <a class="user-pop-link" href="/profile">Profile</a>
             <a class="user-pop-link" href="/settings">Settings</a>
             <a class="user-pop-link" href="/login" data-logout>Log out</a>
@@ -126,7 +126,7 @@
     </main>
   </div>
 </div>
-<p class="toast" id="toast" role="status" aria-live="polite"></p>
+<p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
 <script type="module" src="/assets/dashboard-session.js"></script>
 <script type="module" src="/assets/dashboard-settings.js"></script>
 <script type="module" src="/assets/global-search.js"></script>
