@@ -16,6 +16,11 @@ import {
 } from "/assets/python-learning.mjs";
 import { createPythonRunner } from "/assets/python-runner.mjs";
 import { mountPythonProject } from "/assets/python-project.mjs";
+import {
+  getPythonGuidedLesson,
+  isPythonGuidedLesson,
+  mountPythonGuidedLesson
+} from "/assets/python-guided.mjs";
 
 const $ = (selector) => document.querySelector(selector);
 const courseSearch = $("#courseSearch");
@@ -47,7 +52,8 @@ const state = {
   courseLoadId: 0,
   learning: null,
   pythonRunner: null,
-  pythonProject: null
+  pythonProject: null,
+  guidedLesson: null
 };
 
 const initialQuery = new URLSearchParams(location.search).get("q") || "";
@@ -574,6 +580,42 @@ function renderLessonArea(courseId, modules, lessonId) {
   }
 
   const module = modules.find((item) => item.lessons.some((entry) => entry.id === lesson.id));
+  const guidedCurriculum = isPythonGuidedLesson(course, module, lesson)
+    ? getPythonGuidedLesson(Number(lesson.sort_order))
+    : null;
+
+  if (guidedCurriculum) {
+    const completedInCourse = progressFor(courseId).completedLessonIds.includes(lesson.id);
+    try {
+      const guided = mountPythonGuidedLesson({
+        lesson: guidedCurriculum,
+        lessonId: lesson.id,
+        studentId: state.data.user.id,
+        moduleTitle: module?.title || "Python Module 1",
+        runner: getPythonRunner(),
+        completed: completedInCourse,
+        async onComplete() {
+          await markLessonComplete(lesson.id);
+          addCompletedLesson(courseId, lesson.id);
+          updateLessonCompletionDisplay(courseId, lesson.id);
+          render();
+          showToast("Lesson completion saved.");
+        }
+      });
+      state.guidedLesson = guided;
+      main.classList.add("course-learning-main--guided");
+      main.append(guided.element);
+      return main;
+    } catch (error) {
+      main.classList.add("course-learning-main--guided");
+      main.append(element(
+        "p",
+        "course-learning-empty",
+        `The guided lesson workspace could not be opened: ${error.message || "unexpected error"}. The lesson text is shown below as a fallback.`
+      ));
+    }
+  }
+
   const isProject = isPythonProjectLesson(course, module, lesson);
   const lessonContent = isProject
     ? stripEmbeddedPythonProject(lesson.content || "")
@@ -632,10 +674,69 @@ function enrolledForCourse(courseId) {
   return Boolean(enrollmentFor(courseId));
 }
 
+function updateProgressWidget(widget, progress) {
+  if (!widget) return;
+  const value = widget.querySelector(".course-learning-progress-value");
+  if (value) {
+    value.textContent = progress.total
+      ? `${progress.completed} of ${progress.total} · ${progress.percent}%`
+      : "No published lessons";
+  }
+  const track = widget.querySelector(".course-learning-progress-track");
+  if (track) track.setAttribute("aria-valuenow", String(progress.percent));
+  const bar = widget.querySelector(".course-learning-progress-bar");
+  if (bar) bar.style.width = `${progress.percent}%`;
+}
+
+function updateLessonCompletionDisplay(courseId, lessonId) {
+  const layout = dialogBody.querySelector(".course-learning-layout");
+  if (!layout) return;
+  const courseProgress = progressFor(courseId);
+  updateProgressWidget(
+    courseLearningProgress.querySelector(".course-learning-overall-progress"),
+    courseProgress
+  );
+  updateProgressWidget(
+    layout.querySelector(".course-learning-sidebar-progress"),
+    courseProgress
+  );
+
+  const lessonButton = [...layout.querySelectorAll(".course-learning-lesson")]
+    .find((button) => button.dataset.lessonId === lessonId);
+  if (!lessonButton) return;
+  const indicator = lessonButton.querySelector(".course-learning-lesson-indicator");
+  if (indicator) {
+    indicator.classList.add("completed");
+    indicator.textContent = "Done";
+  }
+  const stateLabel = lessonButton.querySelector(".course-learning-lesson-state");
+  if (stateLabel) stateLabel.textContent = "Completed";
+  const title = lessonButton.querySelector(".course-learning-lesson-title")?.textContent || "";
+  lessonButton.setAttribute(
+    "aria-label",
+    `${title}, completed${lessonButton.classList.contains("active") ? ", current lesson" : ""}`
+  );
+
+  const section = lessonButton.closest(".course-learning-module");
+  const module = state.learning?.modules?.find((entry) => entry.id === section?.dataset.moduleId);
+  if (!module) return;
+  const completed = new Set(courseProgress.completedLessonIds);
+  const completedCount = module.lessons.filter((entry) => completed.has(entry.id)).length;
+  updateProgressWidget(section.querySelector(".course-learning-module-progress"), {
+    completed: completedCount,
+    total: module.lessons.length,
+    percent: module.lessons.length ? Math.round((completedCount / module.lessons.length) * 100) : 0
+  });
+}
+
 function renderLearningWorkspace(courseId, modules, lessonId, focusHeading = false) {
   if (state.pythonProject) {
     state.pythonProject.destroy();
     state.pythonProject = null;
+  }
+  if (state.guidedLesson) {
+    state.guidedLesson.destroy();
+    state.guidedLesson = null;
   }
   state.learning = { courseId, modules, lessonId, projectOpen: false };
   dialogTitle.textContent = state.data.courses.find((course) => course.id === courseId)?.title || "Course learning";
@@ -709,6 +810,10 @@ function updateLearningLesson(courseId, modules, lessonId) {
     sidebar.scrollTop += selectedBounds.bottom - sidebarBounds.bottom;
   }
 
+  if (state.guidedLesson) {
+    state.guidedLesson.destroy();
+    state.guidedLesson = null;
+  }
   main.replaceWith(renderLessonArea(courseId, modules, lessonId));
   const heading = dialogBody.querySelector(".course-learning-lesson-heading");
   if (heading) {
@@ -858,6 +963,10 @@ function startPythonProject(courseId, lessonId) {
     return;
   }
   state.pythonProject = project;
+  if (state.guidedLesson) {
+    state.guidedLesson.destroy();
+    state.guidedLesson = null;
+  }
   main.replaceWith(project.element);
   const heading = project.element.querySelector(".python-project-heading");
   if (heading) {
@@ -1006,6 +1115,8 @@ dialog.addEventListener("close", () => {
   document.body.classList.remove("course-learning-open");
   state.pythonProject?.destroy();
   state.pythonProject = null;
+  state.guidedLesson?.destroy();
+  state.guidedLesson = null;
   state.pythonRunner?.dispose();
   state.pythonRunner = null;
   state.courseLoadId += 1;

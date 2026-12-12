@@ -186,7 +186,7 @@ test("student reading removes only the embedded project and its checklist entrie
   assert.equal(stripEmbeddedPythonProject("A normal lesson."), "A normal lesson.");
 });
 
-test("the actual Lesson 10 curriculum keeps its revision and hides the embedded project", () => {
+test("the actual Lesson 10 curriculum keeps its revision and hides the embedded project brief", () => {
   const curriculum = readFileSync(
     new URL("../../supabase/content/python_beginner_module_1.sql", import.meta.url),
     "utf8"
@@ -203,11 +203,11 @@ test("the actual Lesson 10 curriculum keeps its revision and hides the embedded 
   assert.match(reading, /# Module 1 -- Final Revision/);
   assert.doesNotMatch(
     reading,
-    /Personal Introduction Generator|Final Project|Project rubric reviewed|Final code tested successfully/
+    /## Guided milestones|## Assessment rubric|personal_introduction\.py|Project rubric reviewed|Final code tested successfully/
   );
-  assert.doesNotMatch(reading, /Complete sample solution|Ananya/);
-  assert.match(originalContent, /Complete sample solution/);
-  assert.match(originalContent, /Ananya/);
+  assert.match(originalContent, /# Final Project -- Personal Introduction Generator/);
+  assert.match(originalContent, /## Assessment rubric/);
+  assert.doesNotMatch(originalContent, /Complete sample solution|Ananya/);
 });
 
 test("the separate project entry resolves to the existing Lesson 10 without adding a lesson", () => {

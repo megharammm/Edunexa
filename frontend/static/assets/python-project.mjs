@@ -8,6 +8,7 @@ import {
   saveProjectProgress,
   validateProjectStep
 } from "./python-learning.mjs";
+import { FINAL_PROJECT_BRIEF } from "./python-curriculum/index.mjs";
 import { highlightPythonCode } from "./lesson-markdown.js";
 
 function element(tag, className, text) {
@@ -123,6 +124,40 @@ export function mountPythonProject({
   hintButton.setAttribute("aria-expanded", "false");
   const hint = element("p", "python-project-hint");
   hint.hidden = true;
+
+  const brief = document.createElement("details");
+  brief.className = "python-project-brief";
+  const briefSummary = document.createElement("summary");
+  briefSummary.textContent = "Project brief and grading rubric";
+  brief.append(briefSummary, element("p", "python-project-brief-copy", FINAL_PROJECT_BRIEF.objective));
+  const briefScenario = element("p", "python-project-brief-copy", FINAL_PROJECT_BRIEF.scenario);
+  brief.append(briefScenario);
+  brief.append(element("h3", "python-project-section-title", "Requirements"));
+  const requirementsList = document.createElement("ol");
+  requirementsList.className = "python-project-brief-list";
+  for (const requirement of FINAL_PROJECT_BRIEF.requirements) {
+    requirementsList.append(element("li", "", requirement));
+  }
+  brief.append(requirementsList);
+  brief.append(element("h3", "python-project-section-title", "Grading rubric — 100 points"));
+  const rubric = document.createElement("table");
+  rubric.className = "python-project-rubric";
+  const rubricHead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  headRow.append(element("th", "", "Assessment area"), element("th", "", "Points"));
+  rubricHead.append(headRow);
+  const rubricBody = document.createElement("tbody");
+  for (const row of FINAL_PROJECT_BRIEF.rubric) {
+    const tr = document.createElement("tr");
+    tr.append(element("td", "", row.area), element("td", "", String(row.points)));
+    rubricBody.append(tr);
+  }
+  const totalRow = document.createElement("tr");
+  totalRow.className = "python-project-rubric-total";
+  totalRow.append(element("td", "", "Total"), element("td", "", "100"));
+  rubricBody.append(totalRow);
+  rubric.append(rubricHead, rubricBody);
+  brief.append(rubric, element("p", "python-project-brief-note", FINAL_PROJECT_BRIEF.noSolutionNote));
   const feedback = element("p", "python-project-feedback");
   feedback.setAttribute("role", "status");
   feedback.setAttribute("aria-live", "polite");
@@ -145,6 +180,7 @@ export function mountPythonProject({
     taskLabel,
     instructions,
     expected,
+    brief,
     hintButton,
     hint,
     feedback,
