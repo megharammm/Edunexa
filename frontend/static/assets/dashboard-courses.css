@@ -1188,3 +1188,830 @@ body.course-learning-open {
     transition-duration: .01ms !important;
   }
 }
+
+/* Guided lesson workspace */
+.course-learning-main--guided {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-void-black);
+}
+
+.python-guided {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.python-guided-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-24);
+  padding: clamp(16px, 2.4vw, 28px) clamp(16px, 3vw, 36px);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--color-ink);
+}
+
+.python-guided-header-copy { min-width: 0; }
+
+.python-guided-header .course-learning-eyebrow {
+  margin: 0 0 var(--space-8);
+}
+
+.python-guided-heading {
+  margin: 0 0 var(--space-8);
+  font-size: clamp(24px, 2.8vw, 34px);
+}
+
+.python-guided-subtitle {
+  max-width: 720px;
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.55;
+}
+
+.python-guided-header-progress {
+  flex: 0 0 min(300px, 32vw);
+  min-width: 180px;
+}
+
+.python-guided-step-count {
+  margin: 0 0 var(--space-8);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.4;
+  text-align: right;
+}
+
+.python-guided-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-graphite);
+}
+
+.python-guided-progress-bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-mist);
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+.python-guided-save-state {
+  margin: var(--space-8) 0 0;
+  color: var(--color-ash);
+  font-size: var(--text-10);
+  text-align: right;
+}
+
+.python-guided-save-state.error { color: #fca5a5; }
+
+.python-guided-layout {
+  display: grid;
+  grid-template-columns: minmax(300px, .92fr) minmax(0, 1.08fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.python-guided-instructions,
+.python-guided-work {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.python-guided-instructions {
+  padding: clamp(16px, 2vw, 28px);
+  border-right: 1px solid var(--line-soft);
+  background: var(--color-ink);
+}
+
+.python-guided-work {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding: clamp(16px, 2vw, 28px);
+  background:
+    radial-gradient(circle at 100% 0, rgba(182, 160, 255, .06), transparent 34%),
+    var(--color-void-black);
+}
+
+.python-guided-step-map {
+  margin-bottom: var(--space-20);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--wash-1);
+}
+
+.python-guided-step-map-summary {
+  padding: var(--space-10) var(--space-12);
+  color: var(--color-ash);
+  font-size: var(--text-11);
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+}
+
+.python-guided-step-map-summary:hover { color: var(--color-pure-white); }
+.python-guided-step-map[open] .python-guided-step-map-summary {
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--color-pure-white);
+}
+
+.python-guided-step-list {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-8);
+}
+
+.python-guided-step-button {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--space-6) var(--space-8);
+  border: 1px solid transparent;
+  border-radius: var(--radius-6);
+  background: transparent;
+  color: var(--color-ash);
+  font: inherit;
+  font-size: var(--text-11);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.python-guided-step-button:hover:not(:disabled),
+.python-guided-step-button.current {
+  border-color: var(--line);
+  background: var(--wash-2);
+  color: var(--color-pure-white);
+}
+
+.python-guided-step-button.completed { color: var(--color-mist); }
+.python-guided-step-button:disabled { opacity: .42; cursor: not-allowed; }
+
+.python-guided-step-indicator {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--color-ash);
+  font-size: var(--text-10);
+  font-variant-numeric: tabular-nums;
+}
+
+.python-guided-step-indicator.completed {
+  border-color: var(--color-mist);
+  background: var(--wash-3);
+  color: var(--color-mist);
+}
+
+.python-guided-step-title { min-width: 0; }
+
+.python-guided-step-eyebrow,
+.python-guided-activity-eyebrow,
+.python-guided-panel-label,
+.python-guided-task-label {
+  margin: 0 0 var(--space-8);
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.python-guided-step-heading {
+  margin: 0 0 var(--space-12);
+  color: var(--color-pure-white);
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.python-guided-step-heading:focus { outline: none; }
+
+.python-guided-step-content .lesson-markdown {
+  font-size: var(--text-13);
+  line-height: 1.65;
+}
+
+.python-guided-step-content .lesson-markdown h2,
+.python-guided-step-content .lesson-markdown h3 {
+  margin-top: var(--space-20);
+  color: var(--color-pure-white);
+  font-size: var(--text-16);
+}
+
+.python-guided-step-content .lesson-markdown code {
+  background: var(--wash-2);
+}
+
+.python-guided-aside {
+  margin-top: var(--space-16);
+  padding: var(--space-12) var(--space-14);
+  border-left: 2px solid var(--color-mist);
+  border-radius: 0 var(--radius-6) var(--radius-6) 0;
+  background: var(--wash-1);
+}
+
+.python-guided-aside-title {
+  margin: 0 0 var(--space-4);
+  color: var(--color-pure-white);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.python-guided-aside p:last-child {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-guided-task {
+  margin-top: var(--space-20);
+  padding: var(--space-12) var(--space-14);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: var(--wash-1);
+}
+
+.python-guided-task-prompt {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.python-guided-task-list {
+  display: grid;
+  gap: var(--space-6);
+  margin: var(--space-10) 0 0;
+  padding-left: 1.25rem;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-guided-task-list li::marker { color: var(--color-mist); }
+
+.python-guided-recap {
+  margin-top: var(--space-20);
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--line-soft);
+}
+
+.python-guided-recap h3 {
+  margin: var(--space-16) 0 var(--space-8);
+  color: var(--color-pure-white);
+  font-size: var(--text-14);
+  font-weight: 500;
+}
+
+.python-guided-recap ul {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-guided-recap li::marker { color: var(--color-mist); }
+
+.python-guided-hints,
+.python-guided-solution-panel {
+  margin-top: var(--space-16);
+  padding: var(--space-12) var(--space-14);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-obsidian);
+}
+
+.python-guided-panel-title {
+  margin: 0 0 var(--space-8);
+  color: var(--color-pure-white);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.python-guided-hint-copy,
+.python-guided-solution-copy,
+.python-guided-solution-explanation {
+  margin: 0 0 var(--space-10);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-guided-hint-list {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-10);
+  padding-left: 1.2rem;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-guided-hint-list li::marker { color: var(--color-mist); }
+
+.python-guided-hint-button,
+.python-guided-solution-button {
+  min-height: 32px;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: transparent;
+  color: var(--color-mist);
+  font: inherit;
+  font-size: var(--text-11);
+  cursor: pointer;
+}
+
+.python-guided-hint-button:hover,
+.python-guided-solution-button:hover {
+  border-color: var(--color-mist);
+  background: var(--wash-2);
+}
+
+.python-guided-solution-code {
+  margin: 0 0 var(--space-10);
+  padding: var(--space-12);
+  overflow: auto;
+  border-radius: var(--radius-6);
+  background: var(--color-void-black);
+  color: var(--color-pure-white);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.python-guided-solution-answer {
+  margin: 0 0 var(--space-8);
+  color: var(--color-pure-white);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-guided-storage-notice {
+  margin: var(--space-12) 0 0;
+  color: #fca5a5;
+  font-size: var(--text-11);
+  line-height: 1.5;
+}
+
+.python-guided-reset {
+  margin-top: var(--space-8);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-mist);
+  font: inherit;
+  font-size: var(--text-11);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.python-guided-navigation {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin-top: var(--space-20);
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--line-soft);
+}
+
+.python-guided-navigation .btn { white-space: normal; }
+.python-guided-navigation .btn:disabled { opacity: .48; cursor: not-allowed; }
+
+.python-guided-work-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.python-guided-work-title {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-14);
+  font-weight: 500;
+}
+
+.python-guided-work-label {
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  letter-spacing: .08em;
+}
+
+.python-guided-activity { min-width: 0; }
+
+.python-guided-reading-card {
+  padding: clamp(20px, 3vw, 36px);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background: linear-gradient(145deg, var(--color-ink), var(--color-obsidian));
+}
+
+.python-guided-activity-heading {
+  margin: 0 0 var(--space-10);
+  color: var(--color-pure-white);
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.python-guided-activity-copy {
+  max-width: 54ch;
+  margin: 0 0 var(--space-20);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.python-guided-objectives {
+  max-width: 62ch;
+  margin: 0 0 var(--space-20);
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--line-soft);
+}
+
+.python-guided-objectives ul {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.5;
+}
+
+.python-guided-objectives li::marker { color: var(--color-mist); }
+
+.python-guided-choices {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-10, 10px);
+  background: var(--color-ink);
+}
+
+.python-guided-choices legend {
+  padding: 0 var(--space-6);
+  color: var(--color-ash);
+  font-size: var(--text-11);
+}
+
+.python-guided-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-10);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-6);
+  background: var(--wash-1);
+  cursor: pointer;
+}
+
+.python-guided-choice:hover { border-color: var(--line); background: var(--wash-2); }
+.python-guided-choice:has(input:checked) { border-color: var(--color-mist); background: var(--wash-3); }
+.python-guided-choice.incorrect { border-color: rgba(252, 165, 165, .6); }
+.python-guided-choice.correct { border-color: rgba(167, 243, 208, .55); }
+
+.python-guided-choice input {
+  margin: 3px 0 0;
+  accent-color: var(--color-mist);
+}
+
+.python-guided-choice-copy {
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.5;
+}
+
+.python-guided-choices .btn { justify-self: start; margin-top: var(--space-4); }
+
+.python-guided-text-activity {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-ink);
+}
+
+.python-guided-text-input {
+  width: 100%;
+  min-height: 42px;
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: var(--color-void-black);
+  color: var(--color-pure-white);
+  font: inherit;
+  font-size: var(--text-13);
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.python-guided-text-input:focus-visible {
+  outline: 2px solid var(--color-mist);
+  outline-offset: 2px;
+}
+
+.python-guided-text-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--color-ash);
+  font-size: var(--text-10);
+}
+
+.python-guided-text-activity .btn { justify-self: start; }
+
+.python-guided-code-activity {
+  display: grid;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.python-guided-editor-header,
+.python-guided-console-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.python-guided-editor-label,
+.python-guided-runtime,
+.python-guided-console-state {
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+}
+
+.python-guided-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.python-guided-editor-actions .btn:disabled { opacity: .55; cursor: wait; }
+
+.python-guided-editor {
+  height: clamp(220px, 30vh, 380px);
+}
+
+.python-guided-expected,
+.python-guided-console {
+  min-width: 0;
+  padding: var(--space-12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-obsidian);
+}
+
+.python-guided-panel-label {
+  margin: 0;
+}
+
+.python-guided-expected .python-guided-panel-label { margin-bottom: var(--space-8); }
+
+.python-guided-expected-output,
+.python-guided-console-output,
+.python-guided-console-error {
+  min-width: 0;
+  margin: 0;
+  overflow: auto;
+  color: var(--color-pure-white);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.python-guided-expected-output { color: #d8ccff; }
+.python-guided-expected-copy { margin: 0; color: var(--color-ash); font-size: var(--text-12); line-height: 1.5; }
+.python-guided-console { display: grid; gap: var(--space-8); }
+.python-guided-console-output { min-height: 48px; }
+.python-guided-console-error { color: #fca5a5; }
+.python-guided-console-error:empty { display: none; }
+
+.python-guided-feedback {
+  margin: 0;
+  padding: var(--space-12) var(--space-14);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-ink);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-guided-feedback.success {
+  border-color: rgba(167, 243, 208, .35);
+  color: #a7f3d0;
+}
+
+.python-guided-feedback.error {
+  border-color: rgba(252, 165, 165, .35);
+  color: #fca5a5;
+}
+
+.python-guided-completion {
+  margin-top: auto;
+  padding: clamp(18px, 2.4vw, 28px);
+  border: 1px solid rgba(167, 243, 208, .28);
+  border-radius: var(--radius-12);
+  background: linear-gradient(145deg, rgba(28, 52, 45, .7), var(--color-ink));
+}
+
+.python-guided-completion-title {
+  margin: 0 0 var(--space-10);
+  color: var(--color-pure-white);
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 500;
+}
+
+.python-guided-completion-title:focus { outline: none; }
+
+.python-guided-completion-copy {
+  max-width: 62ch;
+  margin: 0 0 var(--space-16);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.python-guided-completion-status {
+  margin: 0 0 var(--space-12);
+  font-size: var(--text-12);
+  line-height: 1.5;
+}
+
+.python-guided-completion-status.success { color: #a7f3d0; }
+.python-guided-completion-status.error { color: #fca5a5; }
+
+@media (max-width: 1120px) {
+  .python-guided-header {
+    align-items: flex-start;
+    gap: var(--space-16);
+  }
+
+  .python-guided-header-progress { flex-basis: 240px; }
+  .python-guided-layout { grid-template-columns: minmax(280px, .95fr) minmax(0, 1.05fr); }
+}
+
+@media (max-width: 900px) {
+  .course-learning-main--guided { overflow: auto; }
+
+  .python-guided {
+    display: block;
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+
+  .python-guided-header { flex-direction: column; }
+  .python-guided-header-progress { flex: 0 0 auto; width: 100%; min-width: 0; }
+  .python-guided-step-count,
+  .python-guided-save-state { text-align: left; }
+
+  .python-guided-layout {
+    display: block;
+    overflow: visible;
+  }
+
+  .python-guided-instructions {
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .python-guided-work { overflow: visible; }
+  .python-guided-completion { margin-top: var(--space-16); }
+}
+
+@media (max-width: 640px) {
+  .python-guided-header { padding: var(--space-16); }
+  .python-guided-heading { font-size: 24px; }
+  .python-guided-subtitle { font-size: var(--text-12); }
+  .python-guided-instructions,
+  .python-guided-work { padding: var(--space-12); }
+  .python-guided-step-list { grid-template-columns: 1fr 1fr; }
+  .python-guided-navigation { flex-wrap: wrap; }
+  .python-guided-navigation .btn { flex: 1 1 130px; }
+  .python-guided-editor { height: 240px; }
+  .python-guided-choices,
+  .python-guided-text-activity { padding: var(--space-12); }
+}
+
+@media (max-width: 480px) {
+  .python-guided-step-list { grid-template-columns: minmax(0, 1fr); }
+  .python-guided-step-button { min-height: 40px; }
+  .python-guided-editor-actions .btn { flex: 1 1 120px; }
+}
+
+/* Final project brief and rubric */
+.python-project-brief {
+  margin: var(--space-16) 0 var(--space-12);
+  padding: var(--space-12) var(--space-14);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-obsidian);
+}
+
+.python-project-brief summary {
+  color: var(--color-mist);
+  font-size: var(--text-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.python-project-brief[open] summary { margin-bottom: var(--space-10); }
+
+.python-project-brief-copy,
+.python-project-brief-list,
+.python-project-brief-note {
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+
+.python-project-brief-copy { margin: 0 0 var(--space-8); }
+
+.python-project-brief-list {
+  display: grid;
+  gap: var(--space-6);
+  margin: var(--space-8) 0 var(--space-16);
+  padding-left: 1.2rem;
+}
+
+.python-project-brief-list li::marker { color: var(--color-mist); }
+
+.python-project-brief .python-project-section-title { margin: var(--space-12) 0 var(--space-8); }
+
+.python-project-rubric {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--color-ash);
+  font-size: var(--text-11);
+  line-height: 1.45;
+}
+
+.python-project-rubric th,
+.python-project-rubric td {
+  padding: var(--space-6) var(--space-8);
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: top;
+}
+
+.python-project-rubric th {
+  color: var(--color-pure-white);
+  font-weight: 500;
+}
+
+.python-project-rubric td:last-child,
+.python-project-rubric th:last-child {
+  width: 56px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.python-project-rubric-total td {
+  color: var(--color-pure-white);
+  font-weight: 500;
+}
+
+.python-project-brief-note {
+  margin: var(--space-12) 0 0;
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--line-soft);
+  color: #d8ccff;
+}
