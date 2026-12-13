@@ -16,6 +16,8 @@ const PYTHON_BUILTINS = new Set([
 const PYTHON_TOKEN =
   /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\r\n]*|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|(?:==|!=|<=|>=|->|:=|\+=|-=|\*=|\/=|%=|\*\*|\/\/|[+\-*\/%=<>])|[\(\)\[\]\{\}\.,:;]/g;
 
+let copyButtonCount = 0;
+
 function safeHref(value) {
   const href = value.trim();
   if (href.startsWith("#")) return href;
@@ -128,6 +130,7 @@ function appendCodeBlock(parent, source, language) {
     copy.type = "button";
     copy.className = "lesson-copy-button";
     copy.textContent = "Copy code";
+    copy.setAttribute("aria-label", `Copy code, example ${++copyButtonCount}`);
     const status = document.createElement("span");
     status.className = "lesson-copy-status";
     status.setAttribute("role", "status");
@@ -403,6 +406,7 @@ function renderBlocks(lines, parent, start = 0, stopAtHeadingLevel = 0) {
 }
 
 export function renderLessonMarkdown(markdown) {
+  copyButtonCount = 0;
   const content = document.createElement("div");
   content.className = "lesson-markdown";
   renderBlocks(String(markdown || "").replace(/\r\n?/g, "\n").split("\n"), content);

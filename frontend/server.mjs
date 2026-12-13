@@ -33,14 +33,20 @@ const MIME = {
 
 const ROUTES = [
   [/^\/admin(?:\/courses)?\/?$/, "admin-courses.html"],
-  [/^\/(dashboard|my-courses)\/?$/, "dashboard.html"],
-  [/^\/dashboard\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?\/?$/, "dashboard.html"],
-  [/^\/overview\/?$/, "overview.html"],
+  [/^\/dashboard\/?$/, "overview.html"],
+  [/^\/courses\/?$/, "dashboard.html"],
+  [/^\/courses\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?\/?$/, "dashboard.html"],
   [/^\/competitions\/?$/, "competitions.html"],
   [/^\/profile\/?$/, "profile.html"],
   [/^\/settings\/?$/, "settings.html"],
   [/^\/(register|signup|sign-up|create-account)\/?$/, "register.html"],
   [/^\/(login|signin|sign-in|account)\/?$/, "login.html"],
+];
+
+const REDIRECTS = [
+  [/^\/overview\/?$/, "/dashboard"],
+  [/^\/my-courses\/?$/, "/courses"],
+  [/^\/dashboard\/([a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?)\/?$/, "/courses/$1"],
 ];
 
 function isInside(base, target) {
@@ -57,6 +63,17 @@ http
       return;
     }
     if (url === "/favicon.ico") { res.writeHead(204).end(); return; }
+
+    const querySuffix = (req.url || "").includes("?")
+      ? "?" + (req.url || "").split("?").slice(1).join("?")
+      : "";
+    for (const [re, target] of REDIRECTS) {
+      const redirectMatch = url.match(re);
+      if (!redirectMatch) continue;
+      const location = target.replace(/\$(\d+)/g, (_, n) => redirectMatch[Number(n)]) + querySuffix;
+      res.writeHead(302, { location }).end();
+      return;
+    }
 
     let file = null;
     for (const [re, page] of ROUTES) {

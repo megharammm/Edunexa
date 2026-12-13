@@ -79,7 +79,7 @@ function renderCourseProgress(snapshot) {
     track.append(bar);
     copy.append(track);
     const continueButton = el("a", "btn btn-primary btn-sm", "Continue");
-    continueButton.href = `/dashboard?course=${encodeURIComponent(course.id)}`;
+    continueButton.href = `/courses?course=${encodeURIComponent(course.id)}`;
     row.append(media, copy, continueButton);
     container.append(row);
   }
@@ -221,7 +221,7 @@ async function init() {
 
 document.addEventListener("click", (event) => {
   const link = event.target instanceof Element
-    ? event.target.closest("a[href^=\"/dashboard?course=\"]")
+    ? event.target.closest("a[href^=\"/courses?course=\"]")
     : null;
   if (link) link.setAttribute("aria-label", `Continue learning ${link.closest(".resume-row")?.querySelector("h3")?.textContent || ""}`);
 });

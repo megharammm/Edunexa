@@ -69,14 +69,14 @@ function slugify(value) {
 }
 
 function coursePath(course, lesson) {
-  const base = `/dashboard/${slugify(course?.title) || "course"}`;
+  const base = `/courses/${slugify(course?.slug || course?.title) || "course"}`;
   return lesson ? `${base}/${slugify(lesson.title)}` : base;
 }
 
 let suppressUrlPush = false;
 
 function syncCourseUrl(course, lesson, mode) {
-  const url = course ? coursePath(course, lesson) : "/dashboard";
+  const url = course ? coursePath(course, lesson) : "/courses";
   if (location.pathname === url) return;
   if (mode === "push") history.pushState({}, "", url);
   else history.replaceState({}, "", url);
@@ -156,7 +156,8 @@ function renderPythonPractice(practice) {
   if (practice.kind === "code") {
     actions.append(
       createButton("Run Code", "btn btn-outline btn-sm", "run-python-practice"),
-      createButton("Check Answer", "btn btn-primary btn-sm", "check-python-practice")
+      createButton("Check Answer", "btn btn-primary btn-sm", "check-python-practice"),
+      createButton("Reset Code", "btn btn-outline btn-sm", "reset-python-practice")
     );
   } else {
     actions.append(createButton("Check Answer", "btn btn-primary btn-sm", "check-python-practice"));
@@ -269,27 +270,29 @@ function progressWidget(progress, label, className) {
 function createCourseCard(course) {
   const enrollment = enrollmentFor(course.id);
   const progress = progressFor(course.id);
+  const language = String(course.programming_language || "");
+  const level = String(course.level || "");
   const card = element("article", "course-card");
   card.dataset.courseId = course.id;
-  card.dataset.title = course.title;
-  card.dataset.level = course.level;
-  card.dataset.language = course.programming_language;
+  card.dataset.title = course.title || "";
+  card.dataset.level = level;
+  card.dataset.language = language;
   card.dataset.price = String(course.price_inr);
 
-  const media = element("div", `course-media ${languageClass(course.programming_language)}`);
+  const media = element("div", `course-media ${languageClass(language)}`);
   media.setAttribute("aria-hidden", "true");
   media.append(
-    element("span", "media-glyph", course.programming_language.slice(0, 3)),
+    element("span", "media-glyph", language.slice(0, 3)),
     element("span", "media-code", "</>")
   );
 
   const body = element("div", "course-body");
   const row = element("div", "course-row");
   row.append(
-    element("span", `badge level-badge level-${course.level.toLowerCase()}`, course.level),
-    element("span", "course-hours", course.programming_language)
+    element("span", `badge level-badge level-${level.toLowerCase()}`, level),
+    element("span", "course-hours", language)
   );
-  const title = element("h3", "course-title", course.title);
+  const title = element("h3", "course-title", course.title || "");
   const description = element("p", "course-desc", course.description || "Explore the course curriculum and lessons.");
   const meta = element("div", "course-meta", enrollment
     ? `${progress.completed} of ${progress.total} lessons completed`
@@ -326,7 +329,7 @@ function createMyCourseCard(enrollment) {
   const media = element("div", `my-media ${languageClass(course.programming_language)}-sm`);
   media.setAttribute("aria-hidden", "true");
   const copy = element("div", "my-copy");
-  const title = element("h3", "my-title", course.title);
+  const title = element("h3", "my-title", course.title || "");
   const status = element("div", "my-status");
   status.append(
     element("span", "status status-done-soft", complete ? "Completed" : "In Progress"),
@@ -337,7 +340,7 @@ function createMyCourseCard(enrollment) {
 
   const track = element("div", "progress");
   track.setAttribute("role", "progressbar");
-  track.setAttribute("aria-label", `${course.title} progress`);
+  track.setAttribute("aria-label", `${course.title || ""} progress`);
   track.setAttribute("aria-valuemin", "0");
   track.setAttribute("aria-valuemax", "100");
   track.setAttribute("aria-valuenow", String(progress.percent));
@@ -382,11 +385,23 @@ function populateLanguageFilters(courses) {
     chip.setAttribute("aria-pressed", "false");
     topicChips.append(chip);
   }
+  if (state.language !== "all" && !languages.includes(state.language)) state.language = "all";
+  setLanguage(state.language);
+}
+
+function setLanguage(value) {
+  state.language = value || "all";
+  if (filterLanguage) filterLanguage.value = state.language;
+  topicChips?.querySelectorAll(".chip").forEach((chip) => {
+    const active = (chip.dataset.topic || "all") === state.language;
+    chip.classList.toggle("active", active);
+    chip.setAttribute("aria-pressed", String(active));
+  });
 }
 
 function matches(course) {
   const query = state.query.trim().toLowerCase();
-  const text = `${course.title} ${course.description} ${course.programming_language}`.toLowerCase();
+  const text = `${course.title || ""} ${course.description || ""} ${course.programming_language || ""}`.toLowerCase();
   return (!query || text.includes(query))
     && (state.language === "all" || course.programming_language === state.language)
     && (state.level === "all" || course.level === state.level);
@@ -394,11 +409,12 @@ function matches(course) {
 
 function compareCourses(a, b) {
   if (state.sort === "price") return Number(a.price_inr) - Number(b.price_inr);
-  if (state.sort === "level") return levelOrder[a.level] - levelOrder[b.level];
-  return a.title.localeCompare(b.title);
+  if (state.sort === "level") return (levelOrder[a.level] ?? 99) - (levelOrder[b.level] ?? 99);
+  return String(a.title || "").localeCompare(String(b.title || ""));
 }
 
 function render() {
+  if (window.__edunexaSsrCatalogue) return;
   if (!state.data) return;
   const visible = state.data.courses.filter(matches).sort(compareCourses);
   courseGrid.replaceChildren(...visible.map(createCourseCard));
@@ -744,7 +760,7 @@ async function openCourse(courseId, lessonId = null, resume = false, lessonSlug 
     dialog.showModal();
     document.body.classList.add("course-learning-open");
   }
-  if (!suppressUrlPush && !location.pathname.startsWith("/dashboard/")) syncCourseUrl(course, null, "push");
+  if (!suppressUrlPush && !location.pathname.startsWith("/courses/")) syncCourseUrl(course, null, "push");
 
   try {
     const modules = await loadCourseModules(courseId);
@@ -888,13 +904,13 @@ async function handlePythonPractice(button, checkAnswer) {
       source = practiceNode.querySelector(".python-practice-editor").value;
       result = await getPythonRunner().run(source);
       output.hidden = false;
-      output.textContent = [result.stdout, result.stderr, result.error]
+      output.textContent = [result.stdout, result.stderr, checkAnswer ? "" : result.error]
         .filter(Boolean)
         .join("\n") || (result.ok ? "(No output)" : "");
       if (!checkAnswer) {
         feedback.textContent = result.ok
           ? "Code ran in your browser. Review the output, then check your answer."
-          : `Python reported an error: ${result.error}`;
+          : "Your code reported an error. Read the output above and fix it.";
         feedback.className = `python-practice-feedback ${result.ok ? "" : "error"}`;
         return;
       }
@@ -929,6 +945,18 @@ dialogBody.addEventListener("click", async (event) => {
 
   if (button.dataset.courseAction === "start-python-project") {
     startPythonProject(courseId, button.dataset.lessonId);
+  } else if (button.dataset.courseAction === "reset-python-practice") {
+    const practiceNode = button.closest(".python-practice");
+    const practice = practiceNode && getPythonPractice(Number(practiceNode.dataset.lessonOrder));
+    const editor = practiceNode?.querySelector(".python-practice-editor");
+    if (practice && editor) {
+      editor.value = practice.starterCode;
+      editor.focus();
+    }
+    const output = practiceNode?.querySelector(".python-practice-output");
+    if (output) { output.hidden = true; output.textContent = ""; }
+    const feedback = practiceNode?.querySelector(".python-practice-feedback");
+    if (feedback) { feedback.textContent = ""; feedback.className = "python-practice-feedback"; }
   } else if (button.dataset.courseAction === "run-python-practice") {
     await handlePythonPractice(button, false);
   } else if (button.dataset.courseAction === "check-python-practice") {
@@ -1015,14 +1043,14 @@ dialog.addEventListener("close", () => {
 });
 
 window.addEventListener("popstate", () => {
-  const match = location.pathname.match(/^\/dashboard\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/);
+  const match = location.pathname.match(/^\/courses\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/);
   suppressUrlPush = true;
   try {
     if (!match) {
       if (dialog.open) dialog.close();
       return;
     }
-    const course = state.data?.courses.find((item) => slugify(item.title) === match[1]);
+    const course = state.data?.courses.find((item) => slugify(item.slug || item.title) === match[1]);
     if (!course) {
       if (dialog.open) dialog.close();
       showToast("That course could not be opened.");
@@ -1051,7 +1079,7 @@ filterDifficulty?.addEventListener("change", () => {
 });
 
 filterLanguage?.addEventListener("change", () => {
-  state.language = filterLanguage.value;
+  setLanguage(filterLanguage.value);
   render();
 });
 
@@ -1063,30 +1091,29 @@ sortBy?.addEventListener("change", () => {
 topicChips?.addEventListener("click", (event) => {
   const chip = event.target instanceof Element ? event.target.closest(".chip") : null;
   if (!chip || !topicChips.contains(chip)) return;
-  topicChips.querySelectorAll(".chip").forEach((item) => {
-    const active = item === chip;
-    item.classList.toggle("active", active);
-    item.setAttribute("aria-pressed", String(active));
-  });
-  state.language = chip.dataset.topic || "all";
-  filterLanguage.value = state.language;
+  setLanguage(chip.dataset.topic || "all");
   render();
 });
 
 async function init() {
   try {
-    await refresh();
-    const pathMatch = location.pathname.match(/^\/dashboard\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/);
+    const hasDeepLink =
+      location.pathname.startsWith("/courses/") ||
+      new URLSearchParams(location.search).has("course");
+    if (!window.__edunexaSsrCatalogue || hasDeepLink) {
+      await refresh();
+    }
+    const pathMatch = location.pathname.match(/^\/courses\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/);
     const requestedCourse = new URLSearchParams(location.search).get("course");
     if (pathMatch) {
-      const course = state.data.courses.find((item) => slugify(item.title) === pathMatch[1]);
-      if (course && state.data.enrollments.some((enrollment) => enrollment.course_id === course.id)) {
-        await openCourse(course.id, null, false, pathMatch[2] || null);
+      const course = state.data.courses.find((item) => slugify(item.slug || item.title) === pathMatch[1]);
+      if (course) {
+        await openCourse(course.id, null, new URLSearchParams(location.search).get("resume") === "1", pathMatch[2] || null);
       } else {
         showToast("That course could not be opened.");
       }
     } else if (requestedCourse) {
-      if (state.data.enrollments.some((enrollment) => enrollment.course_id === requestedCourse)) {
+      if (state.data.courses.some((course) => course.id === requestedCourse)) {
         await openCourse(requestedCourse);
       } else {
         showToast("That course could not be opened.");
@@ -1094,12 +1121,13 @@ async function init() {
     }
   } catch (error) {
     showToast(error.message || "Unable to load courses.");
-    courseLoading.textContent = "Courses could not be loaded. Please try again later.";
-    myCourseLoading.textContent = "Your enrollments could not be loaded.";
+    if (courseLoading) courseLoading.textContent = "Courses could not be loaded. Please try again later.";
+    if (myCourseLoading) myCourseLoading.textContent = "Your enrollments could not be loaded.";
     return;
   }
-  courseLoading.hidden = true;
-  myCourseLoading.hidden = true;
+  window.__edunexaDashboardReady = true;
+  if (courseLoading) courseLoading.hidden = true;
+  if (myCourseLoading) myCourseLoading.hidden = true;
 }
 
 init();

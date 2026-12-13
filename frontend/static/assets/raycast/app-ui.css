@@ -565,3 +565,22 @@ dialog::backdrop {
   }
 }
 
+
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+.search-results li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-8);
+}
+.search-results li:hover {
+  background: var(--wash-2);
+}

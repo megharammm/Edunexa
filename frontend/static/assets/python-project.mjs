@@ -184,13 +184,15 @@ export function mountPythonProject({
   function storeProgress() {
     progress.activeStep = currentStep;
     progress.draft = code;
-    if (!storage || needsStorageReset) return;
+    if (!storage || needsStorageReset) return false;
     try {
       saveProjectProgress(storage, studentId, lessonId, progress);
       storageMessage = "";
       needsStorageReset = false;
+      return true;
     } catch (error) {
       storageMessage = error.message || "Project progress could not be saved.";
+      return false;
     }
   }
 
@@ -301,11 +303,17 @@ export function mountPythonProject({
         return;
       }
 
-      storeProgress();
-      setFeedback(
-        "All project steps passed. You completed the Final Project. Its checkpoints are saved in this browser.",
-        "success"
-      );
+      if (storeProgress()) {
+        setFeedback(
+          "All project steps passed. You completed the Final Project. Its checkpoints are saved in this browser.",
+          "success"
+        );
+      } else {
+        setFeedback(
+          `All project steps passed, but your checkpoints could not be saved in this browser: ${storageMessage || "storage is unavailable."}`,
+          "error"
+        );
+      }
     } catch (error) {
       setFeedback(
         `Project checks passed, but project completion could not be saved in this browser: ${error.message || "Try again."}`,

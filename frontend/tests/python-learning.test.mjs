@@ -40,7 +40,9 @@ test("project checks enforce each cumulative requirement", () => {
   const source = [
     "# Explain the program",
     "# Group the profile details",
+    'print("====================")',
     'print("MY INTRODUCTION")',
+    'print("--------------------")',
     'print("Name: A Student")',
     'print("Course: Python")',
     'print("College: EduNexa")',
@@ -48,12 +50,12 @@ test("project checks enforce each cumulative requirement", () => {
     'print("Favourite subject: Science")',
     'print("Languages I want to learn:")',
     'print("Python", "Java", "C", sep=", ")',
-    'print("You can learn this too!")',
-    'print("====================")',
-    'print("--------------------")'
+    'print("You can learn this too!")'
   ].join("\n");
   const output = [
+    "====================",
     "MY INTRODUCTION",
+    "--------------------",
     "Name: A Student",
     "Course: Python",
     "College: EduNexa",
@@ -61,9 +63,7 @@ test("project checks enforce each cumulative requirement", () => {
     "Favourite subject: Science",
     "Languages I want to learn:",
     "Python, Java, C",
-    "You can learn this too!",
-    "====================",
-    "--------------------"
+    "You can learn this too!"
   ].join("\n");
 
   for (let stepIndex = 0; stepIndex < PROJECT_STEPS.length; stepIndex += 1) {
@@ -96,6 +96,75 @@ test("project checks enforce each cumulative requirement", () => {
     validateProjectStep(6, source, output.replace("Name: A Student", "Missing")).feedback,
     /Name:, Course:, and College:/
   );
+});
+
+test("project closing message must be the final line", () => {
+  const source = [
+    "# Comment one",
+    "# Comment two",
+    'print("MY INTRODUCTION")',
+    'print("Name: A Student")',
+    'print("Course: Python")',
+    'print("College: EduNexa")',
+    'print("My Goal: Build useful programs")',
+    'print("Favourite subject: Science")',
+    'print("Languages I want to learn:")',
+    'print("Python", "Java", "C", sep=", ")',
+    'print("You can learn this too!")'
+  ].join("\n");
+  const closingLast = [
+    "MY INTRODUCTION",
+    "Name: A Student",
+    "Course: Python",
+    "College: EduNexa",
+    "My Goal: Build useful programs",
+    "Favourite subject: Science",
+    "Languages I want to learn:",
+    "Python, Java, C",
+    "You can learn this too!"
+  ].join("\n");
+  assert.equal(validateProjectStep(5, source, closingLast).passed, true);
+  const closingMid = closingLast.replace("Name: A Student\n", "You can learn this too!\nName: A Student\n").replace(/You can learn this too!\nName: A Student\n([\s\S]*?)You can learn this too!$/, "You can learn this too!\nName: A Student\n$1");
+  assert.equal(validateProjectStep(5, source, closingMid).passed, false);
+  assert.match(validateProjectStep(5, source, closingMid).feedback, /Finish with an encouraging/);
+});
+
+test("project separators must surround the heading", () => {
+  const source = [
+    "# Comment one",
+    "# Comment two",
+    'print("MY INTRODUCTION")',
+    'print("Name: A Student")',
+    'print("Course: Python")',
+    'print("College: EduNexa")',
+    'print("My Goal: Build useful programs")',
+    'print("Favourite subject: Science")',
+    'print("Languages I want to learn:")',
+    'print("Python", "Java", "C", sep=", ")',
+    'print("You can learn this too!")'
+  ].join("\n");
+  const rest = [
+    "Name: A Student",
+    "Course: Python",
+    "College: EduNexa",
+    "My Goal: Build useful programs",
+    "Favourite subject: Science",
+    "Languages I want to learn:",
+    "Python, Java, C"
+  ];
+  const surrounded = ["====================", "MY INTRODUCTION", "--------------------", ...rest, "You can learn this too!"].join("\n");
+  assert.equal(validateProjectStep(6, source, surrounded).passed, true);
+  const bothAfter = ["MY INTRODUCTION", ...rest, "====================", "--------------------", "You can learn this too!"].join("\n");
+  assert.equal(validateProjectStep(6, source, bothAfter).passed, false);
+  assert.match(validateProjectStep(6, source, bothAfter).feedback, /separator line/);
+});
+
+test("comment practice requires the student's own comment", () => {
+  const practice = getPythonPractice(9);
+  const starterOnly = '# Explain what the greeting is for\nprint("Welcome to Python!")';
+  assert.equal(validatePractice(practice, { source: starterOnly, output: "Welcome to Python!" }).passed, false);
+  const own = '# Greet the reader\nprint("Welcome to Python!")';
+  assert.equal(validatePractice(practice, { source: own, output: "Welcome to Python!" }).passed, true);
 });
 
 test("project progress is isolated by student and rejects invalid stored steps", () => {

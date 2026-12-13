@@ -1,14 +1,17 @@
-import { supabase } from "/assets/supabase-client.js";
+import { supabase, getSessionUser } from "/assets/supabase-client.js";
 import { getMyProfile } from "/assets/student-profile.js";
 
 const COURSE_FIELDS =
   "id,title,slug,description,programming_language,level,price_inr";
 
-async function requireUser() {
-  const { data, error } = await supabase.auth.getUser();
-  if (error) throw error;
-  if (!data.user) throw new Error("Your session has expired. Please sign in again.");
-  return data.user;
+let sessionUserPromise = null;
+
+function requireUser() {
+  sessionUserPromise ??= getSessionUser().then((user) => {
+    if (!user) throw new Error("Your session has expired. Please sign in again.");
+    return user;
+  });
+  return sessionUserPromise;
 }
 
 async function getCourseProgress(userId, courseId) {
@@ -53,15 +56,23 @@ async function getCourseProgress(userId, courseId) {
   };
 }
 
-async function getPublishedCourses() {
-  const { data, error } = await supabase
-    .from("courses")
-    .select(COURSE_FIELDS)
-    .eq("is_published", true)
-    .order("title");
+let publishedCoursesPromise = null;
 
-  if (error) throw error;
-  return data || [];
+function getPublishedCourses() {
+  publishedCoursesPromise ??= (async () => {
+    const { data, error } = await supabase
+      .from("courses")
+      .select(COURSE_FIELDS)
+      .eq("is_published", true)
+      .order("title");
+
+    if (error) throw error;
+    return data || [];
+  })().catch((error) => {
+    publishedCoursesPromise = null;
+    throw error;
+  });
+  return publishedCoursesPromise;
 }
 
 async function getMyEnrollments(userId) {
@@ -103,9 +114,12 @@ export async function loadCoursesPage() {
     getPublishedCourses(),
     getMyEnrollments(user.id)
   ]);
-  const progressRows = await Promise.all(
+  const progressResults = await Promise.allSettled(
     enrollments.map((enrollment) => getCourseProgress(user.id, enrollment.course_id))
   );
+  const progressRows = progressResults
+    .filter((result) => result.status === "fulfilled")
+    .map((result) => result.value);
 
   return {
     user,
@@ -135,9 +149,12 @@ export async function loadDashboardSnapshot() {
   if (attemptsResult.error) throw attemptsResult.error;
   if (leaderboardResult.error) throw leaderboardResult.error;
 
-  const progressRows = await Promise.all(
+  const progressResults = await Promise.allSettled(
     enrollments.map((enrollment) => getCourseProgress(user.id, enrollment.course_id))
   );
+  const progressRows = progressResults
+    .filter((result) => result.status === "fulfilled")
+    .map((result) => result.value);
   const coursesById = new Map(courses.map((course) => [course.id, course]));
   const progressByCourse = new Map(progressRows.map((row) => [row.courseId, row]));
   const leaderboard = leaderboardResult.data || [];

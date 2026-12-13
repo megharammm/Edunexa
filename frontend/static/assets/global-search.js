@@ -7,13 +7,13 @@ const PAGES = [
   {
     title: "Dashboard",
     hint: "Overview, stats and recent activity",
-    href: "/overview",
+    href: "/dashboard",
     terms: "dashboard overview home stats activity progress"
   },
   {
     title: "Courses",
     hint: "Course catalog and your learning",
-    href: "/dashboard",
+    href: "/courses",
     terms: "courses course catalog lessons learning enroll modules"
   },
   {
@@ -138,7 +138,7 @@ function start(input) {
         group: "Courses",
         title: course.title,
         hint: meta || "Course",
-        href: `/dashboard?course=${encodeURIComponent(course.id)}&q=${encodeURIComponent(course.title)}`
+        href: `/courses?course=${encodeURIComponent(course.id)}&q=${encodeURIComponent(course.title)}`
       });
     }
 

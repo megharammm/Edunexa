@@ -13,19 +13,35 @@ axum = { version = "0.8.0", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 leptos_axum = { version = "0.8.0", optional = true }
 leptos_meta = { version = "0.8.0" }
-tokio = { version = "1", features = ["rt-multi-thread"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "time"], optional = true }
+tower-http = { version = "0.6", features = ["fs"], optional = true }
 wasm-bindgen = { version = "0.2.106", optional = true }
+web-sys = { version = "0.3", features = ["Window", "CustomEvent", "PointerEvent", "MouseEvent", "IntersectionObserver", "IntersectionObserverInit", "HtmlTextAreaElement", "HtmlFormElement", "HtmlDialogElement", "SelectionMode", "EventInit", "CssStyleDeclaration", "DomRect", "NodeList", "MediaQueryList", "HtmlDocument", "Location"], optional = true }
+js-sys = { version = "0.3", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+base64 = { version = "0.22", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"], optional = true }
+rustpython-parser = { version = "0.4", optional = true }
 
 [features]
 hydrate = [
     "leptos/hydrate",
     "dep:console_error_panic_hook",
     "dep:wasm-bindgen",
+    "dep:web-sys",
+    "dep:js-sys",
 ]
 ssr = [
     "dep:axum",
     "dep:tokio",
     "dep:leptos_axum",
+    "dep:tower-http",
+    "dep:reqwest",
+    "dep:base64",
+    "dep:chrono",
+    "dep:rustpython-parser",
     "leptos/ssr",
     "leptos_meta/ssr",
     "leptos_router/ssr",

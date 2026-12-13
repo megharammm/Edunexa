@@ -612,6 +612,11 @@ body.dash {
     padding: var(--space-16);
   }
 
+  .side-nav {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
   .side-link {
     font-size: var(--text-12);
   }

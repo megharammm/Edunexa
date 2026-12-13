@@ -1,4 +1,4 @@
-(() => {
+function initGlass() {
   "use strict";
 
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -41,4 +41,5 @@
     surface.addEventListener("pointerleave", leave, { passive: true });
     surface.addEventListener("pointercancel", leave, { passive: true });
   });
-})();
+}
+if (window.__edunexaHydrated) { initGlass(); } else { window.addEventListener('edunexa:hydrated', function () { initGlass(); }, { once: true }); setTimeout(function () { if (!window.__edunexaHydrated) initGlass(); }, 3000); }

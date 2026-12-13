@@ -16,12 +16,12 @@
 <div class="dash-layout">
   <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
     <div class="side-brand">
-      <a href="/overview" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>
+      <a href="/dashboard" aria-label="EduNexa dashboard"><img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22"><img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18"></a>
       <span class="badge student-badge">Admin</span>
     </div>
     <nav class="side-nav" aria-label="Dashboard sections">
-      <a class="side-link" href="/overview">Dashboard</a>
-      <a class="side-link" href="/dashboard">Courses</a>
+      <a class="side-link" href="/dashboard">Dashboard</a>
+      <a class="side-link" href="/courses">Courses</a>
       <a class="side-link" href="/competitions">Competitions</a>
       <a class="side-link active" href="/admin/courses" aria-current="page">Course administration</a>
     </nav>
@@ -37,13 +37,13 @@
       </div>
       <div class="topbar-tools">
         <div class="user-menu">
-          <button class="user-btn" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu">
+          <button class="user-btn" id="userMenuBtn" type="button" aria-label="Account menu" aria-haspopup="true" aria-expanded="false" aria-controls="userMenu">
             <span class="avatar" id="userAvatar" aria-hidden="true">A</span>
             <span class="user-meta"><b id="userName">Administrator</b><small id="userEmail"></small></span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </button>
           <div class="user-pop" id="userMenu" data-glass="panel" hidden>
-            <a class="user-pop-link" href="/overview">Dashboard</a>
+            <a class="user-pop-link" href="/dashboard">Dashboard</a>
             <a class="user-pop-link" href="/login" data-logout>Log out</a>
           </div>
         </div>
@@ -64,7 +64,7 @@
         <p class="empty-state" id="adminState" role="status">Verifying administrator access...</p>
         <div class="admin-error" id="adminDenied" role="alert" hidden>
           <p id="adminDeniedMessage"></p>
-          <a class="btn btn-outline btn-sm" href="/overview">Return to dashboard</a>
+          <a class="btn btn-outline btn-sm" href="/dashboard">Return to dashboard</a>
         </div>
         <div id="adminApp" hidden>
           <p class="empty-state" id="adminLoading" role="status" hidden>Loading courses...</p>

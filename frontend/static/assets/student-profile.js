@@ -1,12 +1,9 @@
 
-import { supabase } from "/assets/supabase-client.js";
+import { supabase, getSessionUser } from "/assets/supabase-client.js";
 
 // Get the currently logged-in student's profile
 export async function getMyProfile() {
-  const { data: { user }, error: authError } =
-    await supabase.auth.getUser();
-
-  if (authError) throw authError;
+  const user = await getSessionUser();
 
   if (!user) {
     throw new Error("Please sign in first.");
@@ -25,10 +22,7 @@ export async function getMyProfile() {
 
 // Update the currently logged-in student's profile
 export async function updateMyProfile(profile) {
-  const { data: { user }, error: authError } =
-    await supabase.auth.getUser();
-
-  if (authError) throw authError;
+  const user = await getSessionUser();
 
   if (!user) {
     throw new Error("Please sign in first.");

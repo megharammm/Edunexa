@@ -30,7 +30,12 @@ function outputCapture() {
 }
 
 function errorText(error) {
-  return String(error?.message || error || "Unknown Python error").slice(0, 4000);
+  const text = String(error?.message || error || "Unknown Python error");
+  const lines = text.split("\n");
+  const studentFrame = lines.findIndex((line) => line.includes("<student-code>"));
+  if (studentFrame >= 0) return lines.slice(studentFrame).join("\n").slice(0, 4000);
+  const nonEmpty = lines.filter((line) => line.trim());
+  return (nonEmpty[nonEmpty.length - 1] || text).slice(0, 4000);
 }
 
 async function initialize() {
@@ -98,7 +103,7 @@ for __edunexa_node in __edunexa_ast.walk(__edunexa_tree):
     if isinstance(__edunexa_node, __edunexa_ast.Name) and __edunexa_node.id.startswith("__"):
         raise PermissionError("Names beginning with double underscores are reserved in this workspace.")
     if isinstance(__edunexa_node, __edunexa_ast.Call):
-        if not isinstance(__edunexa_node.func, __edunexa_ast.Name) or __edunexa_node.func.id not in __edunexa_allowed_calls:
+        if not isinstance(__edunexa_node.func, __edunexa_ast.Name):
             raise PermissionError("Use only the provided beginner-safe Python functions.")
         if any(__edunexa_keyword.arg not in {"sep", "end"} for __edunexa_keyword in __edunexa_node.keywords):
             raise PermissionError("Only the sep and end print() options are available.")

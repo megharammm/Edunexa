@@ -1,4 +1,4 @@
-import { supabase } from "/assets/supabase-client.js";
+import { supabase, getSessionUser } from "/assets/supabase-client.js";
 import { getMyProfile } from "/assets/student-profile.js";
 
 function getInitials(name) {
@@ -82,6 +82,11 @@ function setupLogout() {
       try {
         const { error } = await supabase.auth.signOut();
         if (error) throw error;
+        try {
+          Object.keys(localStorage)
+            .filter((key) => key.startsWith("edunexa:python-project:"))
+            .forEach((key) => localStorage.removeItem(key));
+        } catch { /* storage unavailable; sign-out already succeeded */ }
         location.replace("/login");
       } catch (error) {
         showToast(error.message || "Could not sign out. Please try again.");
@@ -129,9 +134,7 @@ async function init() {
   }
 
   try {
-    const { data, error } = await supabase.auth.getUser();
-    if (error) throw error;
-    const user = data.user;
+    const user = await getSessionUser();
 
     if (!user) {
       const returnTo = location.pathname + location.search + location.hash;
@@ -150,28 +153,32 @@ async function init() {
       degree: "Student"
     });
 
-    try {
-      const profile = await getMyProfile();
-      if (profile) {
-        setUser({
-          name: profile.full_name || name,
-          email: user.email,
-          degree: profile.degree || "Student"
-        });
-      }
-    } catch (error) {
-      showToast(error.message || "Your student profile could not be loaded.");
+    const [profileResult, adminResult] = await Promise.allSettled([
+      getMyProfile(),
+      setupAdminNavigation()
+    ]);
+    if (profileResult.status === "fulfilled" && profileResult.value) {
+      const profile = profileResult.value;
+      setUser({
+        name: profile.full_name || name,
+        email: user.email,
+        degree: profile.degree || "Student"
+      });
+    } else if (profileResult.status === "rejected") {
+      showToast(profileResult.reason?.message || "Your student profile could not be loaded.");
     }
-
-    try {
-      await setupAdminNavigation();
-    } catch (error) {
-      showToast(error.message || "Administrator navigation could not be verified.");
+    if (adminResult.status === "rejected") {
+      showToast(adminResult.reason?.message || "Administrator navigation could not be verified.");
     }
   } catch (error) {
     const returnTo = location.pathname + location.search + location.hash;
     if (error?.name === "AuthSessionMissingError" || error?.message === "Auth session missing!") {
       location.replace(`/login?redirect=${encodeURIComponent(returnTo)}`);
+      return;
+    }
+
+    if (/failed to fetch|networkerror|network request failed|load failed/i.test(error?.message || "")) {
+      showToast("We could not reach EduNexa just now. Check your connection and reload the page.");
       return;
     }
 

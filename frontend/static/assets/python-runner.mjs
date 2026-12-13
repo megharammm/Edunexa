@@ -21,10 +21,12 @@ export function createPythonRunner() {
     if (!candidate) return;
     candidate.terminate();
     if (worker === candidate) {
+      const resolveReady = readyResolve;
       worker = null;
       channel = null;
       readyPromise = null;
       readyResolve = null;
+      resolveReady?.({ ok: false, error: "The Python runtime was stopped." });
     }
   }
 

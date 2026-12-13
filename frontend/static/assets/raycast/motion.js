@@ -1,5 +1,5 @@
 /* EduNexa home - motion: scroll reveals and nav scroll state. */
-(function () {
+function initMotion() {
   "use strict";
 
   var reduceMotion = false;
@@ -58,4 +58,6 @@
     frame = 0;
   });
   updateNav();
-})();
+}
+
+if (window.__edunexaHydrated) { initMotion(); } else { window.addEventListener('edunexa:hydrated', function () { initMotion(); }, { once: true }); setTimeout(function () { if (!window.__edunexaHydrated) initMotion(); }, 3000); }

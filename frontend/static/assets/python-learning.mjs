@@ -218,7 +218,10 @@ export const PYTHON_PRACTICES = [
     explanation: "Your comment helps a reader understand the program without appearing in its output.",
     check(source, output) {
       const comments = source.split(/\r?\n/).filter((line) => /^\s*#\s*\S/.test(line));
-      return comments.length > 0 && output.trim() === "Welcome to Python!";
+      const ownComment = comments.some(
+        (line) => line.trim() !== "# Explain what the greeting is for"
+      );
+      return ownComment && output.trim() === "Welcome to Python!";
     },
     failure: "Add a non-empty # comment and make the output exactly “Welcome to Python!”."
   },
@@ -304,16 +307,20 @@ const PROJECT_REQUIREMENTS = [
   },
   {
     test(source, lines) {
-      return lines.some((line) => /^(?:I am|You can|Keep|Every)\b.+!$/i.test(line.trim()));
+      const nonEmpty = lines.map((line) => line.trim()).filter(Boolean);
+      return /^(?:I am|You can|Keep|Every)\b.+!$/i.test(nonEmpty[nonEmpty.length - 1] || "");
     },
     feedback: "Finish with an encouraging message, such as a sentence beginning “Keep”, “You can”, or “Every”."
   },
   {
     test(source, lines) {
-      const separators = lines.filter((line) => /^[=-]{8,}$/.test(line.trim()));
-      return separators.length >= 2;
+      const headingIndex = lines.findIndex((line) => line.includes("MY INTRODUCTION"));
+      if (headingIndex < 0) return false;
+      const isSeparator = (line) => /^[=-]{8,}$/.test(line.trim());
+      return lines.slice(0, headingIndex).some(isSeparator)
+        && lines.slice(headingIndex + 1).some(isSeparator);
     },
-    feedback: "Add at least two readable separator lines made from eight or more = or - characters."
+    feedback: "Put a separator line of eight or more = or - characters before and after your MY INTRODUCTION heading."
   }
 ];
 
