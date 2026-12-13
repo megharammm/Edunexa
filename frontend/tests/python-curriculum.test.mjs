@@ -143,14 +143,16 @@ test("code and debug solutions satisfy their own checkers", () => {
 test("the final project stays separate and has no copyable complete solution", () => {
   assert.equal(FINAL_PROJECT_BRIEF.requirements.length >= 8, true);
   assert.equal(FINAL_PROJECT_BRIEF.milestones.length >= 6, true);
-  assert.equal(FINAL_PROJECT_BRIEF.rubric.reduce((total, row) => total + row.points, 0), 100);
+  assert.equal(FINAL_PROJECT_BRIEF.selfReview.length >= 4, true);
+  assert.equal(FINAL_PROJECT_BRIEF.sampleOutput.includes("MY INTRODUCTION"), true);
   assert.match(FINAL_PROJECT_BRIEF.noSolutionNote, /No complete solution/i);
 
   const lessonTen = lessonToMarkdown(PYTHON_MODULE_ONE_LESSONS[9]);
   assert.equal((lessonTen.match(/# Final Project -- Personal Introduction Generator/g) || []).length, 1);
   assert.match(lessonTen, /## Requirements/);
-  assert.match(lessonTen, /## Assessment rubric -- 100 points/);
-  assert.doesNotMatch(lessonTen, /Complete sample solution/);
+  assert.match(lessonTen, /## Sample output/);
+  assert.match(lessonTen, /## Self-review checklist -- not automatically graded/);
+  assert.doesNotMatch(lessonTen, /Assessment rubric|Grading rubric|Complete sample solution/);
 
   const curriculum = readFileSync(
     new URL("../../supabase/content/python_beginner_module_1.sql", import.meta.url),
@@ -158,6 +160,8 @@ test("the final project stays separate and has no copyable complete solution", (
   );
   assert.doesNotMatch(curriculum, /Complete sample solution/);
   assert.match(curriculum, /# Final Project -- Personal Introduction Generator/);
+  assert.match(curriculum, /## Self-review checklist -- not automatically graded/);
+  assert.doesNotMatch(curriculum, /Assessment rubric|Grading rubric/);
   assert.match(curriculum, /is_published = false/);
   assert.doesNotMatch(curriculum, /(?:^|\n)\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i);
   assert.doesNotMatch(curriculum, /service_role/i);

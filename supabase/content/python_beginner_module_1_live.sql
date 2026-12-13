@@ -3130,23 +3130,23 @@ Choose one answer:
 
 ## Objective
 
-Build a short Python program that introduces a learner in a clear, readable terminal layout using only the Module 1 concepts: print(), strings, comments, syntax, and indentation.
+Build a short Python program that introduces a learner in a clear, readable terminal layout. Use only the Module 1 ideas: print(), strings, comments, and indentation.
 
 ## Scenario
 
-A college club wants a simple introduction card for each new learner. Your program will display a heading, profile details, a learning goal, a short list of languages the learner wants to study, and an encouraging closing line. Use sample details if you do not want to share personal information.
+A college club wants a simple introduction card for each new learner. Your program will display a heading, profile details, a learning goal, a short language list, and an encouraging closing line. Use sample details if you do not want to share personal information.
 
 ## Requirements
 
-1. Save the program as personal_introduction.py.
+1. Write your program in the workspace file named personal_introduction.py.
 2. Display a heading containing MY INTRODUCTION.
-3. Display non-empty Name:, Course:, and College: lines.
-4. Display a non-empty My Goal: line.
-5. Include at least two meaningful comments on separate lines.
-6. Display a Favourite subject: line.
-7. Display Languages I want to learn: and at least three languages separated by commas using print(..., sep=", ").
-8. End with an encouraging message.
-9. Use at least two readable separator lines made from = or - characters.
+3. Display one line each for Name:, Course:, and College:, with a value after each colon.
+4. Display a My Goal: line with a value.
+5. Include at least two comments on separate lines. Each comment starts with # and has text after it.
+6. Display a Favourite subject: line with a value.
+7. Display Languages I want to learn: on its own line, then print at least three languages on the next line using print(..., sep=", ").
+8. End with an encouraging message on the last line. End the message with ! or .
+9. Put one separator line directly above the MY INTRODUCTION line and one directly below it. A separator is at least 8 characters made only from = or -.
 
 ## Guided milestones
 
@@ -3158,21 +3158,39 @@ A college club wants a simple introduction card for each new learner. Your progr
 6. Write a motivating close.
 7. Polish, test, and re-check every requirement.
 
-## Assessment rubric -- 100 points
+## Sample output
 
-| Assessment area | Points |
-| --- | --- |
-| Program runs without Python errors | 20 |
-| Every required line is present and non-empty | 25 |
-| print() is used correctly, including sep for the language list | 15 |
-| Comments are meaningful and explain the code | 15 |
-| Layout is readable: separators, order, spelling, punctuation | 15 |
-| Personalisation and independent problem-solving | 10 |
-| **Total** | **100** |
+This shows the expected shape of the finished program. It is an example, not code to copy.
+
+```text
+====================
+MY INTRODUCTION
+--------------------
+Name: Asha
+Course: Python Beginner
+College: Green Valley College
+My Goal: Build a small study planner
+Favourite subject: Mathematics
+Languages I want to learn:
+Python, JavaScript, SQL
+You can build your first program too!
+```
+
+## Self-review checklist -- not automatically graded
+
+Use this checklist to review your own work. No points are calculated.
+
+- [ ] My program runs without Python errors.
+- [ ] My heading, profile lines, goal, subject, language label, and closing message are present and not empty.
+- [ ] I used print() correctly, including sep=", " for the language list.
+- [ ] My two comments explain what the code does; they are not just single words.
+- [ ] My separators are at least 8 = or - characters and sit directly above and below the heading.
+- [ ] My output is in a readable order and I checked my spelling.
+- [ ] I used my own sample details or values I am comfortable sharing.
 
 ## Important
 
-No complete solution is provided. The guided steps give requirements, hints, and validation; the learner must construct the program.
+This project is not automatically graded. Use the self-review checklist yourself. The sample output shows the expected shape of the finished program; it is not code to copy. No complete solution is provided.
 
 ------------------------------------------------------------------------
 
@@ -3204,7 +3222,7 @@ No complete solution is provided. The guided steps give requirements, hints, and
 - [ ] Lesson 9 -- Comments in Python
 - [ ] Lesson 10 -- Python Syntax and Indentation
 - [ ] Personal Introduction Generator completed
-- [ ] Project rubric reviewed
+- [ ] Project self-review checklist completed
 - [ ] Final code tested successfully
 
 ## Completion standard

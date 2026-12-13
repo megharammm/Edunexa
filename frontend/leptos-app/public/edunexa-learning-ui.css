@@ -1,0 +1,221 @@
+/* EduNexa Leptos learning UI overrides (Rust app only).
+   Loaded after /assets/dashboard-courses.css on course pages so the shared
+   static reference on :3100 stays pixel-identical during migration parity.
+   Covers: signal-driven collapsible outline, contextual workspace visibility,
+   spacious reading, playground drawer, fullscreen dialog sizing. */
+
+/* --- Top toolbar (code + fullscreen buttons; outline toggle lives in the
+   sidebar header / left-edge reopen tab, not here) --- */
+.course-learning-topbar {
+  grid-template-columns: auto minmax(160px, 1fr) minmax(180px, 260px) auto auto auto;
+}
+
+@media (max-width: 640px) {
+  .course-learning-topbar {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "brand identity code fullscreen"
+      "progress progress progress progress"
+      "return return return return";
+  }
+  .course-learning-brand { grid-area: brand; }
+  .course-learning-identity { grid-area: identity; }
+  .course-learning-code-btn { grid-area: code; }
+  .course-learning-fullscreen-btn { grid-area: fullscreen; }
+  .course-learning-progress { grid-area: progress; }
+  .course-learning-return { grid-area: return; }
+}
+
+/* --- Collapsible course outline (signal-driven .sidebar-collapsed) --- */
+.course-learning-inner {
+  position: relative;
+}
+
+.course-learning-sidebar {
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s var(--dur-base);
+}
+
+.course-learning-layout.sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.course-learning-layout.sidebar-collapsed .course-learning-sidebar {
+  position: absolute;
+  transform: translateX(-105%);
+  visibility: hidden;
+}
+
+/* Project workspace keeps the outline hidden (matches static behavior). */
+.course-learning-layout.python-project-open .course-learning-sidebar {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  /* Slide-out drawer on small screens; backdrop button is only rendered
+     while the outline is open. */
+  .course-learning-layout:not(.sidebar-collapsed) .course-learning-sidebar {
+    transform: translateX(0);
+    visibility: visible;
+  }
+  .course-learning-backdrop {
+    display: block;
+  }
+}
+
+/* Hide button beside the COURSE OUTLINE heading + left-edge reopen tab. */
+.course-outline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
+}
+
+.course-outline-header .course-learning-sidebar-label {
+  margin-bottom: 0;
+}
+
+.course-outline-hide-btn {
+  flex: none;
+}
+
+.course-outline-reopen {
+  position: absolute;
+  z-index: 7;
+  top: 120px;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-left: 0;
+  border-radius: 0 var(--radius-8) var(--radius-8) 0;
+  background: var(--color-ink);
+  color: var(--color-ash);
+  cursor: pointer;
+}
+
+.course-outline-reopen:hover {
+  border-color: var(--wash-4);
+  color: var(--color-pure-white);
+}
+
+/* --- Contextual guided workspace: reading steps hide the work pane and
+   let the instructions column take the full layout width. --- */
+.python-guided-layout.workspace-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.python-guided-layout.workspace-hidden .python-guided-instructions {
+  border-right: 0;
+}
+
+/* --- Spacious reading layout --- */
+.course-learning-reading {
+  width: min(920px, calc(100% - 48px));
+}
+
+.lesson-markdown p {
+  line-height: 1.75;
+}
+
+.python-guided-layout {
+  grid-template-columns: minmax(340px, 1.02fr) minmax(0, .98fr);
+}
+
+.python-guided-instructions {
+  padding: clamp(20px, 2.4vw, 36px);
+}
+
+/* --- Fullscreen dialog --- */
+.course-learning-dialog:fullscreen {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+
+/* --- Independent Python playground drawer --- */
+.guided-playground {
+  position: absolute;
+  z-index: 8;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw);
+  border-left: 1px solid var(--line);
+  background: var(--color-ink);
+  box-shadow: -20px 0 48px rgba(0, 0, 0, .35);
+  transform: translateX(105%);
+  visibility: hidden;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s var(--dur-base);
+}
+
+.guided-playground.open {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s;
+}
+
+.guided-playground-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.guided-playground-title {
+  margin: 0;
+  font-size: var(--text-16);
+}
+
+.guided-playground-note {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.guided-playground-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-16);
+}
+
+.guided-playground .python-editor-shell {
+  flex: 1;
+  min-height: 220px;
+}
+
+.guided-playground-editor-actions {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+}
+
+.guided-playground-console {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+@media (max-width: 1120px) {
+  .python-guided-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

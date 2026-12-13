@@ -1,6 +1,981 @@
 #![recursion_limit = "1024"]
 
 #[cfg(feature = "ssr")]
+fn slugify_main(value: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = true;
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+#[cfg(feature = "ssr")]
+fn json_response(
+    status: axum::http::StatusCode,
+    value: &serde_json::Value,
+) -> axum::response::Response {
+    axum::response::Response::builder()
+        .status(status)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(value.to_string()))
+        .expect("json response")
+}
+
+#[cfg(feature = "ssr")]
+struct SandboxRequest {
+    action: String,
+    step_id: String,
+    answer: String,
+    source: String,
+}
+
+#[cfg(feature = "ssr")]
+async fn parse_sandbox_request(
+    req: axum::http::Request<axum::body::Body>,
+) -> Result<SandboxRequest, axum::response::Response> {
+    let bytes = axum::body::to_bytes(req.into_body(), 1_000_000)
+        .await
+        .unwrap_or_default();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        json_response(
+            axum::http::StatusCode::BAD_REQUEST,
+            &serde_json::json!({"ok": false, "error": "invalid request body"}),
+        )
+    })?;
+    let get_str = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok(SandboxRequest {
+        action: {
+            let a = get_str("action");
+            if a.is_empty() {
+                "check".to_string()
+            } else {
+                a
+            }
+        },
+        step_id: get_str("step_id"),
+        answer: get_str("answer"),
+        source: get_str("source")
+            .chars()
+            .take(edunexa::app::MAX_STUDENT_CODE_LENGTH)
+            .collect(),
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn sandbox_result_json(
+    run: &edunexa::app::RunResult,
+    passed: bool,
+    feedback: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "ok": run.ok,
+        "stdout": run.stdout,
+        "stderr": run.stderr,
+        "error": run.error,
+        "passed": passed,
+        "feedback": feedback,
+    })
+}
+
+#[cfg(feature = "ssr")]
+mod guided_lesson {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::response::Response;
+    use serde_json::{json, Value};
+
+    use super::{json_response, parse_sandbox_request, sandbox_result_json, slugify_main};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum GuidedLessonError {
+        NotFound,
+        Forbidden,
+        Unavailable,
+    }
+
+    impl GuidedLessonError {
+        fn status(self) -> StatusCode {
+            match self {
+                Self::NotFound => StatusCode::NOT_FOUND,
+                Self::Forbidden => StatusCode::FORBIDDEN,
+                Self::Unavailable => StatusCode::BAD_GATEWAY,
+            }
+        }
+
+        fn code(self) -> &'static str {
+            match self {
+                Self::NotFound => "lesson not found",
+                Self::Forbidden => "forbidden",
+                Self::Unavailable => "lesson lookup unavailable",
+            }
+        }
+
+        fn feedback(self) -> &'static str {
+            match self {
+                Self::NotFound => "Lesson not found.",
+                Self::Forbidden => "Enroll in this course to access this lesson.",
+                Self::Unavailable => {
+                    "Lesson lookup is temporarily unavailable. Please try again."
+                }
+            }
+        }
+    }
+
+    fn guided_course_id(
+        courses: &Value,
+        course_slug: &str,
+    ) -> Result<String, GuidedLessonError> {
+        if course_slug != edunexa::app::PYTHON_GUIDED_COURSE_SLUG {
+            return Err(GuidedLessonError::NotFound);
+        }
+        let courses = courses.as_array().ok_or(GuidedLessonError::NotFound)?;
+        let course = courses
+            .iter()
+            .find(|course| {
+                let source = course
+                    .get("slug")
+                    .and_then(Value::as_str)
+                    .filter(|slug| !slug.is_empty())
+                    .or_else(|| course.get("title").and_then(Value::as_str))
+                    .unwrap_or("");
+                slugify_main(source) == edunexa::app::PYTHON_GUIDED_COURSE_SLUG
+            })
+            .ok_or(GuidedLessonError::NotFound)?;
+        course
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or(GuidedLessonError::NotFound)
+    }
+
+    fn has_active_enrollment(enrollments: &Value, course_id: &str) -> bool {
+        enrollments
+            .as_array()
+            .map(|rows| {
+                rows.iter().any(|row| {
+                    row.get("course_id").and_then(Value::as_str) == Some(course_id)
+                        && matches!(
+                            row.get("status").and_then(Value::as_str),
+                            Some("active" | "completed")
+                        )
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    fn guided_lesson_sort(
+        modules: &Value,
+        lesson_slug: &str,
+    ) -> Result<(u32, u32), GuidedLessonError> {
+        let modules = modules.as_array().ok_or(GuidedLessonError::NotFound)?;
+        for module in modules {
+            let module_sort = match module
+                .get("sort_order")
+                .and_then(Value::as_i64)
+                .and_then(|value| u32::try_from(value).ok())
+            {
+                Some(value) => value,
+                None => continue,
+            };
+            let Some(lessons) = module.get("lessons").and_then(Value::as_array) else {
+                continue;
+            };
+            for lesson in lessons {
+                if lesson.get("is_published").and_then(Value::as_bool) != Some(true) {
+                    continue;
+                }
+                let title = lesson
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if slugify_main(title) != lesson_slug {
+                    continue;
+                }
+                let sort_order = lesson
+                    .get("sort_order")
+                    .and_then(Value::as_i64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(GuidedLessonError::NotFound)?;
+                if edunexa::app::guided_lesson_in_module(module_sort, sort_order).is_none() {
+                    return Err(GuidedLessonError::NotFound);
+                }
+                return Ok((module_sort, sort_order));
+            }
+        }
+        Err(GuidedLessonError::NotFound)
+    }
+
+    pub(super) async fn resolve_with<F, Fut>(
+        course_slug: &str,
+        lesson_slug: &str,
+        fetch: F,
+    ) -> Result<(u32, u32), GuidedLessonError>
+    where
+        F: Fn(String) -> Fut,
+        Fut: std::future::Future<Output = Option<Value>>,
+    {
+        if course_slug != edunexa::app::PYTHON_GUIDED_COURSE_SLUG {
+            return Err(GuidedLessonError::NotFound);
+        }
+        let courses = fetch(
+            "/rest/v1/courses?select=id,title,slug&is_published=eq.true".to_string(),
+        )
+        .await
+        .ok_or(GuidedLessonError::Unavailable)?;
+        let course_id = guided_course_id(&courses, course_slug)?;
+        let enrollments = fetch(format!(
+            "/rest/v1/enrollments?select=course_id,status&course_id=eq.{course_id}&status=in.(active,completed)&limit=1"
+        ))
+        .await
+        .ok_or(GuidedLessonError::Unavailable)?;
+        if !has_active_enrollment(&enrollments, &course_id) {
+            return Err(GuidedLessonError::Forbidden);
+        }
+        let modules = fetch(format!(
+            "/rest/v1/course_modules?select=sort_order,lessons(id,title,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
+        ))
+        .await
+        .ok_or(GuidedLessonError::Unavailable)?;
+        guided_lesson_sort(&modules, lesson_slug)
+    }
+
+    fn error_body(error: &str, feedback: &str, include_failed_step: bool) -> Value {
+        let mut body = json!({
+            "ok": false,
+            "error": error,
+            "stdout": "",
+            "stderr": "",
+            "passed": false,
+            "feedback": feedback,
+        });
+        if include_failed_step {
+            body["failed_step"] = Value::Null;
+        }
+        body
+    }
+
+    fn unauthorized_response(include_failed_step: bool) -> Response {
+        json_response(
+            StatusCode::UNAUTHORIZED,
+            &error_body("unauthorized", "Sign in to run code.", include_failed_step),
+        )
+    }
+
+    fn lesson_error_response(error: GuidedLessonError, include_failed_step: bool) -> Response {
+        json_response(
+            error.status(),
+            &error_body(error.code(), error.feedback(), include_failed_step),
+        )
+    }
+
+    pub(super) async fn guided_run_with_session<R, Fut>(
+        req: Request<Body>,
+        session: Option<(String, String, String)>,
+        course_slug: &str,
+        lesson_slug: &str,
+        resolve: R,
+    ) -> Response
+    where
+        R: FnOnce(String, String, String) -> Fut,
+        Fut: std::future::Future<Output = Result<(u32, u32), GuidedLessonError>>,
+    {
+        let Some((token, _sub, _)) = session else {
+            return unauthorized_response(false);
+        };
+        let (module_sort, lesson_sort) = match resolve(token, course_slug.to_string(), lesson_slug.to_string()).await
+        {
+            Ok(pair) => pair,
+            Err(error) => return lesson_error_response(error, false),
+        };
+        let parsed = match parse_sandbox_request(req).await {
+            Ok(parsed) => parsed,
+            Err(response) => return response,
+        };
+        let Some(lesson) = edunexa::app::guided_lesson_in_module(module_sort, lesson_sort) else {
+            return json_response(
+                StatusCode::NOT_FOUND,
+                &error_body(
+                    "guided lesson not found",
+                    "This lesson is not part of the guided Python module.",
+                    false,
+                ),
+            );
+        };
+        let Some(step) = lesson.steps.iter().find(|step| step.id == parsed.step_id) else {
+            return json_response(
+                StatusCode::NOT_FOUND,
+                &error_body("step not found", "Step not found.", false),
+            );
+        };
+        let (run, passed, feedback) = match step.kind {
+            edunexa::app::GuidedKind::Code | edunexa::app::GuidedKind::Debug => {
+                let run = edunexa::app::run_python_sandbox(&parsed.source).await;
+                if parsed.action == "run" {
+                    let feedback = if run.ok {
+                        "Code ran. Review the output, then check your answer."
+                    } else {
+                        "Your code reported an error. Read the output above and fix it."
+                    };
+                    (run, false, feedback.to_string())
+                } else {
+                    let (passed, feedback) = edunexa::app::validate_guided_activity(
+                        lesson_sort,
+                        step,
+                        &parsed.answer,
+                        &parsed.source,
+                        &run,
+                    );
+                    (run, passed, feedback)
+                }
+            }
+            _ => {
+                let run = edunexa::app::RunResult {
+                    ok: true,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    error: String::new(),
+                };
+                let (passed, feedback) = edunexa::app::validate_guided_activity(
+                    lesson_sort,
+                    step,
+                    &parsed.answer,
+                    &parsed.source,
+                    &run,
+                );
+                (run, passed, feedback)
+            }
+        };
+        json_response(
+            StatusCode::OK,
+            &sandbox_result_json(&run, passed, &feedback),
+        )
+    }
+
+    pub(super) async fn project_run_with_session<R, Fut>(
+        req: Request<Body>,
+        session: Option<(String, String, String)>,
+        course_slug: &str,
+        lesson_slug: &str,
+        resolve: R,
+    ) -> Response
+    where
+        R: FnOnce(String, String, String) -> Fut,
+        Fut: std::future::Future<Output = Result<(u32, u32), GuidedLessonError>>,
+    {
+        let Some((token, _sub, _)) = session else {
+            return unauthorized_response(true);
+        };
+        let (module_sort, lesson_sort) = match resolve(token, course_slug.to_string(), lesson_slug.to_string()).await
+        {
+            Ok(pair) => pair,
+            Err(error) => return lesson_error_response(error, true),
+        };
+        let Some(project) = edunexa::app::project_def_by_module_lesson(module_sort, lesson_sort) else {
+            return json_response(
+                StatusCode::NOT_FOUND,
+                &error_body(
+                    "project lesson not found",
+                    "Project lesson not found.",
+                    true,
+                ),
+            );
+        };
+        let bytes = axum::body::to_bytes(req.into_body(), 1_000_000)
+            .await
+            .unwrap_or_default();
+        let value: Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &error_body("invalid request body", "", true),
+                )
+            }
+        };
+        let action = value
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("check");
+        let step_index = value
+            .get("step_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+        let code: String = value
+            .get("code")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(edunexa::app::MAX_STUDENT_CODE_LENGTH)
+            .collect();
+        if action == "finish" {
+            let completed: Vec<String> = value
+                .get("completed_code")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|code| {
+                            code.chars()
+                                .take(edunexa::app::MAX_STUDENT_CODE_LENGTH)
+                                .collect::<String>()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if completed.len() != project.steps.len() {
+                let failed_step = if completed.len() < project.steps.len() {
+                    Some(completed.len())
+                } else {
+                    None
+                };
+                return json_response(
+                    StatusCode::OK,
+                    &json!({
+                        "ok": false,
+                        "stdout": "",
+                        "stderr": "",
+                        "error": "",
+                        "passed": false,
+                        "failed_step": failed_step,
+                        "feedback": format!(
+                            "All seven project steps need a saved checkpoint before the project can be completed. This request had {} checkpoint(s).",
+                            completed.len()
+                        ),
+                    }),
+                );
+            }
+            let mut last_stdout = String::new();
+            for (index, step_code) in completed.iter().enumerate() {
+                let run = edunexa::app::run_python_sandbox(step_code).await;
+                last_stdout = run.stdout.clone();
+                let error_text = if run.ok {
+                    String::new()
+                } else {
+                    run.error.clone()
+                };
+                let (passed, feedback) = edunexa::app::validate_project_step_for(
+                    project,
+                    index,
+                    step_code,
+                    &run.stdout,
+                    &error_text,
+                );
+                if !passed {
+                    return json_response(
+                        StatusCode::OK,
+                        &json!({
+                            "ok": run.ok,
+                            "stdout": run.stdout,
+                            "stderr": run.stderr,
+                            "error": run.error,
+                            "passed": false,
+                            "failed_step": index,
+                            "feedback": format!("Step {} needs another check before the project can be completed. {}", index + 1, feedback),
+                        }),
+                    );
+                }
+            }
+            return json_response(
+                StatusCode::OK,
+                &json!({
+                    "ok": true,
+                    "stdout": last_stdout,
+                    "stderr": "",
+                    "error": "",
+                    "passed": true,
+                    "failed_step": null,
+                    "feedback": "",
+                }),
+            );
+        }
+        if step_index >= project.steps.len() {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &error_body("step out of range", "Project step is out of range.", true),
+            );
+        }
+        let run = edunexa::app::run_python_sandbox(&code).await;
+        let (passed, feedback) = if action == "run" {
+            let feedback = if run.ok {
+                "Code ran. Review the output, then check the requirements."
+            } else {
+                "Python reported an error. Read the console, correct the code, and run it again."
+            };
+            (false, feedback.to_string())
+        } else {
+            let error_text = if run.ok {
+                String::new()
+            } else {
+                run.error.clone()
+            };
+            edunexa::app::validate_project_step_for(project, step_index, &code, &run.stdout, &error_text)
+        };
+        json_response(
+            StatusCode::OK,
+            &json!({
+                "ok": run.ok,
+                "stdout": run.stdout,
+                "stderr": run.stderr,
+                "error": run.error,
+                "passed": passed,
+                "failed_step": null,
+                "feedback": feedback,
+            }),
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::cell::RefCell;
+        use std::future::{ready, Future, Ready};
+        use std::rc::Rc;
+
+        use axum::body::Body;
+        use axum::http::header::CONTENT_TYPE;
+        use axum::http::{Request, StatusCode};
+        use axum::response::Response;
+
+        fn run<F: Future>(future: F) -> F::Output {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("test runtime")
+                .block_on(future)
+        }
+
+        fn post(body: &str) -> Request<Body> {
+            Request::builder()
+                .method("POST")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("request")
+        }
+
+        fn session() -> Option<(String, String, String)> {
+            Some((
+                "test-token".to_string(),
+                "student-1".to_string(),
+                "sb-test-auth-token".to_string(),
+            ))
+        }
+
+        fn course_payload() -> Value {
+            json!([{
+                "id": "course-1",
+                "title": "Python Programming Basic",
+                "slug": "python-programming-basic"
+            }])
+        }
+
+        fn enrollment_payload(status: &str) -> Value {
+            json!([{ "course_id": "course-1", "status": status }])
+        }
+
+        fn module_payload(sort_order: i64, lesson_sort: i64, published: bool) -> Value {
+            json!([{
+                "sort_order": sort_order,
+                "lessons": [{
+                    "id": "lesson-1",
+                    "title": "What is Programming?",
+                    "sort_order": lesson_sort,
+                    "is_published": published
+                }]
+            }])
+        }
+
+        fn fake_fetch(
+            courses: Value,
+            enrollments: Value,
+            modules: Value,
+        ) -> impl Fn(String) -> Ready<Option<Value>> {
+            move |path: String| {
+                let value = if path.starts_with("/rest/v1/courses?") {
+                    Some(courses.clone())
+                } else if path.starts_with("/rest/v1/enrollments?") {
+                    Some(enrollments.clone())
+                } else if path.starts_with("/rest/v1/course_modules?") {
+                    Some(modules.clone())
+                } else {
+                    None
+                };
+                ready(value)
+            }
+        }
+
+        fn ok_resolver(
+            sort_order: u32,
+        ) -> impl FnOnce(String, String, String) -> Ready<Result<(u32, u32), GuidedLessonError>> {
+            move |_, _, _| ready(Ok((1, sort_order)))
+        }
+
+        fn ok_resolver_for(
+            module_sort: u32,
+            sort_order: u32,
+        ) -> impl FnOnce(String, String, String) -> Ready<Result<(u32, u32), GuidedLessonError>> {
+            move |_, _, _| ready(Ok((module_sort, sort_order)))
+        }
+
+        fn error_resolver(
+            error: GuidedLessonError,
+        ) -> impl FnOnce(String, String, String) -> Ready<Result<(u32, u32), GuidedLessonError>> {
+            move |_, _, _| ready(Err(error))
+        }
+
+        async fn response_json(response: Response) -> Value {
+            let bytes = axum::body::to_bytes(response.into_body(), 200_000)
+                .await
+                .expect("response body");
+            serde_json::from_slice(&bytes).expect("response json")
+        }
+
+        #[test]
+        fn resolves_valid_guided_lesson() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("active"),
+                    module_payload(1, 1, true),
+                ),
+            ));
+            assert_eq!(result, Ok((1, 1)));
+        }
+
+        #[test]
+        fn resolves_lesson_for_completed_enrollment() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("completed"),
+                    module_payload(1, 1, true),
+                ),
+            ));
+            assert_eq!(result, Ok((1, 1)));
+        }
+
+        #[test]
+        fn rejects_unknown_lesson_slug() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "not-a-real-lesson",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("active"),
+                    module_payload(1, 1, true),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
+        }
+
+        #[test]
+        fn rejects_unpublished_lesson() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("active"),
+                    module_payload(1, 1, false),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
+        }
+
+        #[test]
+        fn rejects_unknown_course() {
+            let result = run(resolve_with(
+                "another-course",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("active"),
+                    module_payload(1, 1, true),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
+        }
+
+        #[test]
+        fn rejects_invalid_module_sort_order() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("active"),
+                    module_payload(9, 1, true),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
+        }
+
+        #[test]
+        fn rejects_lesson_outside_guided_curriculum() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("active"),
+                    module_payload(1, 99, true),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
+        }
+
+        #[test]
+        fn rejects_unenrolled_student() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(course_payload(), json!([]), module_payload(1, 1, true)),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::Forbidden));
+        }
+
+        #[test]
+        fn rejects_cancelled_enrollment() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("cancelled"),
+                    module_payload(1, 1, true),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::Forbidden));
+        }
+
+        #[test]
+        fn rejects_enrollment_for_another_course() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fake_fetch(
+                    course_payload(),
+                    json!([{ "course_id": "another-course", "status": "active" }]),
+                    module_payload(1, 1, true),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::Forbidden));
+        }
+
+        #[test]
+        fn reports_unavailable_when_course_lookup_fails() {
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                |_: String| ready(None::<Value>),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::Unavailable));
+        }
+
+        #[test]
+        fn lookup_is_scoped_to_published_course_and_enrollment() {
+            let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+            let courses = course_payload();
+            let enrollments = enrollment_payload("active");
+            let modules = module_payload(1, 1, true);
+            let seen_for_fetch = Rc::clone(&seen);
+            let fetch = move |path: String| {
+                seen_for_fetch.borrow_mut().push(path.clone());
+                let value = if path.starts_with("/rest/v1/courses?") {
+                    Some(courses.clone())
+                } else if path.starts_with("/rest/v1/enrollments?") {
+                    Some(enrollments.clone())
+                } else if path.starts_with("/rest/v1/course_modules?") {
+                    Some(modules.clone())
+                } else {
+                    None
+                };
+                ready(value)
+            };
+
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "what-is-programming",
+                fetch,
+            ));
+            assert_eq!(result, Ok((1, 1)));
+            let paths = seen.borrow();
+            assert_eq!(paths.len(), 3);
+            assert!(paths[0].contains("is_published=eq.true"));
+            assert!(paths[1].contains("status=in.(active,completed)"));
+            assert!(paths[1].contains("course_id=eq.course-1"));
+            assert!(paths[2].contains("order=sort_order.asc"));
+        }
+
+        #[test]
+        fn guided_endpoint_requires_a_session() {
+            let response = run(guided_run_with_session(
+                post("{}"),
+                None,
+                "python-programming-basic",
+                "what-is-programming",
+                ok_resolver(1),
+            ));
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        #[test]
+        fn guided_endpoint_returns_not_found_for_unknown_lesson() {
+            let response = run(guided_run_with_session(
+                post("{}"),
+                session(),
+                "python-programming-basic",
+                "not-a-real-lesson",
+                error_resolver(GuidedLessonError::NotFound),
+            ));
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+
+        #[test]
+        fn guided_endpoint_returns_forbidden_for_unenrolled_student() {
+            let response = run(guided_run_with_session(
+                post("{}"),
+                session(),
+                "python-programming-basic",
+                "what-is-programming",
+                error_resolver(GuidedLessonError::Forbidden),
+            ));
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[test]
+        fn guided_endpoint_returns_bad_gateway_for_lookup_failure() {
+            let response = run(guided_run_with_session(
+                post("{}"),
+                session(),
+                "python-programming-basic",
+                "what-is-programming",
+                error_resolver(GuidedLessonError::Unavailable),
+            ));
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        }
+
+        #[test]
+        fn guided_endpoint_accepts_correct_choice_answer() {
+            let response = run(guided_run_with_session(
+                post(r#"{"action":"check","step_id":"check-algorithm","answer":"plan"}"#),
+                session(),
+                "python-programming-basic",
+                "what-is-programming",
+                ok_resolver(1),
+            ));
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = run(response_json(response));
+            assert_eq!(body["passed"], Value::Bool(true));
+        }
+
+        #[test]
+        fn project_endpoint_requires_a_session() {
+            let response = run(project_run_with_session(
+                post("{}"),
+                None,
+                "python-programming-basic",
+                "what-is-programming",
+                ok_resolver(10),
+            ));
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        #[test]
+        fn project_endpoint_returns_not_found_for_unknown_lesson() {
+            let response = run(project_run_with_session(
+                post("{}"),
+                session(),
+                "python-programming-basic",
+                "not-a-real-lesson",
+                error_resolver(GuidedLessonError::NotFound),
+            ));
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+
+        #[test]
+        fn project_endpoint_rejects_a_non_project_lesson() {
+            let response = run(project_run_with_session(
+                post("{}"),
+                session(),
+                "python-programming-basic",
+                "what-is-programming",
+                ok_resolver(9),
+            ));
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            let body = run(response_json(response));
+            assert_eq!(body["error"], "project lesson not found");
+        }
+
+        #[test]
+        fn project_finish_requires_all_seven_checkpoints() {
+            let response = run(project_run_with_session(
+                post(r#"{"action":"finish","completed_code":["print(1)"]}"#),
+                session(),
+                "python-programming-basic",
+                "python-syntax-and-indentation",
+                ok_resolver(10),
+            ));
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = run(response_json(response));
+            assert_eq!(body["passed"], Value::Bool(false));
+            let feedback = body["feedback"].as_str().unwrap_or_default();
+            assert!(feedback.contains("seven"), "{feedback}");
+            assert_eq!(body["failed_step"], Value::from(1));
+        }
+
+        #[test]
+        fn project_endpoint_runs_module_project_lesson() {
+            let response = run(project_run_with_session(
+                post(r#"{"action":"run","step_index":0,"code":"print(\"STUDY SESSION TRACKER\")"}"#),
+                session(),
+                "python-programming-basic",
+                "module-2-assessment-and-project",
+                ok_resolver_for(2, 5),
+            ));
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = run(response_json(response));
+            assert_eq!(body["ok"], Value::Bool(true));
+            assert_eq!(body["passed"], Value::Bool(false));
+        }
+
+        #[test]
+        fn project_endpoint_runs_project_lesson_code() {
+            let response = run(project_run_with_session(
+                post(r#"{"action":"run","step_index":0,"code":"print(\"hello\")"}"#),
+                session(),
+                "python-programming-basic",
+                "python-syntax-and-indentation",
+                ok_resolver(10),
+            ));
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = run(response_json(response));
+            assert_eq!(body["ok"], Value::Bool(true));
+            assert_eq!(body["passed"], Value::Bool(false));
+        }
+    }
+}
+
+#[cfg(feature = "ssr")]
 #[tokio::main]
 async fn main() {
     use axum::{middleware, Router};
@@ -183,24 +1158,6 @@ async fn main() {
         redirect("/courses")
     }
 
-    fn slugify_main(value: &str) -> String {
-        let mut out = String::new();
-        let mut last_dash = true;
-        for ch in value.chars() {
-            if ch.is_ascii_alphanumeric() {
-                out.push(ch.to_ascii_lowercase());
-                last_dash = false;
-            } else if !last_dash {
-                out.push('-');
-                last_dash = true;
-            }
-        }
-        while out.ends_with('-') {
-            out.pop();
-        }
-        out
-    }
-
     fn iso_now() -> String {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -245,7 +1202,7 @@ async fn main() {
         token: &str,
         course_slug: &str,
         lesson_slug: &str,
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, String, i64, i64)> {
         let courses = sb_get_value(
             token,
             "/rest/v1/courses?select=id,title,slug&is_published=eq.true",
@@ -263,17 +1220,21 @@ async fn main() {
         let modules = sb_get_value(
             token,
             &format!(
-                "/rest/v1/course_modules?select=lessons(id,title,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
+                "/rest/v1/course_modules?select=sort_order,lessons(id,title,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
             ),
         )
         .await?;
         for module in modules.as_array()? {
+            let Some(module_sort) = module.get("sort_order").and_then(|v| v.as_i64()) else {
+                continue;
+            };
             if let Some(lessons) = module.get("lessons").and_then(|v| v.as_array()) {
                 for lesson in lessons {
                     let title = lesson.get("title").and_then(|v| v.as_str()).unwrap_or("");
                     if slugify_main(title) == lesson_slug {
                         let lesson_id = lesson.get("id")?.as_str()?.to_string();
-                        return Some((course_id, lesson_id));
+                        let lesson_sort = lesson.get("sort_order").and_then(|v| v.as_i64())?;
+                        return Some((course_id, lesson_id, module_sort, lesson_sort));
                     }
                 }
             }
@@ -308,7 +1269,7 @@ async fn main() {
         let Some((token, sub, _)) = session_from_headers(req.headers()) else {
             return redirect_to("/login");
         };
-        let Some((_course_id, lesson_id)) =
+        let Some((_course_id, lesson_id, _module_sort, _lesson_sort)) =
             resolve_lesson(&token, course_slug, lesson_slug).await
         else {
             return redirect_to("/courses");
@@ -403,9 +1364,15 @@ async fn main() {
         let Some((token, sub, _)) = session_from_headers(req.headers()) else {
                 return redirect_to("/login");
         };
-        let Some((_course_id, lesson_id)) =
+        let Some((_course_id, lesson_id, module_sort, lesson_sort)) =
             resolve_lesson(&token, course_slug, lesson_slug).await
         else {
+            return redirect_to("/courses");
+        };
+        let Some(project) = edunexa::app::project_def_by_module_lesson(
+            module_sort as u32,
+            lesson_sort as u32,
+        ) else {
             return redirect_to("/courses");
         };
         let bytes = axum::body::to_bytes(req.into_body(), 1_000_000)
@@ -417,7 +1384,10 @@ async fn main() {
         let code: String = get("code").chars().take(edunexa::app::MAX_STUDENT_CODE_LENGTH).collect();
         let key = format!("{sub}:{lesson_id}");
         let mut state = edunexa::app::project_state_get(&key);
-        let project_url = format!("{lesson_url}?project=1");
+        if state.draft == edunexa::app::PROJECT_INITIAL_CODE && project.id != "personal-introduction" {
+            state.draft = project.initial_code.to_string();
+        }
+        let project_url = format!("{lesson_url}?project={}", project.id);
         if action == "exit" {
             state.draft = code;
             edunexa::app::project_state_put(&key, &state);
@@ -438,7 +1408,8 @@ async fn main() {
                         state.feedback_kind = "error".to_string();
                     }
                 } else {
-                    let (passed, fb) = edunexa::app::validate_project_step(
+                    let (passed, fb) = edunexa::app::validate_project_step_for(
+                        project,
                         state.active_step,
                         &code,
                         &result.stdout,
@@ -452,7 +1423,7 @@ async fn main() {
                         }
                         state.feedback = fb;
                         state.feedback_kind = "success".to_string();
-                        if state.active_step == edunexa::app::PROJECT_STEPS.len() - 1 {
+                        if state.active_step == project.steps.len() - 1 {
                             let snapshots = state.completed_code.clone();
                             let mut failed_at: Option<usize> = None;
                             let mut fail_output = String::new();
@@ -461,7 +1432,7 @@ async fn main() {
                             for (i, snapshot) in snapshots.iter().enumerate() {
                                 let r = edunexa::app::run_python_sandbox(snapshot).await;
                                 let err = if r.ok { String::new() } else { r.error.clone() };
-                                let (p, f) = edunexa::app::validate_project_step(i, snapshot, &r.stdout, &err);
+                                let (p, f) = edunexa::app::validate_project_step_for(project, i, snapshot, &r.stdout, &err);
                                 if !p {
                                     failed_at = Some(i);
                                     fail_output = r.stdout.clone();
@@ -485,7 +1456,7 @@ async fn main() {
                                     state.feedback_kind = "error".to_string();
                                 }
                                 None => {
-                                    state.feedback = "All project steps passed. You completed the Final Project. Its checkpoints are saved on the server.".to_string();
+                                    state.feedback = format!("All project steps passed. You completed the {}. Its checkpoints are saved for this session.", project.title);
                                     state.feedback_kind = "success".to_string();
                                 }
                             }
@@ -502,9 +1473,9 @@ async fn main() {
                         .completed_code
                         .get(state.active_step - 1)
                         .cloned()
-                        .unwrap_or_else(|| edunexa::app::PROJECT_INITIAL_CODE.to_string())
+                        .unwrap_or_else(|| project.initial_code.to_string())
                 } else {
-                    edunexa::app::PROJECT_INITIAL_CODE.to_string()
+                    project.initial_code.to_string()
                 };
                 state.output = String::new();
                 state.error_text = String::new();
@@ -512,7 +1483,10 @@ async fn main() {
                 state.feedback_kind = String::new();
             }
             "reset-storage" => {
-                state = edunexa::app::ProjectState::default();
+                state = edunexa::app::ProjectState {
+                    draft: project.initial_code.to_string(),
+                    ..edunexa::app::ProjectState::default()
+                };
                 state.feedback = "Saved project data was reset. Start again with the first step.".to_string();
             }
             _ if action == "previous" || action == "next" || action.starts_with("select-step") => {
@@ -526,7 +1500,7 @@ async fn main() {
                         .or_else(|| get("step").parse::<usize>().ok()),
                 };
                 if let Some(target) = target {
-                    if target <= state.completed_code.len() && target < edunexa::app::PROJECT_STEPS.len() {
+                    if target <= state.completed_code.len() && target < project.steps.len() {
                         state.active_step = target;
                         if target < state.completed_code.len() {
                             state.draft = state.completed_code[target].clone();
@@ -593,7 +1567,8 @@ async fn main() {
 
     fn validated_redirect(raw: &str) -> String {
         let trimmed = raw.trim();
-        if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        let second = trimmed.chars().nth(1);
+        if trimmed.starts_with('/') && second != Some('/') && second != Some(92 as char) {
             trimmed.to_string()
         } else {
             "/dashboard".to_string()
@@ -635,6 +1610,81 @@ async fn main() {
             .to_string()
     }
 
+    async fn resolve_guided_lesson_sort(
+        token: &str,
+        course_slug: &str,
+        lesson_slug: &str,
+    ) -> Result<(u32, u32), guided_lesson::GuidedLessonError> {
+        let token = token.to_string();
+        guided_lesson::resolve_with(course_slug, lesson_slug, move |path| {
+            let token = token.clone();
+            async move { sb_get_value(&token, &path).await }
+        })
+        .await
+    }
+
+    async fn project_run_handler(
+        req: axum::http::Request<axum::body::Body>,
+        course_slug: &str,
+        lesson_slug: &str,
+    ) -> axum::response::Response {
+        let session = session_from_headers(req.headers());
+        guided_lesson::project_run_with_session(
+            req,
+            session,
+            course_slug,
+            lesson_slug,
+            |token, course, lesson| async move {
+                resolve_guided_lesson_sort(&token, &course, &lesson).await
+            },
+        )
+        .await
+    }
+
+    async fn guided_run_handler(
+        req: axum::http::Request<axum::body::Body>,
+        course_slug: &str,
+        lesson_slug: &str,
+    ) -> axum::response::Response {
+        let session = session_from_headers(req.headers());
+        guided_lesson::guided_run_with_session(
+            req,
+            session,
+            course_slug,
+            lesson_slug,
+            |token, course, lesson| async move {
+                resolve_guided_lesson_sort(&token, &course, &lesson).await
+            },
+        )
+        .await
+    }
+
+    async fn playground_run_handler(
+        req: axum::http::Request<axum::body::Body>,
+    ) -> axum::response::Response {
+        let unauthorized_body = serde_json::json!({"ok": false, "error": "unauthorized", "stdout": "", "stderr": "", "passed": false, "feedback": "Sign in to run code."});
+        let Some((token, _sub, _)) = session_from_headers(req.headers()) else {
+            return json_response(axum::http::StatusCode::UNAUTHORIZED, &unauthorized_body);
+        };
+        let verified = reqwest::Client::new()
+            .get(format!("{SUPABASE_URL}/auth/v1/user"))
+            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .bearer_auth(&token)
+            .send()
+            .await;
+        if !matches!(verified, Ok(resp) if resp.status().is_success()) {
+            return json_response(axum::http::StatusCode::UNAUTHORIZED, &unauthorized_body);
+        }
+        let parsed = match parse_sandbox_request(req).await {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+        let run = edunexa::app::run_python_sandbox(&parsed.source).await;
+        json_response(
+            axum::http::StatusCode::OK,
+            &sandbox_result_json(&run, false, ""),
+        )
+    }
     async fn login_handler(
         req: axum::http::Request<axum::body::Body>,
     ) -> axum::response::Response {
@@ -1457,7 +2507,7 @@ async fn main() {
             }
         }
         // Fixed-name wasm/js/css must revalidate so new builds are never masked by heuristic cache.
-        if path.starts_with("/pkg/") || path.starts_with("/assets/") {
+        if path.starts_with("/pkg/") || path.starts_with("/assets/") || path == "/edunexa-learning-ui.css" {
             response.headers_mut().insert(
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("no-cache"),
@@ -1550,6 +2600,15 @@ async fn main() {
                 }
                 ["courses", c, l, "project"] => {
                     return project_handler(req, c, l).await;
+                }
+                ["courses", c, l, "guided-run"] => {
+                    return guided_run_handler(req, c, l).await;
+                }
+                ["courses", c, l, "project-run"] => {
+                    return project_run_handler(req, c, l).await;
+                }
+                ["playground", "run"] => {
+                    return playground_run_handler(req).await;
                 }
                 _ => {}
             }
