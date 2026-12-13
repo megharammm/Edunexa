@@ -8,86 +8,118 @@ export const PROJECT_INITIAL_CODE = "# Personal Introduction Generator\n";
 export const PROJECT_STEPS = [
   {
     title: "Give your program a title",
-    objective: "Use print() to turn a text value into visible output.",
+    objective: "Use print() to display a heading.",
     instructions: [
-      "Start with a clear heading for your introduction.",
-      "Write a print() statement that displays the words MY INTRODUCTION.",
-      "Run your code and check the console before checking your solution."
+      "Keep the starter comment at the top.",
+      "Add a print() statement that displays the words MY INTRODUCTION.",
+      "Run the code and check the Console before you check the solution."
     ],
-    expected: "The console contains a line with MY INTRODUCTION.",
-    hint: "The print() function displays its argument. Put your heading inside matching quotation marks.",
-    success: "Your heading now appears in the console."
+    expected: "The Console shows a line containing MY INTRODUCTION.",
+    hints: [
+      "You need one line of output: the project heading.",
+      "Use the print() function. Text goes inside matching quotes.",
+      "Start the call with print(, put the heading inside quotes, and close the parentheses."
+    ],
+    success: "Your heading now appears in the Console."
   },
   {
     title: "Introduce yourself",
-    objective: "Use several print() statements to display related text.",
+    objective: "Display three profile details with separate print() calls.",
     instructions: [
-      "Keep the heading from the previous step.",
-      "Add separate Name:, Course:, and College: lines.",
-      "Choose sample details if you prefer; do not enter private information."
+      "Keep the heading from Step 1.",
+      "Add three print() lines. Each line must start with the exact label Name:, Course:, or College: - capital first letter, colon immediately after the word.",
+      "Put a value after each colon, for example Name: Asha.",
+      "Use sample details if you do not want to share private information."
     ],
-    expected: "The output has non-empty Name:, Course:, and College: lines.",
-    hint: "A label followed by a colon makes each profile detail easy to scan.",
-    success: "Your profile now identifies the learner, course, and college."
+    expected: "The Console shows a non-empty Name:, Course:, and College: line.",
+    hints: [
+      "You are adding three labelled lines under the heading.",
+      "Each label and its value can be one string inside print().",
+      "Use the exact labels Name:, Course:, and College:. Do not put a space before the colon."
+    ],
+    success: "Your profile now shows the learner, course, and college."
   },
   {
     title: "Set a programming goal",
-    objective: "Choose text that describes a goal and display it clearly.",
+    objective: "Display a programming goal with a clear label.",
     instructions: [
-      "Add a line labelled My Goal:.",
-      "Write a programming goal after the label.",
-      "Use your own words rather than copying the example from the lesson."
+      "Add a line that starts with the exact label My Goal:.",
+      "Write a goal after the colon, for example My Goal: Build a study planner.",
+      "Use your own words."
     ],
-    expected: "The output contains a non-empty My Goal: line.",
-    hint: "Treat the label and the goal as one string argument to print().",
+    expected: "The Console shows a non-empty My Goal: line.",
+    hints: [
+      "Add one more labelled line to the profile.",
+      "Put the label and the goal in the same string inside print().",
+      "The line must start with My Goal: (capital M and G), then a space and your goal."
+    ],
     success: "Your program now shares a programming goal."
   },
   {
     title: "Comment on your code",
-    objective: "Use comments to explain why parts of a program are there.",
+    objective: "Use comments to explain what your code does.",
     instructions: [
-      "Add at least two useful comments on separate lines.",
-      "Explain the purpose of the heading or the profile details.",
-      "Comments begin with # and do not appear in the console output."
+      "Add at least two comments on separate lines.",
+      "Each comment must start with # and contain text.",
+      "Explain why a section exists, not just what the next line says.",
+      "Comments do not appear in the Console output."
     ],
-    expected: "The source contains two non-empty comment lines.",
-    hint: "A comment should help a reader understand a section, not repeat the code word for word.",
+    expected: "The source has at least two non-empty comment lines.",
+    hints: [
+      "Comments are notes for the reader; Python ignores them.",
+      "A comment line starts with #. You need two separate lines.",
+      "Write one comment above the heading and one above the profile lines. Put words after each #."
+    ],
     success: "Your comments explain two parts of the program."
   },
   {
     title: "Add your personal touch",
-    objective: "Extend an output using print() separators.",
+    objective: "Add a favourite subject and a language list that uses sep.",
     instructions: [
-      "Add a Favourite subject: line with a value you choose.",
+      "Add a Favourite subject: line with a value.",
       "Print Languages I want to learn: on its own line.",
-      "On the next line, use print()'s sep argument to display at least three languages separated by commas."
+      "On the next line, print at least three languages as separate values with sep=\", \", for example print(\"Python\", \"Java\", \"C\", sep=\", \")."
     ],
-    expected: "Both custom details appear, followed by at least three comma-separated languages.",
-    hint: "The sep argument controls what print() places between multiple values.",
-    success: "Your profile includes custom details and a comma-separated language list."
+    expected: "The Console shows the Favourite subject: line, the exact Languages I want to learn: label, and a following line with at least three comma-separated languages.",
+    hints: [
+      "This step adds two things: a favourite subject and a language list.",
+      "Use sep to put a comma and a space between several values in one print() call.",
+      "Print the label by itself, then call print() with three quoted languages and sep=\", \"."
+    ],
+    success: "Your profile includes a favourite subject and a comma-separated language list."
   },
   {
     title: "Write a motivating close",
-    objective: "Choose a final message and keep the output in a readable order.",
+    objective: "End the program with an encouraging message.",
     instructions: [
-      "End with a short, encouraging message for another beginner.",
-      "Keep your earlier heading, details, goal, comments, and custom details.",
-      "Run the program to make sure the close appears after the profile."
+      "Add one final print() line with a short encouraging message for another beginner.",
+      "The message must be the last non-empty line of output.",
+      "End the message with ! or . and write at least 8 characters in total.",
+      "You can start with any words you like, for example Keep going! or You can learn this too!."
     ],
-    expected: "The output ends with an encouraging line.",
-    hint: "Try starting the sentence with “Keep”, “You can”, or “Every”.",
+    expected: "The last non-empty Console line is an encouraging sentence that ends with ! or . and has at least 8 characters.",
+    hints: [
+      "Your program needs one last spoken line after the profile.",
+      "Use print() and put the whole sentence in quotes.",
+      "Make it the final print() call. End the quoted sentence with ! or ."
+    ],
     success: "Your introduction ends with an encouraging message."
   },
   {
     title: "Polish and test the project",
-    objective: "Review syntax, order, and formatting in a complete program.",
+    objective: "Surround the heading with clear separators and recheck the whole program.",
     instructions: [
-      "Add two clear separator lines around your heading.",
-      "Run the complete introduction and fix any Python errors.",
-      "Check every earlier requirement; this final check runs them all again."
+      "Add one separator line directly above the MY INTRODUCTION line and one directly below it.",
+      "A separator is at least 8 characters long and uses only = or -, for example ====================.",
+      "Run the complete program and fix any Python errors.",
+      "Check Solution rechecks Steps 1 to 7."
     ],
-    expected: "The final output contains all required details and two readable separators.",
-    hint: "A separator can be made with repeated characters inside a printed string. Check quotes and parentheses on each line.",
+    expected: "The Console has a separator of at least 8 = or - characters directly above the heading and another directly below it.",
+    hints: [
+      "The heading needs a clear top and bottom border.",
+      "A separator is a printed string made only of = or - characters.",
+      "Use at least 8 characters. Put one separator print() immediately before the heading and one immediately after it."
+    ],
     success: "All project requirements pass. You built and tested the introduction yourself."
   }
 ];
@@ -267,60 +299,77 @@ function usesCommaSeparatorForLanguages(source, languageLine) {
   return false;
 }
 
+function isProjectSeparator(line) {
+  const trimmed = String(line || "").trim();
+  return trimmed.length >= 8 && /^[=-]+$/.test(trimmed);
+}
+
+function isProjectProfileLine(line) {
+  const trimmed = String(line || "").trim();
+  return /^(Name|Course|College|My Goal|Favourite subject|Languages I want to learn):/i.test(trimmed)
+    || /^MY INTRODUCTION/i.test(trimmed);
+}
+
 const PROJECT_REQUIREMENTS = [
   {
     test(source, lines) {
       return lines.some((line) => /MY INTRODUCTION/i.test(line));
     },
-    feedback: "Your output needs a heading containing “MY INTRODUCTION”. Add a print() statement for it."
+    feedback: "Step 1 needs a line of output containing MY INTRODUCTION. Add a print() statement for the heading."
   },
   {
     test(source, lines) {
       return ["Name", "Course", "College"].every((label) => hasField(lines, label));
     },
-    feedback: "Add non-empty Name:, Course:, and College: lines to your output."
+    feedback: "Step 2 needs three separate lines that start with the exact labels Name:, Course:, and College:, each followed by a value. Check the capital letters and put the colon immediately after the label."
   },
   {
     test(source, lines) {
       return hasField(lines, "My Goal");
     },
-    feedback: "Add a non-empty My Goal: line that describes a programming goal."
+    feedback: "Step 3 needs a line that starts with My Goal: and has a goal after the colon."
   },
   {
     test(source) {
       return nonEmptyComments(source).length >= 2;
     },
-    feedback: "Add at least two non-empty comments on separate lines, starting with #."
+    feedback: "Step 4 needs at least two separate comment lines. Each line must start with # and contain text. Comments at the end of a print() line do not count."
   },
   {
     test(source, lines) {
-      const languageLabel = lines.some((line) => line.trim() === "Languages I want to learn:");
-      const languageList = lines.find((line) => (
-        !line.startsWith("Languages I want to learn:")
-        && line.split(",").filter((language) => language.trim()).length >= 3
-      ));
-      return Boolean(languageList && usesCommaSeparatorForLanguages(source, languageList))
-        && hasField(lines, "Favourite subject")
-        && languageLabel;
+      const labelIndex = lines.findIndex((line) => line.trim() === "Languages I want to learn:");
+      if (labelIndex < 0) return false;
+      const languageLine = lines.slice(labelIndex + 1).find((line) => line.trim());
+      if (!languageLine) return false;
+      const languageCount = languageLine.split(",").filter((language) => language.trim()).length;
+      return languageCount >= 3
+        && usesCommaSeparatorForLanguages(source, languageLine)
+        && hasField(lines, "Favourite subject");
     },
-    feedback: "Add a Favourite subject: line and print at least three languages using sep=\", \"."
+    feedback: "Step 5 needs a non-empty Favourite subject: line, a line that is exactly Languages I want to learn:, and the next non-empty line must contain at least three languages separated by commas from one print(..., sep=\", \") call."
   },
   {
     test(source, lines) {
       const nonEmpty = lines.map((line) => line.trim()).filter(Boolean);
-      return /^(?:I am|You can|Keep|Every)\b.+!$/i.test(nonEmpty[nonEmpty.length - 1] || "");
+      const last = nonEmpty[nonEmpty.length - 1] || "";
+      return last.length >= 8
+        && /[.!]$/.test(last)
+        && last.split(/\s+/).filter(Boolean).length >= 2
+        && !isProjectProfileLine(last)
+        && !isProjectSeparator(last);
     },
-    feedback: "Finish with an encouraging message, such as a sentence beginning “Keep”, “You can”, or “Every”."
+    feedback: "Step 6 needs one final encouraging line after the profile. It must be the last non-empty line, contain at least 8 characters, and end with ! or . It cannot be a profile label or a separator."
   },
   {
     test(source, lines) {
-      const headingIndex = lines.findIndex((line) => line.includes("MY INTRODUCTION"));
-      if (headingIndex < 0) return false;
-      const isSeparator = (line) => /^[=-]{8,}$/.test(line.trim());
-      return lines.slice(0, headingIndex).some(isSeparator)
-        && lines.slice(headingIndex + 1).some(isSeparator);
+      const nonEmpty = lines.map((line) => line.trim()).filter(Boolean);
+      const headingIndex = nonEmpty.findIndex((line) => line.includes("MY INTRODUCTION"));
+      return headingIndex > 0
+        && headingIndex + 1 < nonEmpty.length
+        && isProjectSeparator(nonEmpty[headingIndex - 1])
+        && isProjectSeparator(nonEmpty[headingIndex + 1]);
     },
-    feedback: "Put a separator line of eight or more = or - characters before and after your MY INTRODUCTION heading."
+    feedback: "Step 7 needs a separator line of at least 8 = or - characters directly above the MY INTRODUCTION line and another directly below it. For example: ====================."
   }
 ];
 

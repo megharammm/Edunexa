@@ -1,6 +1,7 @@
 #![recursion_limit = "1024"]
 
 pub mod app;
+pub mod python_curriculum;
 
 #[cfg(feature = "hydrate")]
 fn process_auth_hash(window: &web_sys::Window) -> bool {

@@ -1,0 +1,212 @@
+import { choice, code, debug, read, summary } from "./helpers.mjs";
+
+export const lesson = {
+  moduleSortOrder: 3,
+  sortOrder: 1,
+  title: "Functions and Return Values",
+  minutes: 28,
+  objectives: [
+    "Define a function with def, a parameter list and an indented body, then call it with arguments.",
+    "Explain the difference between parameters and arguments and predict what a call prints.",
+    "Use return to send a value back to the caller and consume that value in an expression.",
+    "Recognise that a function without return produces None, and why printing inside is not returning."
+  ],
+  prerequisites: [
+    "Module 2: decisions with if/elif/else and loops with accumulators.",
+    "Module 1 Lesson 10: variables, assignment and indented blocks.",
+    "Module 1 Lesson 8: print() used to display computed values."
+  ],
+  steps: [
+    read("hook", "Write the recipe once, cook many times", `
+A cook who makes the same sauce for twenty dishes does not reinvent it twenty times. The recipe is written once - ingredients in, steps, sauce out - and each dish calls it with whatever is in the kitchen that day.
+
+Functions are recipes for code. You describe the work once under a name, list the inputs it needs (its **parameters**), and later **call** it whenever that work is required, giving fresh inputs (the **arguments**) each time. The same greeting function can greet Asha, then Ravi, then any name at all - the body is written once.
+
+This lesson teaches the anatomy of a function definition, how calls pass values in, and the crucial difference between printing a result inside a function and **returning** it to the caller.
+`),
+    read("define-call", "Defining and calling a function", `
+A function definition starts with \`def\`, the function name, a bracketed parameter list and a colon. The body is indented, exactly like the block under an \`if\`:
+
+\`\`\`python
+def greet(name):
+    print("Hello,", name)
+
+greet("Asha")
+greet("Ravi")
+\`\`\`
+
+Expected output:
+
+\`\`\`text
+Hello, Asha
+Hello, Ravi
+\`\`\`
+
+Terminology worth keeping straight: \`name\` in the definition is a **parameter** (a placeholder the function will receive). \`"Asha"\` and \`"Ravi"\` in the calls are **arguments** (the actual values supplied). When a call runs, Python jumps into the body with the parameter bound to the argument's value, executes the block, and then jumps back to the line after the call. Defining a function does not run its body - only a call does. A function with two parameters receives two arguments:
+
+\`\`\`python
+def add(a, b):
+    print(a + b)
+
+add(5, 7)
+\`\`\`
+
+This prints 12. The body is reusable because \`a\` and \`b\` are placeholders: \`add(10, 20)\` would print 30 without changing a single line of the definition.
+`),
+    read("return-value", "return sends a value back to the caller", `
+Printing inside a function shows a result to a human, but the caller gets nothing it can use. \`return\` is different: it hands a value back to the exact place that made the call, and the function ends at that point.
+
+\`\`\`python
+def double(value):
+    return value * 2
+
+result = double(4)
+print(result)
+print(double(4) + 1)
+\`\`\`
+
+Expected output:
+
+\`\`\`text
+8
+9
+\`\`\`
+
+Because the returned value lands in the caller's hands, it can be stored in a variable, printed, compared in a condition, or used in further arithmetic - \`double(4) + 1\` is 9. If a function reaches its end without a \`return\`, or executes a bare \`return\`, the caller receives \`None\`. That includes functions that only print: their caller gets None even though text appeared on the screen, which is why \`print(add(5, 7))\` can surprise beginners with extra output and a printed \`None\`.
+`),
+    choice("check-def", "Knowledge check: a valid definition", {
+      prompt: "Which definition correctly defines a function named shout that takes one parameter word?",
+      options: [
+        { value: "defcolon", label: "def shout(word): with an indented body below", feedback: "Correct. def, the name, the parameter in brackets and a colon introduce the definition; the body is indented below." },
+        { value: "defnocolon", label: "def shout(word) with an indented body below, no colon", feedback: "The heading must end with a colon. Without it Python cannot tell where the heading ends and the body begins." },
+        { value: "funcword", label: "func shout(word): with an indented body below", feedback: "func is not a Python keyword. Function definitions begin with the keyword def, followed by the name." },
+        { value: "callfirst", label: "shout(word): with an indented body below", feedback: "Starting with the name alone is a call shape, not a definition. Definitions need the def keyword before the name." }
+      ],
+      correct: "defcolon",
+      explanation: "def name(parameters): introduces the function, and its body follows indented. The colon and the def keyword are both required."
+    }),
+    choice("predict-return", "Predict: using a returned value", {
+      prompt: "What does this program print? def triple(value): return value * 3, then print(triple(3) + 1).",
+      options: [
+        { value: "10", label: "10", feedback: "Correct. triple(3) returns 9, and 9 + 1 is 10, which the outer print() shows." },
+        { value: "4", label: "4", feedback: "That treats the return as 3, but triple multiplies by 3, so it returns 9 before the + 1 happens." },
+        { value: "9", label: "9", feedback: "9 is the returned value before the caller adds 1. The printed result includes that final + 1." },
+        { value: "none", label: "None", feedback: "The function has an explicit return, so the caller receives 9, not None. None appears only when return never supplies a value." }
+      ],
+      correct: "10",
+      explanation: "triple(3) returns 9 to the caller. The caller computes 9 + 1 and prints 10."
+    }),
+    code("guided-function", "Guided coding: a function that returns an area", {
+      prompt: "Define a function area_of_square(side) that returns side * side, then print the result of calling it with 5.",
+      instructions: [
+        "Write the heading def area_of_square(side): and indent the body.",
+        "Return side * side from the body instead of printing it there.",
+        "Call the function with 5 inside a print() at the outer level."
+      ],
+      starterCode: "# Define area_of_square, then print the area for side 5\n",
+      expectedOutput: "25",
+      expectedBehaviour: "The console shows 25.",
+      check: {
+        exactOutput: "25",
+        sourceRequires: [
+          { pattern: /\bdef\s+area_of_square\s*\(/, message: "Define the function with def area_of_square(side):." },
+          { pattern: /\breturn\b/, message: "Use return to hand the computed area back to the caller." }
+        ],
+        failure: "The console should show 25. Define the function, return the multiplication, and print the call result with 5."
+      },
+      explanation: "area_of_square(5) computes 5 * 5 and returns 25. The outer print() displays that returned value.",
+      hints: [
+        "The definition heading is def area_of_square(side): with the body indented.",
+        "The body should return side * side, not print it.",
+        "Print the call itself: print(area_of_square(5))."
+      ],
+      solution: {
+        code: "def area_of_square(side):\n    return side * side\n\nprint(area_of_square(5))",
+        explanation: "The function returns 25 for side 5, and the caller prints that returned value."
+      }
+    }),
+    debug("debug-return", "Debug: the caller receives None", {
+      prompt: "The program should print only 12, but it prints 12 and then None. The calculation itself is correct - the problem is how the result leaves the function.",
+      instructions: [
+        "Run the starter and note the two output lines and which line each came from.",
+        "Ask what value the caller receives from a function that only prints.",
+        "Change the body so the sum is returned instead of printed, keeping the outer print()."
+      ],
+      starterCode: "def add(a, b):\n    print(a + b)\n\nprint(add(5, 7))\n",
+      expectedOutput: "12",
+      expectedBehaviour: "The console shows only 12, with no None line.",
+      check: {
+        exactOutput: "12",
+        sourceRequires: [
+          { pattern: /\breturn\s+a\s*\+\s*b/, message: "Return a + b from the function so the caller receives the sum." }
+        ],
+        failure: "The console should show only 12. The function must return the sum; the outer print() already displays it."
+      },
+      explanation: "Printing inside the function shows 12 but hands None to the caller, which the outer print() then displays. Returning a + b fixes both lines.",
+      hints: [
+        "The first 12 comes from inside the function; the None comes from the caller's print().",
+        "A function that never returns an explicit value gives its caller None.",
+        "Replace the inner print(a + b) with return a + b."
+      ],
+      solution: {
+        code: "def add(a, b):\n    return a + b\n\nprint(add(5, 7))",
+        explanation: "The function returns 12 to the caller. The single outer print() displays it once, with no extra None."
+      }
+    }),
+    code("independent-function", "Independent practice: a grade label function", {
+      prompt: "Define grade_label(score) so it returns Excellent at 90 or above, Pass at 60 or above and Retry below 60, using return in each branch. Then print grade_label(82).",
+      instructions: [
+        "Define the function with one parameter, score.",
+        "Use if/elif/else inside the body, returning the label text in each branch.",
+        "Call grade_label(82) inside an outer print() and check the single output line."
+      ],
+      starterCode: "# Define grade_label(score), then print grade_label(82)\n",
+      expectedOutput: "Pass",
+      expectedBehaviour: "The console shows Pass.",
+      check: {
+        exactOutput: "Pass",
+        sourceRequires: [
+          { pattern: /\bdef\s+grade_label\s*\(/, message: "Define grade_label with def and one score parameter." },
+          { pattern: /\breturn\b/, message: "Return the label from each branch instead of printing inside the function." },
+          { pattern: /\bif\b/, message: "Test the score thresholds inside the function body." }
+        ],
+        failure: "The console should show Pass. Return each label from its branch, then print the call with 82."
+      },
+      explanation: "grade_label(82) takes the >= 60 branch and returns Pass. The caller prints that returned label.",
+      hints: [
+        "Each branch ends with return followed by its label string.",
+        "Test 90 first, then 60, matching the if/elif/else order from Module 2.",
+        "The outer level prints grade_label(82); the function itself prints nothing."
+      ],
+      solution: {
+        code: "def grade_label(score):\n    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\nprint(grade_label(82))",
+        explanation: "82 reaches the second branch and returns Pass. The caller prints the returned value."
+      }
+    }),
+    summary("recap", "Common mistakes and lesson summary", "Review the mistakes below before the final check. The return-versus-print distinction causes most early function confusion, so reread it if your caller ever printed None."),
+    choice("review", "Lesson review", {
+      prompt: "What is the essential difference between print() inside a function and return inside a function?",
+      options: [
+        { value: "showsends", label: "print shows text to the user; return sends a usable value back to the caller", feedback: "Correct. Printing displays, returning hands over. Only a returned value can be stored, compared or reused." },
+        { value: "same", label: "They are interchangeable ways to show the same result", feedback: "They are not interchangeable: a caller receiving a printing function gets None, while return gives it the actual value." },
+        { value: "returnshows", label: "return displays faster than print", feedback: "return displays nothing by itself. It passes a value to the caller, whose code decides what to do with it." },
+        { value: "printreturns", label: "print returns the value and return only displays it", feedback: "That reverses the roles. print displays; return is the mechanism that sends a value back to the caller." }
+      ],
+      correct: "showsends",
+      explanation: "print is for the human watching the screen. return is for the calling code, which receives a value it can work with."
+    })
+  ],
+  commonMistakes: [
+    { mistake: "Expecting a definition to run its body automatically.", fix: "A def only creates the function. The body runs when the function is called with matching arguments." },
+    { mistake: "Printing inside the function and also printing the call, producing a stray None.", fix: "Decide who owns the output: return the value and let the caller print it, exactly once." },
+    { mistake: "Forgetting that return ends the function immediately.", fix: "Code after a return on the same path never runs. That is useful for early decisions, but keep returns deliberate." },
+    { mistake: "Calling with the wrong number of arguments.", fix: "Count parameters in the definition and arguments in the call. They must match, or Python reports a TypeError." }
+  ],
+  summary: [
+    "def name(parameters): defines a reusable block; the body is indented and runs only when called.",
+    "Parameters are placeholders in the definition; arguments are the actual values supplied at a call.",
+    "return hands a value back to the caller, where it can be stored, printed or computed with.",
+    "A function with no return gives its caller None, even if it printed something.",
+    "Well-factored functions return values; the caller decides how to display them."
+  ]
+};

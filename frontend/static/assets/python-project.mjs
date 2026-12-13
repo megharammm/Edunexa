@@ -104,6 +104,14 @@ export function mountPythonProject({
     element("p", "python-project-course-title", courseTitle || "Python Beginner")
   );
   const projectHeading = element("h1", "python-project-heading", "Personal Introduction Generator");
+  const overview = element("section", "python-project-overview");
+  overview.append(
+    element("h2", "python-project-overview-title", "What you are building"),
+    element("p", "python-project-brief-copy", FINAL_PROJECT_BRIEF.objective),
+    element("p", "python-project-brief-copy", FINAL_PROJECT_BRIEF.scenario),
+    element("h3", "python-project-section-title", "Sample output (example, not code)"),
+    element("pre", "python-project-sample-output", FINAL_PROJECT_BRIEF.sampleOutput)
+  );
   const stepCount = element("p", "python-project-step-count");
   const progressTrack = element("div", "python-project-progress-track");
   progressTrack.setAttribute("role", "progressbar");
@@ -112,7 +120,7 @@ export function mountPythonProject({
   progressTrack.setAttribute("aria-valuemax", String(PROJECT_STEPS.length));
   const progressBar = element("span", "python-project-progress-bar");
   progressTrack.append(progressBar);
-  const stepList = element("nav", "python-project-step-list");
+  const stepList = element("nav", "python-project-steps-top");
   stepList.setAttribute("aria-label", "Project steps");
   const stepHeading = element("h2", "python-project-step-title");
   const objective = element("p", "python-project-objective");
@@ -120,18 +128,20 @@ export function mountPythonProject({
   const instructions = document.createElement("ol");
   instructions.className = "python-project-instructions-list";
   const expected = element("p", "python-project-expected");
-  const hintButton = button("Show hint", "hint", "python-project-hint-button");
+  const hintButton = button("Show hint 1 of 3", "hint", "python-project-hint-button");
   hintButton.setAttribute("aria-expanded", "false");
-  const hint = element("p", "python-project-hint");
-  hint.hidden = true;
+  const hintCopy = element("p", "python-project-hint-copy", "Try the step first. Show one hint at a time when you need help.");
+  const hintList = element("ol", "python-project-hint-list");
+  hintList.hidden = true;
+  const hints = element("div", "python-project-hints");
+  hints.append(hintCopy, hintList, hintButton);
+  let hintRevealed = 0;
 
   const brief = document.createElement("details");
   brief.className = "python-project-brief";
   const briefSummary = document.createElement("summary");
-  briefSummary.textContent = "Project brief and grading rubric";
-  brief.append(briefSummary, element("p", "python-project-brief-copy", FINAL_PROJECT_BRIEF.objective));
-  const briefScenario = element("p", "python-project-brief-copy", FINAL_PROJECT_BRIEF.scenario);
-  brief.append(briefScenario);
+  briefSummary.textContent = "Project requirements and self-review checklist";
+  brief.append(briefSummary);
   brief.append(element("h3", "python-project-section-title", "Requirements"));
   const requirementsList = document.createElement("ol");
   requirementsList.className = "python-project-brief-list";
@@ -139,25 +149,13 @@ export function mountPythonProject({
     requirementsList.append(element("li", "", requirement));
   }
   brief.append(requirementsList);
-  brief.append(element("h3", "python-project-section-title", "Grading rubric — 100 points"));
-  const rubric = document.createElement("table");
-  rubric.className = "python-project-rubric";
-  const rubricHead = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  headRow.append(element("th", "", "Assessment area"), element("th", "", "Points"));
-  rubricHead.append(headRow);
-  const rubricBody = document.createElement("tbody");
-  for (const row of FINAL_PROJECT_BRIEF.rubric) {
-    const tr = document.createElement("tr");
-    tr.append(element("td", "", row.area), element("td", "", String(row.points)));
-    rubricBody.append(tr);
+  brief.append(element("h3", "python-project-section-title", "Self-review checklist (not automatically graded)"));
+  const selfReview = document.createElement("ul");
+  selfReview.className = "python-project-brief-list";
+  for (const item of FINAL_PROJECT_BRIEF.selfReview) {
+    selfReview.append(element("li", "", item));
   }
-  const totalRow = document.createElement("tr");
-  totalRow.className = "python-project-rubric-total";
-  totalRow.append(element("td", "", "Total"), element("td", "", "100"));
-  rubricBody.append(totalRow);
-  rubric.append(rubricHead, rubricBody);
-  brief.append(rubric, element("p", "python-project-brief-note", FINAL_PROJECT_BRIEF.noSolutionNote));
+  brief.append(selfReview, element("p", "python-project-brief-note", FINAL_PROJECT_BRIEF.noSolutionNote));
   const feedback = element("p", "python-project-feedback");
   feedback.setAttribute("role", "status");
   feedback.setAttribute("aria-live", "polite");
@@ -172,17 +170,16 @@ export function mountPythonProject({
   instructionPane.append(
     instructionHeader,
     projectHeading,
+    overview,
     stepCount,
     progressTrack,
-    stepList,
+    brief,
     stepHeading,
     objective,
     taskLabel,
     instructions,
     expected,
-    brief,
-    hintButton,
-    hint,
+    hints,
     feedback,
     storageNotice,
     resetSavedProgress,
@@ -215,7 +212,7 @@ export function mountPythonProject({
   consoleError.setAttribute("role", "alert");
   consolePanel.append(consoleHeader, consoleOutput, consoleError);
   editorPane.append(editorHeader, editorActions, editor, consolePanel);
-  root.append(instructionPane, editorPane);
+  root.append(stepList, instructionPane, editorPane);
 
   function storeProgress() {
     progress.activeStep = currentStep;
@@ -248,7 +245,7 @@ export function mountPythonProject({
       const stepButton = button(
         `${completed ? "✓" : index + 1}  ${step.title}`,
         "select-step",
-        "python-project-step-button"
+        "python-project-step-button top"
       );
       stepButton.dataset.stepIndex = String(index);
       stepButton.disabled = index > progress.completedCode.length || busy;
@@ -272,9 +269,12 @@ export function mountPythonProject({
     objective.textContent = step.objective;
     instructions.replaceChildren(...step.instructions.map((text) => element("li", "", text)));
     expected.textContent = `Expected behaviour: ${step.expected}`;
-    hint.textContent = step.hint;
-    hint.hidden = true;
-    hintButton.textContent = "Show hint";
+    hintRevealed = 0;
+    hintList.replaceChildren();
+    hintList.hidden = true;
+    hintCopy.hidden = false;
+    hintButton.hidden = false;
+    hintButton.textContent = "Show hint 1 of 3";
     hintButton.setAttribute("aria-expanded", "false");
     storageNotice.textContent = storageMessage;
     storageNotice.hidden = !storageMessage;
@@ -341,7 +341,7 @@ export function mountPythonProject({
 
       if (storeProgress()) {
         setFeedback(
-          "All project steps passed. You completed the Final Project. Its checkpoints are saved in this browser.",
+          "All project steps passed. You completed the Final Project. Its checkpoints are saved in this browser only; this does not change your course progress.",
           "success"
         );
       } else {
@@ -448,9 +448,17 @@ export function mountPythonProject({
       runner.cancel();
       onExit();
     } else if (action === "hint") {
-      hint.hidden = !hint.hidden;
-      hintButton.textContent = hint.hidden ? "Show hint" : "Hide hint";
-      hintButton.setAttribute("aria-expanded", String(!hint.hidden));
+      const step = PROJECT_STEPS[currentStep];
+      if (hintRevealed < step.hints.length) {
+        hintList.append(element("li", "", step.hints[hintRevealed]));
+        hintRevealed += 1;
+      }
+      hintList.hidden = hintRevealed === 0;
+      hintCopy.hidden = hintRevealed > 0;
+      const allShown = hintRevealed >= step.hints.length;
+      hintButton.hidden = allShown;
+      hintButton.textContent = allShown ? "" : `Show hint ${hintRevealed + 1} of ${step.hints.length}`;
+      hintButton.setAttribute("aria-expanded", String(hintRevealed > 0));
     } else if (action === "previous") {
       selectStep(currentStep - 1);
     } else if (action === "next") {
@@ -498,7 +506,7 @@ export function mountPythonProject({
   storeProgress();
   if (progress.completedCode.length === PROJECT_STEPS.length) {
     setFeedback(
-      "All seven steps are complete. This project's completion and checkpoints are saved in this browser.",
+      "All seven steps are complete. This project's completion and checkpoints are saved in this browser only; this does not change your course progress.",
       "success"
     );
   }

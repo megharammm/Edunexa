@@ -75,7 +75,7 @@ test("project checks enforce each cumulative requirement", () => {
   );
   assert.match(
     validateProjectStep(4, source.replace('sep=", "', 'end=""'), output).feedback,
-    /using sep/
+    /sep=/
   );
   assert.match(
     validateProjectStep(
@@ -86,7 +86,7 @@ test("project checks enforce each cumulative requirement", () => {
       ),
       output
     ).feedback,
-    /using sep/
+    /sep=/
   );
   assert.match(
     validateProjectStep(4, source, output.replace("Python, Java, C", "Python,,")).feedback,
@@ -96,6 +96,135 @@ test("project checks enforce each cumulative requirement", () => {
     validateProjectStep(6, source, output.replace("Name: A Student", "Missing")).feedback,
     /Name:, Course:, and College:/
   );
+});
+
+test("project step five ignores comma-heavy earlier lines", () => {
+  const source = [
+    "# Explain the program",
+    "# Group the profile details",
+    'print("====================")',
+    'print("MY INTRODUCTION")',
+    'print("--------------------")',
+    'print("Name: A Student")',
+    'print("Course: Python")',
+    'print("College: Green Valley College, Main Campus, Block C")',
+    'print("My Goal: Learn Python, build projects, and help others")',
+    'print("Favourite subject: Science")',
+    'print("Languages I want to learn:")',
+    'print("Python", "Java", "C", sep=", ")',
+    'print("Keep learning!")'
+  ].join("\n");
+  const output = [
+    "====================",
+    "MY INTRODUCTION",
+    "--------------------",
+    "Name: A Student",
+    "Course: Python",
+    "College: Green Valley College, Main Campus, Block C",
+    "My Goal: Learn Python, build projects, and help others",
+    "Favourite subject: Science",
+    "Languages I want to learn:",
+    "Python, Java, C",
+    "Keep learning!"
+  ].join("\n");
+
+  assert.equal(validateProjectStep(4, source, output).passed, true);
+  const wrongOrder = output.replace(
+    "Languages I want to learn:\nPython, Java, C",
+    "Languages I want to learn:\nExtra line\nPython, Java, C"
+  );
+  assert.equal(validateProjectStep(4, source, wrongOrder).passed, false);
+});
+
+test("project field labels are exact and beginner-friendly", () => {
+  const source = 'print("MY INTRODUCTION")\nprint("Name: A")\nprint("Course: B")\nprint("College: C")';
+  assert.equal(validateProjectStep(1, source, "MY INTRODUCTION\nName: A\nCourse: B\nCollege: C").passed, true);
+  assert.equal(
+    validateProjectStep(1, source, "MY INTRODUCTION\nname: A\nCourse: B\nCollege: C").passed,
+    false
+  );
+  assert.equal(
+    validateProjectStep(1, source, "MY INTRODUCTION\nName : A\nCourse: B\nCollege: C").passed,
+    false
+  );
+});
+
+test("project closing message accepts any reasonable encouraging sentence", () => {
+  const source = [
+    "# Comment one",
+    "# Comment two",
+    'print("MY INTRODUCTION")',
+    'print("Name: A Student")',
+    'print("Course: Python")',
+    'print("College: EduNexa")',
+    'print("My Goal: Build useful programs")',
+    'print("Favourite subject: Science")',
+    'print("Languages I want to learn:")',
+    'print("Python", "Java", "C", sep=", ")',
+    'print("Great work, keep learning!")'
+  ].join("\n");
+  const output = [
+    "MY INTRODUCTION",
+    "Name: A Student",
+    "Course: Python",
+    "College: EduNexa",
+    "My Goal: Build useful programs",
+    "Favourite subject: Science",
+    "Languages I want to learn:",
+    "Python, Java, C",
+    "Great work, keep learning!"
+  ].join("\n");
+
+  assert.equal(validateProjectStep(5, source, output).passed, true);
+  assert.equal(validateProjectStep(5, source, output.replace(/!$/, "")).passed, false);
+  assert.equal(
+    validateProjectStep(5, source, output.replace("Great work, keep learning!", "My Goal: Learn Python.")).passed,
+    false
+  );
+});
+
+test("project separators must sit directly around the heading and use = or -", () => {
+  const source = [
+    "# Comment one",
+    "# Comment two",
+    'print("MY INTRODUCTION")',
+    'print("Name: A Student")',
+    'print("Course: Python")',
+    'print("College: EduNexa")',
+    'print("My Goal: Build useful programs")',
+    'print("Favourite subject: Science")',
+    'print("Languages I want to learn:")',
+    'print("Python", "Java", "C", sep=", ")',
+    'print("Keep learning!")'
+  ].join("\n");
+  const rest = [
+    "Name: A Student",
+    "Course: Python",
+    "College: EduNexa",
+    "My Goal: Build useful programs",
+    "Favourite subject: Science",
+    "Languages I want to learn:",
+    "Python, Java, C",
+    "Keep learning!"
+  ];
+  const valid = ["====================", "MY INTRODUCTION", "--------------------", ...rest].join("\n");
+  assert.equal(validateProjectStep(6, source, valid).passed, true);
+
+  const movedBottom = ["====================", "MY INTRODUCTION", ...rest, "--------------------"].join("\n");
+  assert.equal(validateProjectStep(6, source, movedBottom).passed, false);
+
+  const stars = valid.replace("--------------------", "********************");
+  assert.equal(validateProjectStep(6, source, stars).passed, false);
+
+  const tooShort = valid.replace("--------------------", "-------");
+  assert.equal(validateProjectStep(6, source, tooShort).passed, false);
+});
+
+test("every project step has three progressive hints", () => {
+  for (const step of PROJECT_STEPS) {
+    assert.equal(step.hints.length, 3, step.title);
+    assert.equal(new Set(step.hints).size, 3, step.title);
+  }
 });
 
 test("project closing message must be the final line", () => {
@@ -126,7 +255,7 @@ test("project closing message must be the final line", () => {
   assert.equal(validateProjectStep(5, source, closingLast).passed, true);
   const closingMid = closingLast.replace("Name: A Student\n", "You can learn this too!\nName: A Student\n").replace(/You can learn this too!\nName: A Student\n([\s\S]*?)You can learn this too!$/, "You can learn this too!\nName: A Student\n$1");
   assert.equal(validateProjectStep(5, source, closingMid).passed, false);
-  assert.match(validateProjectStep(5, source, closingMid).feedback, /Finish with an encouraging/);
+  assert.match(validateProjectStep(5, source, closingMid).feedback, /final encouraging line/);
 });
 
 test("project separators must surround the heading", () => {
@@ -275,8 +404,9 @@ test("the actual Lesson 10 curriculum keeps its revision and hides the embedded 
     /## Guided milestones|## Assessment rubric|personal_introduction\.py|Project rubric reviewed|Final code tested successfully/
   );
   assert.match(originalContent, /# Final Project -- Personal Introduction Generator/);
-  assert.match(originalContent, /## Assessment rubric/);
-  assert.doesNotMatch(originalContent, /Complete sample solution|Ananya/);
+  assert.match(originalContent, /## Self-review checklist -- not automatically graded/);
+  assert.match(originalContent, /## Sample output/);
+  assert.doesNotMatch(originalContent, /Assessment rubric|Grading rubric|Complete sample solution|Ananya/);
 });
 
 test("the separate project entry resolves to the existing Lesson 10 without adding a lesson", () => {

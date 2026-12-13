@@ -2,6 +2,10 @@
 
 The hosted project already has `migrations/20261210184300_edunexa_learning_platform.sql` applied. Do not rerun or recreate that migration to add course content. It does not alter the existing `student_profiles` table, policies, or signup trigger.
 
+## Repair `lesson_progress` permissions (if mark-complete fails)
+
+If marking a lesson complete fails with `403 permission denied for table lesson_progress`, do not rerun the original migration above. Run `migrations/20261213091657_repair_lesson_progress_permissions.sql` instead: open the project in the Supabase dashboard, open **SQL Editor**, create a new query, paste the whole file, and run it. The file header lists the read-only verification queries to run before and after (policies on `lesson_progress` and its supporting tables, plus a PUBLIC-privilege check), the two deliberate deviations from the original migration, and the rollback procedure. It is idempotent and re-applies only that table's RLS policies and grants.
+
 ## Add the initial course catalog
 
 1. Open the existing Supabase project `yloagrmcpgpaxeohinzh` in the Supabase dashboard.

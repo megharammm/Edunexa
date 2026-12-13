@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "edunexa"
 version = "0.1.0"
 edition = "2021"
@@ -16,7 +16,8 @@ leptos_meta = { version = "0.8.0" }
 tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "time"], optional = true }
 tower-http = { version = "0.6", features = ["fs"], optional = true }
 wasm-bindgen = { version = "0.2.106", optional = true }
-web-sys = { version = "0.3", features = ["Window", "CustomEvent", "PointerEvent", "MouseEvent", "IntersectionObserver", "IntersectionObserverInit", "HtmlTextAreaElement", "HtmlFormElement", "HtmlDialogElement", "SelectionMode", "EventInit", "CssStyleDeclaration", "DomRect", "NodeList", "MediaQueryList", "HtmlDocument", "Location"], optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", features = ["Window", "CustomEvent", "PointerEvent", "MouseEvent", "IntersectionObserver", "IntersectionObserverInit", "HtmlTextAreaElement", "HtmlFormElement", "HtmlDialogElement", "SelectionMode", "EventInit", "CssStyleDeclaration", "DomRect", "NodeList", "MediaQueryList", "HtmlDocument", "Location", "Storage", "RequestInit", "Headers", "Response"], optional = true }
 js-sys = { version = "0.3", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
 serde = { version = "1", features = ["derive"] }
@@ -30,6 +31,7 @@ hydrate = [
     "leptos/hydrate",
     "dep:console_error_panic_hook",
     "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
     "dep:web-sys",
     "dep:js-sys",
 ]
