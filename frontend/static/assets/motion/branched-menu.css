@@ -1,0 +1,127 @@
+/* BranchedMenu port (React Bits JS-CSS variant) for the course outline.
+   Essence preserved: trunk line on the left, curved branches per lesson,
+   an accent "reach" line that draws itself to the active lesson, and a
+   marker that glides along the trunk to the active section head.
+   Colors map to EduNexa tokens (line / mist / pure-white). */
+.course-learning-modules.branched-menu {
+  --bm-line: var(--line);
+  --bm-accent: var(--color-mist);
+  --bm-ink: var(--color-pure-white);
+  --bm-muted: var(--color-ash);
+  --bm-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  position: relative;
+  padding-left: 14px;
+}
+
+.course-learning-modules.branched-menu::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: linear-gradient(to bottom, var(--bm-line) 0%, var(--bm-line) 55%, transparent 100%);
+}
+
+.branched-menu__marker {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  z-index: 1;
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--bm-accent);
+  opacity: 0;
+  transition:
+    top 220ms var(--bm-ease-out),
+    opacity 150ms ease;
+}
+
+.branched-menu__marker[data-on] {
+  opacity: 1;
+}
+
+/* Section heads (module summaries) brighten when open or hovered. */
+.course-learning-modules.branched-menu .course-learning-module > summary {
+  color: var(--bm-muted);
+  transition: color 200ms ease;
+}
+
+.course-learning-modules.branched-menu .course-learning-module[open] > summary {
+  color: var(--bm-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .course-learning-modules.branched-menu .course-learning-module > summary:hover {
+    color: var(--bm-ink);
+  }
+}
+
+/* Lesson tree inside each module. */
+.course-learning-modules.branched-menu .course-learning-lessons {
+  position: relative;
+  padding-top: 6px;
+}
+
+.branched-menu__lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.course-learning-modules.branched-menu .course-learning-module[open] .branched-menu__lines {
+  opacity: 1;
+  transition: opacity 250ms ease 100ms;
+}
+
+.branched-menu__base,
+.branched-menu__reach {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.branched-menu__base {
+  stroke: var(--bm-line);
+}
+
+.branched-menu__reach {
+  stroke: var(--bm-accent);
+  transition: stroke-dashoffset 400ms var(--bm-ease-out);
+}
+
+/* Indent lesson rows so branches land just before the indicator pill. */
+.course-learning-modules.branched-menu .course-learning-lesson {
+  padding-left: 40px;
+}
+
+.course-learning-modules.branched-menu .course-learning-lesson.active .course-learning-lesson-title {
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .branched-menu__marker {
+    transition: opacity 150ms ease;
+  }
+
+  .branched-menu__lines,
+  .course-learning-modules.branched-menu .course-learning-module[open] .branched-menu__lines {
+    transition: none;
+  }
+
+  .branched-menu__reach {
+    transition: none;
+  }
+
+  .course-learning-modules.branched-menu .course-learning-module > summary {
+    transition: none;
+  }
+}

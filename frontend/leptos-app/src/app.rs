@@ -3390,7 +3390,7 @@ fn build_lesson_dialog(
             <aside class="course-learning-sidebar" id="courseLearningSidebar">
                 <p class="course-learning-sidebar-label">"COURSE OUTLINE"</p>
                 {progress_widget(completed_count, total_lessons, "Course progress", "course-learning-sidebar-progress")}
-                <nav class="course-learning-modules" aria-label="Course modules and lessons">
+                <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons">
                     {module_views}
                 </nav>
             </aside>
@@ -4900,6 +4900,8 @@ fn CoursesPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-courses.css" />
         <Stylesheet href="/assets/dashboard-courses.css" />
+        <Stylesheet href="/assets/motion/branched-menu.css" />
+        <script src="/assets/motion/branched-menu.js" defer=true></script>
         <div class="dash-layout">
             <Sidebar active="courses" />
             <div class="main">
