@@ -8,6 +8,7 @@ Read docs/senior_engineer.md before implementing: investigate first, then produc
 - Design reference: frontend/static/pages/*.html (must stay pixel-identical during migration).
 
 ## Rules
+- COURSE CONTENT IS READ-ONLY for agents: never create, edit, delete, or "fix" course/lesson content — lesson markdown, practice prompts, hints, options, answers, explanations, starter code, expected outputs, pass criteria, curriculum files (frontend/static/assets/python-curriculum/**), or Supabase content rows — even if the content looks wrong, duplicated, or impossible to pass. Report content problems to the user instead of changing them; content is owned by the user and their content contributor. If a code fix would alter pass criteria or taught content, stop and ask first.
 - ssr and hydrate features are mutually exclusive; never run --all-features.
 - Server-only crates (sqlx, axum, tokio, argon2) must never enter the wasm build.
 - Ports: app 3000, live reload 3001, legacy static reference 3100, Postgres 5432.
