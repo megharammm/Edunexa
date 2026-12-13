@@ -138,7 +138,7 @@ async fn main() {
                 .await;
         }
         let mut response = axum::response::Response::builder()
-            .status(axum::http::StatusCode::TEMPORARY_REDIRECT)
+            .status(axum::http::StatusCode::SEE_OTHER)
             .header(axum::http::header::LOCATION, "/login")
             .header(axum::http::header::SET_COOKIE, &clear_cookie)
             .body(axum::body::Body::empty())
@@ -155,10 +155,7 @@ async fn main() {
     async fn enroll_handler(
         req: axum::http::Request<axum::body::Body>,
     ) -> axum::response::Response {
-        use axum::response::IntoResponse;
-        let redirect = |location: &str| {
-            axum::response::Redirect::temporary(location).into_response()
-        };
+        let redirect = |location: &str| redirect_to(location);
         let Some((token, sub, _name)) = session_from_headers(req.headers()) else {
             return redirect("/login");
         };
@@ -296,7 +293,9 @@ async fn main() {
 
     fn redirect_to(location: &str) -> axum::response::Response {
         use axum::response::IntoResponse;
-        axum::response::Redirect::temporary(location).into_response()
+        // 303 (not 307) so POST handlers land back on a GET page instead of
+        // re-POSTing to a GET-only route and hitting a 405 error page.
+        (axum::http::StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, location)]).into_response()
     }
 
     async fn complete_lesson_handler(
@@ -304,6 +303,13 @@ async fn main() {
         course_slug: &str,
         lesson_slug: &str,
     ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        let wants_json_header = req
+            .headers()
+            .get(axum::http::header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.contains("application/json"))
+            .unwrap_or(false);
         let lesson_url = format!("/courses/{course_slug}/{lesson_slug}");
         let Some((token, sub, _)) = session_from_headers(req.headers()) else {
             return redirect_to("/login");
@@ -313,6 +319,12 @@ async fn main() {
         else {
             return redirect_to("/courses");
         };
+        let bytes = axum::body::to_bytes(req.into_body(), 65536)
+            .await
+            .unwrap_or_default();
+        let form = parse_form(&String::from_utf8_lossy(&bytes));
+        let wants_json = wants_json_header
+            || form.get("format").map(|v| v == "json").unwrap_or(false);
         let saved = reqwest::Client::new()
             .post(format!(
                 "{SUPABASE_URL}/rest/v1/lesson_progress?on_conflict=student_id,lesson_id"
@@ -327,9 +339,24 @@ async fn main() {
             }))
             .send()
             .await;
+        // AJAX path (course-lesson-nav.js): report inline so marking a
+        // lesson complete does not reload the page. Regular form posts keep
+        // the redirect flow below.
         match saved {
-            Ok(response) if response.status().is_success() => redirect_to(&lesson_url),
-            _ => redirect_to(&format!("{lesson_url}?complete_error=1")),
+            Ok(response) if response.status().is_success() => {
+                if wants_json {
+                    axum::Json(serde_json::json!({ "ok": true })).into_response()
+                } else {
+                    redirect_to(&lesson_url)
+                }
+            }
+            _ => {
+                if wants_json {
+                    axum::Json(serde_json::json!({ "ok": false })).into_response()
+                } else {
+                    redirect_to(&format!("{lesson_url}?complete_error=1"))
+                }
+            }
         }
     }
 
@@ -338,7 +365,14 @@ async fn main() {
         course_slug: &str,
         lesson_slug: &str,
     ) -> axum::response::Response {
+        use axum::response::IntoResponse;
         use base64::Engine;
+        let wants_json = req
+            .headers()
+            .get(axum::http::header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.contains("application/json"))
+            .unwrap_or(false);
         let lesson_url = format!("/courses/{course_slug}/{lesson_slug}");
         let Some((_token, _sub, _)) = session_from_headers(req.headers()) else {
             return redirect_to("/login");
@@ -352,6 +386,7 @@ async fn main() {
         let action = get("action");
         let source = get("source");
         let answer = get("answer");
+        let wants_json = wants_json || get("format") == "json";
         if action == "reset" {
             return redirect_to(&lesson_url);
         }
@@ -389,6 +424,12 @@ async fn main() {
             "s": source, "a": answer, "o": output, "e": error,
             "f": feedback, "p": passed, "c": checked
         });
+        // AJAX path (python-practice-ajax.js): return the result inline so
+        // checking an answer does not reload the whole lesson page. Regular
+        // form posts keep the redirect-with-pstate flow below.
+        if wants_json {
+            return axum::Json(state).into_response();
+        }
         let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(state.to_string().as_bytes());
         redirect_to(&format!("{lesson_url}?pstate={encoded}"))
@@ -604,8 +645,7 @@ async fn main() {
         target: &str,
         session_json: &str,
     ) -> axum::response::Response {
-        use axum::response::IntoResponse;
-        let mut response = axum::response::Redirect::temporary(target).into_response();
+        let mut response = redirect_to(target);
         append_session_cookies(response.headers_mut(), session_json);
         response
     }
@@ -1393,26 +1433,61 @@ async fn main() {
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
             .as_secs() as i64;
-        if expires_at > now {
+        // Refresh slightly before expiry so handlers never see a dead token.
+        if expires_at > now + 300 {
             return None;
         }
         let refresh_token = session.get("refresh_token")?.as_str()?.to_string();
         if refresh_token.is_empty() {
             return None;
         }
-        let resp = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
-            .json(&serde_json::json!({ "refresh_token": refresh_token }))
-            .send()
-            .await
-            .ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        let value = resp.json::<serde_json::Value>().await.ok()?;
-        let new_json = session_json_with_expiry(value);
-        let cookie_strings = session_cookie_strings(&new_json);
+        // Serialize refreshes: concurrent requests presenting the same
+        // one-time refresh token must not race, or Supabase rotation
+        // revokes the session family and the user is logged out mid-flow.
+        // Requests arriving with an already-redeemed token reuse the
+        // cached result instead of calling Supabase again.
+        static REFRESH_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+            std::sync::OnceLock::new();
+        static LAST_REFRESH: std::sync::OnceLock<
+            std::sync::Mutex<Option<(String, std::time::Instant, Vec<String>)>>,
+        > = std::sync::OnceLock::new();
+        let _guard = REFRESH_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let last = LAST_REFRESH.get_or_init(|| std::sync::Mutex::new(None));
+        let cookie_strings = match last.lock().ok().and_then(|guard| {
+            guard.as_ref().and_then(|(old, at, cookies)| {
+                (*old == refresh_token
+                    && at.elapsed() < std::time::Duration::from_secs(600))
+                .then(|| cookies.clone())
+            })
+        }) {
+            Some(cookies) => cookies,
+            None => {
+                let resp = reqwest::Client::new()
+                    .post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token"))
+                    .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                    .json(&serde_json::json!({ "refresh_token": refresh_token.clone() }))
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let value = resp.json::<serde_json::Value>().await.ok()?;
+                let new_json = session_json_with_expiry(value);
+                let cookies = session_cookie_strings(&new_json);
+                if let Ok(mut guard) = last.lock() {
+                    *guard = Some((
+                        refresh_token.clone(),
+                        std::time::Instant::now(),
+                        cookies.clone(),
+                    ));
+                }
+                cookies
+            }
+        };
         // Rewrite the request Cookie header with the fresh session chunks.
         let kept: Vec<String> = cookie_header
             .split(';')
@@ -1447,7 +1522,13 @@ async fn main() {
         if req.method() == axum::http::Method::POST {
             edunexa::app::invalidate_user_caches();
         }
-        let refresh_cookies = maybe_refresh_session(req.headers_mut()).await;
+        // Asset requests never need a session; skip refresh there so page
+        // loads do not fan out into concurrent token rotations.
+        let refresh_cookies = if path.starts_with("/assets/") || path.starts_with("/pkg/") {
+            None
+        } else {
+            maybe_refresh_session(req.headers_mut()).await
+        };
         let mut response = legacy_inner(req, next).await;
         if let Some(cookies) = refresh_cookies {
             for cookie in cookies {
@@ -1589,7 +1670,20 @@ async fn main() {
                 return axum::response::Redirect::temporary(&target).into_response();
             }
         }
-        next.run(req).await
+        // Buffer course/lesson pages until the streamed dialog fragment has
+        // rendered. Sending the shell first paints the courses list for ~1s
+        // before the lesson dialog replaces it (visible flash on navigation).
+        let buffer_course_page = req.method() == axum::http::Method::GET
+            && matches!(segments.as_slice(), ["courses", _slug, ..]);
+        let response = next.run(req).await;
+        if buffer_course_page {
+            let (mut parts, body) = response.into_parts();
+            let bytes = axum::body::to_bytes(body, 4_000_000).await.unwrap_or_default();
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            return axum::http::Response::from_parts(parts, axum::body::Body::from(bytes))
+                .into_response();
+        }
+        response
     }
 
     let conf = get_configuration(None).unwrap();

@@ -21,6 +21,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="preload" r#as="style" href="/assets/raycast/page-profile.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-settings.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-admin.css" />
+                <script src="/assets/python-practice-ajax.js" defer=true></script>
+                <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
             </head>
             <body class="dash home">
                 <App />
@@ -287,10 +289,18 @@ fn user_cache_get<T>(kind: &str, sub: &str) -> Option<T>
 where
     T: Clone + Send + Sync + 'static,
 {
+    user_cache_get_ttl(kind, sub, 20)
+}
+
+#[cfg(feature = "ssr")]
+fn user_cache_get_ttl<T>(kind: &str, sub: &str, ttl_secs: u64) -> Option<T>
+where
+    T: Clone + Send + Sync + 'static,
+{
     let key = format!("{kind}:{sub}");
     let guard = user_cache_store().lock().ok()?;
     let (at, value) = guard.get(&key)?;
-    if at.elapsed() < std::time::Duration::from_secs(20) {
+    if at.elapsed() < std::time::Duration::from_secs(ttl_secs) {
         value.downcast_ref::<T>().cloned()
     } else {
         None
@@ -1061,18 +1071,31 @@ pub struct CourseDetail {
 
 #[cfg(feature = "ssr")]
 pub async fn load_course_detail(token: &str, sub: &str, course_id: &str) -> CourseDetail {
-    let mut modules: Vec<ModuleData> = sb_get(
-        token,
-        &format!(
-            "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
-        ),
-    )
-    .await
-    .unwrap_or_default();
-    for module in &mut modules {
-        module.lessons.retain(|l| l.is_published);
-        module.lessons.sort_by_key(|l| l.sort_order);
-    }
+    // Module/content payload is the heavy query and only changes via admin
+    // POSTs, which clear all user caches in the middleware. Completed
+    // progress below stays uncached so the bar updates immediately.
+    let modules_kind = format!("course_modules:{course_id}");
+    let modules: Vec<ModuleData> = match user_cache_get_ttl(&modules_kind, sub, 300) {
+        Some(modules) => modules,
+        None => {
+            let mut modules: Vec<ModuleData> = sb_get(
+                token,
+                &format!(
+                    "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
+                ),
+            )
+            .await
+            .unwrap_or_default();
+            for module in &mut modules {
+                module.lessons.retain(|l| l.is_published);
+                module.lessons.sort_by_key(|l| l.sort_order);
+            }
+            if !modules.is_empty() {
+                user_cache_put(&modules_kind, sub, modules.clone());
+            }
+            modules
+        }
+    };
     let lesson_ids: Vec<String> = modules
         .iter()
         .flat_map(|m| m.lessons.iter().map(|l| l.id.clone()))
@@ -1292,7 +1315,10 @@ fn render_inline(text: &str) -> Vec<AnyView> {
                     let href_raw: String = chars[mid + 2..close].iter().collect();
                     if !buf.is_empty() { out.push(std::mem::take(&mut buf).into_any()); }
                     match safe_href(&href_raw) {
-                        Some(href) => out.push(view! { <a href=href rel="noopener noreferrer">{label}</a> }.into_any()),
+                        Some(href) => {
+                            let target = if href.starts_with("https://") { "_blank" } else { "_self" };
+                            out.push(view! { <a href=href target=target rel="noopener noreferrer">{label}</a> }.into_any())
+                        }
                         None => {
                             let token: String = chars[i..close + 1].iter().collect();
                             out.push(token.into_any());
@@ -1311,7 +1337,7 @@ fn render_inline(text: &str) -> Vec<AnyView> {
             let href_trimmed = token.trim_end_matches(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?')).to_string();
             if !buf.is_empty() { out.push(std::mem::take(&mut buf).into_any()); }
             match safe_href(&href_trimmed) {
-                Some(href) => out.push(view! { <a href=href rel="noopener noreferrer">{token.clone()}</a> }.into_any()),
+                Some(href) => out.push(view! { <a href=href target="_blank" rel="noopener noreferrer">{token.clone()}</a> }.into_any()),
                 None => out.push(token.into_any()),
             }
             i = end;
@@ -1784,14 +1810,14 @@ pub fn python_practice_by_id(id: &str) -> Option<Practice> {
 
 pub fn python_practice(lesson_order: u32) -> Option<Practice> {
     let practice = match lesson_order {
-1 => Practice { id: "l1-review", lesson_order: 1, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which statement best explains the relationship between an algorithm and a program?", options: &[PracticeOption { value: "same", label: "They are the same thing with different names.", feedback: "They are related, but not identical. An algorithm is the plan; a program is an implementation in a language." }, PracticeOption { value: "plan", label: "An algorithm is the plan; a program expresses that plan in a form a computer can execute.", feedback: "Exactly. The plan is language-independent; the program uses a language." }, PracticeOption { value: "program-first", label: "A program always comes first, and an algorithm is created only after it runs.", feedback: "That reverses the useful order. Planning first usually produces clearer code." }, PracticeOption { value: "after-debug", label: "An algorithm is written only after the program has been debugged and finished.", feedback: "The plan comes before coding. Debugging later checks the program against that plan." }], answer: "plan", accepted: &[], hint: "", explanation: "Algorithms describe the logic. Programs turn that logic into executable instructions and add the details the machine needs.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+1 => Practice { id: "l1-review", lesson_order: 1, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which statement best explains the relationship between an algorithm and a program?", options: &[PracticeOption { value: "same", label: "They are the same thing with different names.", feedback: "They are related, but not identical. An algorithm is the plan; a program is an implementation in a language." }, PracticeOption { value: "plan", label: "An algorithm is the plan; a program expresses that plan in a form a computer can execute.", feedback: "Exactly. The plan is language-independent; the program uses a language." }, PracticeOption { value: "program-first", label: "A program always comes first, and an algorithm is created only after it runs.", feedback: "That reverses the useful order. Planning first usually produces clearer code." }, PracticeOption { value: "after-debug", label: "An algorithm is written only after the program has been debugged and finished.", feedback: "The plan comes before coding. Debugging later checks the program against that plan." }], answer: "plan", accepted: &[], hint: "Think about the order: first the plan, then the instructions written in a programming language to carry it out.", explanation: "Algorithms describe the logic. Programs turn that logic into executable instructions and add the details the machine needs.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
         2 => Practice { id: "l2-independent", lesson_order: 2, title: "Independent practice: one call, two values", kind: PracticeKind::Code, prompt: "Write one print() statement that displays exactly: Course: Python Basics\nUse two values in the call: the label \"Course:\" and the text \"Python Basics\".", options: &[], answer: "", accepted: &[], hint: "Write one print() statement.", explanation: "One print() call displays both values. Between two values print() uses a single space by default, giving Course: Python Basics.", starter_code: "# Display the course label and value\n", failure: "The console should contain exactly one line: Course: Python Basics. Use two values in one print() call.", expected_output: "Course: Python Basics", min_print_calls: 1, min_comments: 0, min_output_lines: 0, source_requires: &[] },
-        3 => Practice { id: "l3-review", lesson_order: 3, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which pairing is most accurate?", options: &[PracticeOption { value: "web-backend", label: "Python for a web backend; JavaScript for browser interaction", feedback: "Correct. This separates server-side work from client-side work." }, PracticeOption { value: "python-browser", label: "Python for every browser animation; no other language needed", feedback: "Browser animation is normally client-side work handled by browser technologies." }, PracticeOption { value: "ai-only", label: "Python only for AI; data analysis uses a different language", feedback: "Python is widely used for data analysis as well as AI." }, PracticeOption { value: "games", label: "Python for every browser animation; no server work is needed", feedback: "Animations run in the browser, but accounts and stored data still need server-side work. Python commonly handles that layer." }], answer: "web-backend", accepted: &[], hint: "", explanation: "Different layers use different tools. Python is often the backend and data language; the browser still needs client-side technology.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
-        4 => Practice { id: "l4-review", lesson_order: 4, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which statement is the most accurate comparison?", options: &[PracticeOption { value: "tradeoffs", label: "Languages make different trade-offs; the best choice depends on the task, constraints, and ecosystem.", feedback: "Correct. Requirements come before preference." }, PracticeOption { value: "python-always", label: "Python is always the fastest and best choice.", feedback: "Python is readable and productive, but it is not always the fastest or best fit." }, PracticeOption { value: "same", label: "All languages have identical syntax, so only the name changes.", feedback: "Syntax, types, runtimes, and ecosystems differ substantially." }, PracticeOption { value: "newest", label: "The newest language is always the best choice for every new project.", feedback: "Recency is not a requirement. Ecosystems, platform fit, team skills, and constraints decide the choice." }], answer: "tradeoffs", accepted: &[], hint: "", explanation: "A fair comparison names strengths and costs and connects them to the problem being solved.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        3 => Practice { id: "l3-review", lesson_order: 3, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which pairing is most accurate?", options: &[PracticeOption { value: "web-backend", label: "Python for a web backend; JavaScript for browser interaction", feedback: "Correct. This separates server-side work from client-side work." }, PracticeOption { value: "python-browser", label: "Python for every browser animation; no other language needed", feedback: "Browser animation is normally client-side work handled by browser technologies." }, PracticeOption { value: "ai-only", label: "Python only for AI; data analysis uses a different language", feedback: "Python is widely used for data analysis as well as AI." }, PracticeOption { value: "games", label: "Python for every browser animation; no server work is needed", feedback: "Animations run in the browser, but accounts and stored data still need server-side work. Python commonly handles that layer." }], answer: "web-backend", accepted: &[], hint: "Separate the work that runs on the server from the work that runs in the browser.", explanation: "Different layers use different tools. Python is often the backend and data language; the browser still needs client-side technology.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        4 => Practice { id: "l4-review", lesson_order: 4, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which statement is the most accurate comparison?", options: &[PracticeOption { value: "tradeoffs", label: "Languages make different trade-offs; the best choice depends on the task, constraints, and ecosystem.", feedback: "Correct. Requirements come before preference." }, PracticeOption { value: "python-always", label: "Python is always the fastest and best choice.", feedback: "Python is readable and productive, but it is not always the fastest or best fit." }, PracticeOption { value: "same", label: "All languages have identical syntax, so only the name changes.", feedback: "Syntax, types, runtimes, and ecosystems differ substantially." }, PracticeOption { value: "newest", label: "The newest language is always the best choice for every new project.", feedback: "Recency is not a requirement. Ecosystems, platform fit, team skills, and constraints decide the choice." }], answer: "tradeoffs", accepted: &[], hint: "Look for the option that avoids saying one language is best at everything.", explanation: "A fair comparison names strengths and costs and connects them to the problem being solved.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
         5 => Practice { id: "l5-guided-version", lesson_order: 5, title: "Guided activity: verify Python", kind: PracticeKind::Text, prompt: "Type one command that checks the installed Python version on your system. Use the Windows, macOS, or Linux form shown in the lesson.", options: &[], answer: "", accepted: &["python --version", "py --version", "python3 --version"], hint: "Start with python or py.", explanation: "Both commands ask a Python launcher to report its version. On macOS and Linux, python3 --version is the usual form.", starter_code: "", failure: "Use a version flag with the Python command, for example python --version. The exact command matters, not the version number.", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
         6 => Practice { id: "l6-guided-extension", lesson_order: 6, title: "Guided activity: name the extension", kind: PracticeKind::Text, prompt: "Which VS Code extension provides Python language support, running, debugging, and interpreter selection?", options: &[], answer: "", accepted: &["python", "python extension", "microsoft python", "python by microsoft"], hint: "It has the same name as the language.", explanation: "The official Python extension adds language support and connects VS Code to an interpreter. Install it from the Extensions view.", starter_code: "", failure: "Name the extension that is simply called Python. It is published by Microsoft and is separate from the Python interpreter.", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
         7 => Practice { id: "l7-independent", lesson_order: 7, title: "Independent practice: a three-line introduction", kind: PracticeKind::Code, prompt: "Write a program that prints three lines: your name, your course, and one thing you want to build with Python. Use a separate print() statement for each line.", options: &[], answer: "", accepted: &[], hint: "Write three print() statements.", explanation: "Separate print() calls keep each detail on its own line. Labels make the output easier to read.", starter_code: "# Print your introduction\n", failure: "The program should print three non-empty lines: a name, a course, and something you want to build.", expected_output: "", min_print_calls: 3, min_comments: 0, min_output_lines: 3, source_requires: &[] },
-        8 => Practice { id: "l8-independent", lesson_order: 8, title: "Independent practice: a mini profile", kind: PracticeKind::Code, prompt: "Write a program that produces exactly these two lines:\nName: Asha\nLanguages: Python, Java, C\nUse a label, the three language values, sep=\", \", and end=\" \" so the label and the language list share one line.", options: &[], answer: "", accepted: &[], hint: "Print the name line first.", explanation: "The label call ends with a space instead of a newline, so the language call continues on the same line and uses a comma-space separator.", starter_code: "# Build the profile output\n# Line 1: the name\n# Line 2: the label with end, then the languages with sep\n", failure: "The console should contain exactly two lines: Name: Asha and Languages: Python, Java, C.", expected_output: "Name: Asha\nLanguages: Python, Java, C", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &["end=\" \"", "sep=\", \""] },
+        8 => Practice { id: "l8-independent", lesson_order: 8, title: "Independent practice: a mini profile", kind: PracticeKind::Code, prompt: "Write a program that produces exactly these two lines:\nName: Asha\nLanguages: Python, Java, C\nPrint the name line first. Then print the label \"Languages:\" with end=\" \" (a space, no newline), and print the three language values with sep=\", \" so the label and the language list share one line.", options: &[], answer: "", accepted: &[], hint: "Print the name line first, then the label with end=\" \", then the languages with sep=\", \".", explanation: "The label call ends with a space instead of a newline, so the language call continues on the same line and uses a comma-space separator.", starter_code: "# Build the profile output\n# Line 1: the name\n# Line 2: the label with end, then the languages with sep\n", failure: "The console should contain exactly two lines: Name: Asha and Languages: Python, Java, C.", expected_output: "Name: Asha\nLanguages: Python, Java, C", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &["end=\" \"", "sep=\", \""] },
         9 => Practice { id: "l9-independent", lesson_order: 9, title: "Independent practice: document a profile", kind: PracticeKind::Code, prompt: "Write a program with at least two useful comments and three printed lines: a heading, a name line, and a goal line. The output must be exactly:\nMY PROFILE\nName: Ravi\nGoal: Learn Python", options: &[], answer: "", accepted: &[], hint: "Comment the profile section and the goal section separately.", explanation: "Comments explain the source without changing the output. Separate print() calls produce the three visible lines.", starter_code: "", failure: "The console should contain MY PROFILE, Name: Ravi, and Goal: Learn Python. The source needs at least two meaningful comments written by you.", expected_output: "MY PROFILE\nName: Ravi\nGoal: Learn Python", min_print_calls: 3, min_comments: 2, min_output_lines: 0, source_requires: &[] },
         10 => Practice { id: "l10-guided", lesson_order: 10, title: "Guided coding: use an indented block", kind: PracticeKind::Code, prompt: "Write a program that assigns 80 to a variable named score, then uses an if statement to print exactly Pass when score is at least 50.", options: &[], answer: "", accepted: &[], hint: "The first line creates the variable: score = 80.", explanation: "The assignment stores 80 in score. The if condition is true, so Python executes the indented print() statement and displays Pass.", starter_code: "# Assign a score, then print Pass when it is at least 50\n", failure: "The program should print exactly Pass. Check the variable name, the comparison, the colon, and the indentation.", expected_output: "Pass", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &["score=80", "if score >= 50:"] },
         _ => return None,
@@ -1882,9 +1908,6 @@ pub fn validate_practice(
                 && count_print_calls(source) >= practice.min_print_calls
                 && non_empty_comments(source).len() >= practice.min_comments
                 && non_empty_lines.len() >= practice.min_output_lines;
-            if passed && practice.min_output_lines > 0 {
-                passed = non_empty_lines.iter().all(|l| l.contains(':'));
-            }
             if passed && !practice.source_requires.is_empty() {
                 let normalized = normalize_source_code(source);
                 passed = practice
@@ -3073,7 +3096,7 @@ fn practice_widget(
             <p class="course-learning-eyebrow">"QUICK PRACTICE"</p>
             <h2 class="python-practice-title">{practice.title}</h2>
             <p class="python-practice-prompt">{practice.prompt}</p>
-            <form method="post" action=action_url>
+            <form class="python-practice-form" method="post" action=action_url>
                 <input type="hidden" name="practice_id" value=practice.id />
                 {match practice.kind {
                     PracticeKind::Choice => view! {
@@ -3112,10 +3135,16 @@ fn practice_widget(
                         }.into_any(),
                     }}
                 </div>
-                <details class="python-practice-hint">
-                    <summary>"Show hint"</summary>
-                    <p>{practice.hint}</p>
-                </details>
+                {if practice.hint.is_empty() {
+                    view! { <span hidden=true></span> }.into_any()
+                } else {
+                    view! {
+                        <details class="python-practice-hint">
+                            <summary>"Show hint"</summary>
+                            <p>{practice.hint}</p>
+                        </details>
+                    }.into_any()
+                }}
                 {match &output_text {
                     Some(text) => view! { <pre class="python-practice-output" aria-label="Python practice output">{text.clone()}</pre> }.into_any(),
                     None => view! { <pre class="python-practice-output" aria-label="Python practice output" hidden=true></pre> }.into_any(),
@@ -3423,8 +3452,8 @@ fn build_lesson_dialog(
                                 view! { <p class="course-learning-complete">"Lesson completed and saved."</p> }.into_any()
                             } else {
                                 view! {
-                                    <form method="post" action=format!("{}/complete", lesson_url(&course_slug, lesson))>
-                                        <button class="btn btn-primary" type="submit">"Mark lesson as complete"</button>
+                                    <form class="course-learning-complete-action" method="post" action=format!("{}/complete", lesson_url(&course_slug, lesson))>
+                                        <button class="btn btn-primary btn-sm" type="submit">"Mark lesson as complete"</button>
                                     </form>
                                 }.into_any()
                             }}
@@ -3440,7 +3469,14 @@ fn build_lesson_dialog(
                             <h1 class="course-learning-welcome" tabindex="-1" autofocus=true>{course_title.clone()}</h1>
                             <p class="course-learning-description">{course.description.clone().unwrap_or_else(|| "Choose a lesson from the course outline to begin.".to_string())}</p>
                             {if enrolled && !all_lessons.is_empty() {
-                                view! { <a class="btn btn-primary" href=lesson_url(&course_slug, all_lessons[0].1)>"Start course"</a> }.into_any()
+                                let resume = all_lessons
+                                    .iter()
+                                    .find(|(_, l)| !detail.completed_ids.contains(&l.id));
+                                let (target, label) = match resume {
+                                    Some((_, l)) => (*l, "Continue course"),
+                                    None => (all_lessons[0].1, "Review course"),
+                                };
+                                view! { <a class="btn btn-primary" href=lesson_url(&course_slug, target)>{label}</a> }.into_any()
                             } else if !enrolled {
                                 view! { <p class="course-learning-empty">"Enroll in this course to access lesson content."</p> }.into_any()
                             } else {
@@ -4649,7 +4685,7 @@ fn install_client_effects() {
     {
         let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
             let me: web_sys::MouseEvent = event.clone().unchecked_into();
-            if me.meta_key() || me.ctrl_key() || me.shift_key() || me.alt_key() {
+            if me.default_prevented() || me.meta_key() || me.ctrl_key() || me.shift_key() || me.alt_key() {
                 return;
             }
             let Some(target) = event.target() else { return };
@@ -4660,6 +4696,24 @@ fn install_client_effects() {
                 return;
             }
             if a.get_attribute("target").is_some() || a.get_attribute("download").is_some() {
+                return;
+            }
+            // Lesson links inside the course dialog are swapped in place by
+            // course-lesson-nav.js; never force a reload for those, whichever
+            // capture listener happened to register first. Other dialog links
+            // (Return to dashboard, brand) keep the full-reload behaviour.
+            let in_dialog = a
+                .closest("dialog.course-learning-dialog")
+                .ok()
+                .flatten()
+                .is_some();
+            let path_part = href.split('?').next().unwrap_or("");
+            let seg_count = path_part.split('/').filter(|s| !s.is_empty()).count();
+            let is_lesson_link = path_part.starts_with("/courses/")
+                && (seg_count == 3
+                    || (seg_count == 2
+                        && (href.contains("project=") || href.contains("resume="))));
+            if in_dialog && is_lesson_link {
                 return;
             }
             let _ = a.set_attribute("reload", "");
@@ -4835,6 +4889,7 @@ fn CoursesPage() -> impl IntoView {
     let level_cmp = level.clone();
     let language_cmp = language.clone();
     let sort_cmp = sort.clone();
+    let is_lesson_route = lesson_slug_param.is_some();
     view! {
         <Title text="Courses - EduNexa" />
         <Stylesheet href="/assets/raycast/tokens.css" />
@@ -4850,17 +4905,23 @@ fn CoursesPage() -> impl IntoView {
             <div class="main">
                 <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
                 <main class="content">
-                    <Suspense fallback=|| view! {
-                        <section class="explore" id="courses">
-                            <h2 class="heading-sm">"Explore Courses"</h2>
-                            <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
-                            <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
-                        </section>
-                        <section class="my-courses" id="myCourses">
-                            <h2 class="heading-sm">"My Courses"</h2>
-                            <p class="body-sm">"Continue where you left off."</p>
-                            <p class="empty-state" id="myCourseLoading" role="status">"Loading your enrollments..."</p>
-                        </section>
+                    <Suspense fallback=move || {
+                        if is_lesson_route {
+                            view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading lesson..."</p></section> }.into_any()
+                        } else {
+                            view! {
+                                <section class="explore" id="courses">
+                                    <h2 class="heading-sm">"Explore Courses"</h2>
+                                    <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
+                                    <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
+                                </section>
+                                <section class="my-courses" id="myCourses">
+                                    <h2 class="heading-sm">"My Courses"</h2>
+                                    <p class="body-sm">"Continue where you left off."</p>
+                                    <p class="empty-state" id="myCourseLoading" role="status">"Loading your enrollments..."</p>
+                                </section>
+                            }.into_any()
+                        }
                     }>
                         {move || {
                             data.get().map(|src| {

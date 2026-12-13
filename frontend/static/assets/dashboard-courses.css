@@ -3,6 +3,46 @@ body.course-learning-open {
   overflow: hidden;
 }
 
+/* Leptos pages never toggle .course-learning-open, so lock document
+   scroll while the lesson dialog is up instead. */
+body:has(dialog.course-learning-dialog[open]) {
+  overflow: hidden;
+}
+
+/* The page behind the dialog is covered by it anyway; hide it outright so
+   the Courses topbar (z-index 40, sticky at narrow widths) can never paint
+   over the reading pane while the window is resized or narrow. */
+body:has(dialog.course-learning-dialog[open]) .dash-layout {
+  visibility: hidden;
+}
+
+body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
+  visibility: visible;
+}
+
+/* Panes still scroll, just without a visible bar (same pattern as
+   .python-editor-highlight below). */
+.course-learning-main,
+.course-learning-sidebar {
+  scrollbar-width: none;
+}
+
+.course-learning-main::-webkit-scrollbar,
+.course-learning-sidebar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Dim panes while a lesson-swap fetch is in flight (course-lesson-nav.js). */
+.course-learning-main,
+.course-learning-sidebar {
+  transition: opacity .15s;
+}
+
+.course-learning-dialog[aria-busy="true"] .course-learning-main,
+.course-learning-dialog[aria-busy="true"] .course-learning-sidebar {
+  opacity: .55;
+}
+
 .course-learning-dialog {
   --color-void-black: #040506;
   --color-obsidian: #111214;
@@ -49,6 +89,7 @@ body.course-learning-open {
 
 .course-dialog.course-learning-dialog {
   position: fixed;
+  z-index: 60;
   inset: 0;
   width: 100vw;
   max-width: none;
@@ -653,6 +694,10 @@ body.course-learning-open {
   font-size: var(--text-13);
 }
 
+.course-learning-complete-action {
+  margin-top: var(--space-16);
+}
+
 .course-learning-loading,
 .course-learning-error {
   width: min(680px, calc(100% - 48px));
@@ -677,6 +722,14 @@ body.course-learning-open {
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-8);
   background: var(--color-ink);
+}
+
+/* Form wraps the controls the static reference puts straight into the
+   .python-practice grid, so it needs the same gap or buttons sit flush
+   against the options/input above them. */
+.python-practice form {
+  display: grid;
+  gap: var(--space-10);
 }
 
 .python-practice-title {
@@ -749,14 +802,34 @@ body.course-learning-open {
 }
 
 .python-practice-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+/* Mirrors .python-project-hint-button so the hint toggle reads as a
+   button, not plain text. */
 .python-practice-hint summary {
   width: fit-content;
+  min-height: 34px;
+  line-height: 34px;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-6);
+  background: transparent;
   color: var(--color-mist);
   font-size: var(--text-12);
   cursor: pointer;
 }
 
-.python-practice-hint p { margin: var(--space-6) 0 0; color: var(--color-ash); }
+.python-practice-hint summary:hover {
+  border-color: var(--color-mist);
+  color: var(--color-pure-white);
+}
+
+.python-practice-hint p {
+  margin: var(--space-8) 0 0;
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-6);
+  background: var(--wash-1);
+  color: var(--color-ash);
+}
 .python-practice-output {
   margin: 0;
   padding: var(--space-10);

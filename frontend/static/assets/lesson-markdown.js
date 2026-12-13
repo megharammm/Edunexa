@@ -58,6 +58,7 @@ function appendInline(parent, text) {
       }
       node = document.createElement("a");
       node.href = href;
+      if (/^https?:\/\//i.test(rawHref)) node.target = "_blank";
       node.rel = "noopener noreferrer";
       node.textContent = label;
     }
