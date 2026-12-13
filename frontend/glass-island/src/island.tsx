@@ -95,10 +95,43 @@ function mountNavCta() {
   })
 }
 
-function start() {
+function mountLoginLink() {
+  document.querySelectorAll<HTMLAnchorElement>('.nav-actions .login-link').forEach((link) => {
+    const holder = document.createElement('span')
+    holder.className = 'glass-island-cta'
+    link.replaceWith(holder)
+    // Same GlassButton kit as the CTA, with a lighter tint so the primary
+    // action keeps hierarchy while Log in still reads as glass.
+    mountInto(
+      holder,
+      <GlassButton asChild size="sm" tint={0.2}>
+        <a href={link.getAttribute('href') ?? '/login'}>{link.textContent}</a>
+      </GlassButton>,
+    )
+  })
+}
+
+let mountsRan = false
+function runMounts() {
+  if (mountsRan) return
+  mountsRan = true
   mountGlassSurfaces()
   mountGlassButtons()
   mountNavCta()
+  mountLoginLink()
+}
+
+function start() {
+  // On Leptos pages the app hydrates over the SSR DOM; replacing nodes
+  // before that corrupts hydration. Static pages mount immediately.
+  const leptosPage = document.querySelector('link[rel="modulepreload"][href*="edunexa"]')
+  const hydrated = (window as unknown as { __edunexaHydrated?: boolean }).__edunexaHydrated
+  if (leptosPage && !hydrated) {
+    window.addEventListener('edunexa:hydrated', runMounts, { once: true })
+    setTimeout(runMounts, 4000)
+    return
+  }
+  runMounts()
 }
 
 if (document.readyState === 'loading') {

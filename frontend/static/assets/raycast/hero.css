@@ -12,7 +12,7 @@ body.home {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  padding-top: var(--space-96);
+  padding-top: calc(var(--space-96) + 81px);
   padding-bottom: var(--space-56);
 }
 

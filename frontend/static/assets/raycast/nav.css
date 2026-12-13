@@ -3,18 +3,30 @@
    All breakpoints for this file live in responsive.css. */
 
 .site-head {
-  position: sticky;
+  /* Fixed overlay (not in flow) so the hero gradient runs underneath the
+     floating pill instead of leaving a plain black strip behind it.
+     Hero top padding compensates by the header height (81px). */
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 50;
   padding: 16px 24px;
   background-color: transparent;
   transition: background-color 180ms ease-out;
 }
 
+section[id] {
+  scroll-margin-top: 89px;
+}
+
 .site-head[data-scrolled] {
-  background-color: rgba(4, 5, 6, .35);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
+  /* Floating nav: the pill carries its own glass background; the header
+     wrapper stays transparent so no full-width black band paints behind
+     it while scrolling. */
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .nav-shell {
