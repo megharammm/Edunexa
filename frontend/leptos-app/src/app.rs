@@ -1754,6 +1754,7 @@ pub enum PracticeKind {
 pub struct PracticeOption {
     pub value: &'static str,
     pub label: &'static str,
+    pub feedback: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1770,6 +1771,11 @@ pub struct Practice {
     pub explanation: &'static str,
     pub starter_code: &'static str,
     pub failure: &'static str,
+    pub expected_output: &'static str,
+    pub min_print_calls: usize,
+    pub min_comments: usize,
+    pub min_output_lines: usize,
+    pub source_requires: &'static [&'static str],
 }
 
 pub fn python_practice_by_id(id: &str) -> Option<Practice> {
@@ -1778,23 +1784,24 @@ pub fn python_practice_by_id(id: &str) -> Option<Practice> {
 
 pub fn python_practice(lesson_order: u32) -> Option<Practice> {
     let practice = match lesson_order {
-        1 => Practice { id: "algorithm-order", lesson_order: 1, title: "Check your algorithm", kind: PracticeKind::Choice, prompt: "After reading two prices and adding them, what should the program do next?", options: &[PracticeOption { value: "restart", label: "Read the first price again" }, PracticeOption { value: "display", label: "Display the total" }, PracticeOption { value: "stop", label: "Stop without showing the result" }], answer: "display", accepted: &[], hint: "An algorithm should finish by showing the result the user needs.", explanation: "Correct. The final step displays the total, so the result is useful.", starter_code: "", failure: "" },
-        2 => Practice { id: "python-language", lesson_order: 2, title: "Python or editor?", kind: PracticeKind::Choice, prompt: "Which statement correctly describes Python and a .py file?", options: &[PracticeOption { value: "editor", label: "Python is the editor; .py files are web pages." }, PracticeOption { value: "language", label: "Python is a programming language; .py is a common source-file extension." }, PracticeOption { value: "browser", label: "Python is a browser setting; .py is an image format." }], answer: "language", accepted: &[], hint: "Separate the language you write from the file that stores its source code.", explanation: "Right. Python is the language, and a .py file commonly stores Python source code.", starter_code: "", failure: "" },
-        3 => Practice { id: "python-use", lesson_order: 3, title: "Choose a practical use", kind: PracticeKind::Choice, prompt: "Which task is a good example of Python automation?", options: &[PracticeOption { value: "rename", label: "Rename hundreds of files using a consistent rule" }, PracticeOption { value: "monitor", label: "Physically replace a broken computer monitor" }, PracticeOption { value: "paint", label: "Paint a wall without using a computer" }], answer: "rename", accepted: &[], hint: "Automation is useful when a repeated digital task follows clear rules.", explanation: "Exactly. A program can apply the same naming rule to many files.", starter_code: "", failure: "" },
-        4 => Practice { id: "language-choice", lesson_order: 4, title: "Compare languages fairly", kind: PracticeKind::Choice, prompt: "Which comparison is most accurate for a beginner?", options: &[PracticeOption { value: "always", label: "Python is always faster and better than every other language." }, PracticeOption { value: "tradeoffs", label: "Languages have different strengths; the best choice depends on the task." }, PracticeOption { value: "same", label: "Every programming language has identical syntax and tools." }], answer: "tradeoffs", accepted: &[], hint: "Think about the task, performance needs, libraries, and the team using the language.", explanation: "Correct. No language is best for every problem; compare the requirements.", starter_code: "", failure: "" },
-        5 => Practice { id: "verify-install", lesson_order: 5, title: "Verify the installation", kind: PracticeKind::Text, prompt: "Type one command from the lesson that checks whether Python is available.", options: &[], answer: "", accepted: &["python --version", "py --version"], hint: "Use the command prompt or terminal command that prints the installed Python version.", explanation: "That command asks the Python launcher to report its installed version.", starter_code: "", failure: "" },
-        6 => Practice { id: "editor-interpreter", lesson_order: 6, title: "Editor or interpreter?", kind: PracticeKind::Choice, prompt: "What is the Python interpreter responsible for?", options: &[PracticeOption { value: "edit", label: "Changing the colour theme of VS Code" }, PracticeOption { value: "run", label: "Executing the Python instructions in a source file" }, PracticeOption { value: "store", label: "Storing every course lesson in the project folder" }], answer: "run", accepted: &[], hint: "VS Code helps you edit; another tool runs the instructions.", explanation: "Yes. VS Code is the editor, and the Python interpreter executes the program.", starter_code: "", failure: "" },
-        7 => Practice { id: "first-print", lesson_order: 7, title: "Write your first output", kind: PracticeKind::Code, prompt: "Write Python code that prints exactly: Hello, Python!", options: &[], answer: "", accepted: &[], hint: "Use the lowercase print function and put the message inside quotes.", explanation: "Nice work. Your Python program now sends a message to standard output.", starter_code: "# Write a print() statement below\n", failure: "The console should contain exactly “Hello, Python!”. Check the spelling and your print() call." },
-        8 => Practice { id: "print-separator", lesson_order: 8, title: "Predict the separator", kind: PracticeKind::Choice, prompt: "What does print(\"A\", \"B\", \"C\", sep=\":\") display?", options: &[PracticeOption { value: "spaces", label: "A B C" }, PracticeOption { value: "colon", label: "A:B:C" }, PracticeOption { value: "comma", label: "A, B, C" }], answer: "colon", accepted: &[], hint: "The sep value is inserted between each pair of printed values.", explanation: "Correct. The separator is a colon, so the output is A:B:C.", starter_code: "", failure: "" },
-        9 => Practice { id: "comment-practice", lesson_order: 9, title: "Add a useful comment", kind: PracticeKind::Code, prompt: "Write a comment explaining the greeting, then print exactly: Welcome to Python!", options: &[], answer: "", accepted: &[], hint: "Start the explanation with #. Then write a separate print() statement.", explanation: "Your comment helps a reader understand the program without appearing in its output.", starter_code: "# Explain what the greeting is for\n", failure: "Add a non-empty # comment and make the output exactly “Welcome to Python!”." },
-        10 => Practice { id: "syntax-practice", lesson_order: 10, title: "Fix the capitalization", kind: PracticeKind::Code, prompt: "Correct the starter code so that it prints exactly: Hello", options: &[], answer: "", accepted: &[], hint: "Python is case-sensitive. Check the capitalization of the built-in function.", explanation: "Correct. Python names are case-sensitive, so print must start with a lowercase p.", starter_code: "Print(\"Hello\")\n", failure: "The starter uses the wrong capitalization. Correct it and run the code again." },
+1 => Practice { id: "l1-review", lesson_order: 1, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which statement best explains the relationship between an algorithm and a program?", options: &[PracticeOption { value: "same", label: "They are the same thing with different names.", feedback: "They are related, but not identical. An algorithm is the plan; a program is an implementation in a language." }, PracticeOption { value: "plan", label: "An algorithm is the plan; a program expresses that plan in a form a computer can execute.", feedback: "Exactly. The plan is language-independent; the program uses a language." }, PracticeOption { value: "program-first", label: "A program always comes first, and an algorithm is created only after it runs.", feedback: "That reverses the useful order. Planning first usually produces clearer code." }, PracticeOption { value: "after-debug", label: "An algorithm is written only after the program has been debugged and finished.", feedback: "The plan comes before coding. Debugging later checks the program against that plan." }], answer: "plan", accepted: &[], hint: "", explanation: "Algorithms describe the logic. Programs turn that logic into executable instructions and add the details the machine needs.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        2 => Practice { id: "l2-independent", lesson_order: 2, title: "Independent practice: one call, two values", kind: PracticeKind::Code, prompt: "Write one print() statement that displays exactly: Course: Python Basics\nUse two values in the call: the label \"Course:\" and the text \"Python Basics\".", options: &[], answer: "", accepted: &[], hint: "Write one print() statement.", explanation: "One print() call displays both values. Between two values print() uses a single space by default, giving Course: Python Basics.", starter_code: "# Display the course label and value\n", failure: "The console should contain exactly one line: Course: Python Basics. Use two values in one print() call.", expected_output: "Course: Python Basics", min_print_calls: 1, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        3 => Practice { id: "l3-review", lesson_order: 3, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which pairing is most accurate?", options: &[PracticeOption { value: "web-backend", label: "Python for a web backend; JavaScript for browser interaction", feedback: "Correct. This separates server-side work from client-side work." }, PracticeOption { value: "python-browser", label: "Python for every browser animation; no other language needed", feedback: "Browser animation is normally client-side work handled by browser technologies." }, PracticeOption { value: "ai-only", label: "Python only for AI; data analysis uses a different language", feedback: "Python is widely used for data analysis as well as AI." }, PracticeOption { value: "games", label: "Python for every browser animation; no server work is needed", feedback: "Animations run in the browser, but accounts and stored data still need server-side work. Python commonly handles that layer." }], answer: "web-backend", accepted: &[], hint: "", explanation: "Different layers use different tools. Python is often the backend and data language; the browser still needs client-side technology.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        4 => Practice { id: "l4-review", lesson_order: 4, title: "Lesson review", kind: PracticeKind::Choice, prompt: "Which statement is the most accurate comparison?", options: &[PracticeOption { value: "tradeoffs", label: "Languages make different trade-offs; the best choice depends on the task, constraints, and ecosystem.", feedback: "Correct. Requirements come before preference." }, PracticeOption { value: "python-always", label: "Python is always the fastest and best choice.", feedback: "Python is readable and productive, but it is not always the fastest or best fit." }, PracticeOption { value: "same", label: "All languages have identical syntax, so only the name changes.", feedback: "Syntax, types, runtimes, and ecosystems differ substantially." }, PracticeOption { value: "newest", label: "The newest language is always the best choice for every new project.", feedback: "Recency is not a requirement. Ecosystems, platform fit, team skills, and constraints decide the choice." }], answer: "tradeoffs", accepted: &[], hint: "", explanation: "A fair comparison names strengths and costs and connects them to the problem being solved.", starter_code: "", failure: "", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        5 => Practice { id: "l5-guided-version", lesson_order: 5, title: "Guided activity: verify Python", kind: PracticeKind::Text, prompt: "Type one command that checks the installed Python version on your system. Use the Windows, macOS, or Linux form shown in the lesson.", options: &[], answer: "", accepted: &["python --version", "py --version", "python3 --version"], hint: "Start with python or py.", explanation: "Both commands ask a Python launcher to report its version. On macOS and Linux, python3 --version is the usual form.", starter_code: "", failure: "Use a version flag with the Python command, for example python --version. The exact command matters, not the version number.", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        6 => Practice { id: "l6-guided-extension", lesson_order: 6, title: "Guided activity: name the extension", kind: PracticeKind::Text, prompt: "Which VS Code extension provides Python language support, running, debugging, and interpreter selection?", options: &[], answer: "", accepted: &["python", "python extension", "microsoft python", "python by microsoft"], hint: "It has the same name as the language.", explanation: "The official Python extension adds language support and connects VS Code to an interpreter. Install it from the Extensions view.", starter_code: "", failure: "Name the extension that is simply called Python. It is published by Microsoft and is separate from the Python interpreter.", expected_output: "", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &[] },
+        7 => Practice { id: "l7-independent", lesson_order: 7, title: "Independent practice: a three-line introduction", kind: PracticeKind::Code, prompt: "Write a program that prints three lines: your name, your course, and one thing you want to build with Python. Use a separate print() statement for each line.", options: &[], answer: "", accepted: &[], hint: "Write three print() statements.", explanation: "Separate print() calls keep each detail on its own line. Labels make the output easier to read.", starter_code: "# Print your introduction\n", failure: "The program should print three non-empty lines: a name, a course, and something you want to build.", expected_output: "", min_print_calls: 3, min_comments: 0, min_output_lines: 3, source_requires: &[] },
+        8 => Practice { id: "l8-independent", lesson_order: 8, title: "Independent practice: a mini profile", kind: PracticeKind::Code, prompt: "Write a program that produces exactly these two lines:\nName: Asha\nLanguages: Python, Java, C\nUse a label, the three language values, sep=\", \", and end=\" \" so the label and the language list share one line.", options: &[], answer: "", accepted: &[], hint: "Print the name line first.", explanation: "The label call ends with a space instead of a newline, so the language call continues on the same line and uses a comma-space separator.", starter_code: "# Build the profile output\n# Line 1: the name\n# Line 2: the label with end, then the languages with sep\n", failure: "The console should contain exactly two lines: Name: Asha and Languages: Python, Java, C.", expected_output: "Name: Asha\nLanguages: Python, Java, C", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &["end=\" \"", "sep=\", \""] },
+        9 => Practice { id: "l9-independent", lesson_order: 9, title: "Independent practice: document a profile", kind: PracticeKind::Code, prompt: "Write a program with at least two useful comments and three printed lines: a heading, a name line, and a goal line. The output must be exactly:\nMY PROFILE\nName: Ravi\nGoal: Learn Python", options: &[], answer: "", accepted: &[], hint: "Comment the profile section and the goal section separately.", explanation: "Comments explain the source without changing the output. Separate print() calls produce the three visible lines.", starter_code: "", failure: "The console should contain MY PROFILE, Name: Ravi, and Goal: Learn Python. The source needs at least two meaningful comments written by you.", expected_output: "MY PROFILE\nName: Ravi\nGoal: Learn Python", min_print_calls: 3, min_comments: 2, min_output_lines: 0, source_requires: &[] },
+        10 => Practice { id: "l10-guided", lesson_order: 10, title: "Guided coding: use an indented block", kind: PracticeKind::Code, prompt: "Write a program that assigns 80 to a variable named score, then uses an if statement to print exactly Pass when score is at least 50.", options: &[], answer: "", accepted: &[], hint: "The first line creates the variable: score = 80.", explanation: "The assignment stores 80 in score. The if condition is true, so Python executes the indented print() statement and displays Pass.", starter_code: "# Assign a score, then print Pass when it is at least 50\n", failure: "The program should print exactly Pass. Check the variable name, the comparison, the colon, and the indentation.", expected_output: "Pass", min_print_calls: 0, min_comments: 0, min_output_lines: 0, source_requires: &["score=80", "if score >= 50:"] },
         _ => return None,
     };
     Some(practice)
 }
 
-fn contains_print_call(source: &str) -> bool {
+fn count_print_calls(source: &str) -> usize {
     let chars: Vec<char> = source.chars().collect();
+    let mut count = 0;
     let mut i = 0;
     while i + 5 <= chars.len() {
         if chars[i..i + 5] == ['p', 'r', 'i', 'n', 't']
@@ -1805,14 +1812,24 @@ fn contains_print_call(source: &str) -> bool {
                 j += 1;
             }
             if j < chars.len() && chars[j] == '(' {
-                return true;
+                count += 1;
+                i = j + 1;
+                continue;
             }
             i = j.max(i + 1);
         } else {
             i += 1;
         }
     }
-    false
+    count
+}
+
+fn normalize_source_code(source: &str) -> String {
+    source
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| if c == '\'' { '"' } else { c })
+        .collect()
 }
 
 pub fn validate_practice(
@@ -1827,13 +1844,26 @@ pub fn validate_practice(
             if answer == practice.answer {
                 (true, practice.explanation.to_string())
             } else {
-                (false, "Not quite. Review the hint and try again.".to_string())
+                let feedback = practice
+                    .options
+                    .iter()
+                    .find(|o| o.value == answer)
+                    .map(|o| o.feedback)
+                    .filter(|f| !f.is_empty());
+                (
+                    false,
+                    feedback
+                        .map(|f| f.to_string())
+                        .unwrap_or_else(|| "Not quite. Review the hint and try again.".to_string()),
+                )
             }
         }
         PracticeKind::Text => {
             let normalized = answer.trim().to_lowercase();
             if practice.accepted.iter().any(|a| *a == normalized) {
                 (true, practice.explanation.to_string())
+            } else if !practice.failure.is_empty() {
+                (false, practice.failure.to_string())
             } else {
                 (
                     false,
@@ -1845,21 +1875,23 @@ pub fn validate_practice(
             if !error.is_empty() {
                 return (false, format!("Python reported an error: {error}"));
             }
-            let passed = match practice.id {
-                "first-print" => output.trim() == "Hello, Python!",
-                "comment-practice" => {
-                    let own_comment = source.lines().any(|line| {
-                        let t = line.trim();
-                        t.strip_prefix('#')
-                            .map(|rest| !rest.trim().is_empty())
-                            .unwrap_or(false)
-                            && t != "# Explain what the greeting is for"
-                    });
-                    own_comment && output.trim() == "Welcome to Python!"
-                }
-                "syntax-practice" => output.trim() == "Hello" && contains_print_call(source),
-                _ => false,
-            };
+            let non_empty_lines: Vec<&str> =
+                output.lines().filter(|l| !l.trim().is_empty()).collect();
+            let mut passed = (practice.expected_output.is_empty()
+                || output.trim() == practice.expected_output.trim())
+                && count_print_calls(source) >= practice.min_print_calls
+                && non_empty_comments(source).len() >= practice.min_comments
+                && non_empty_lines.len() >= practice.min_output_lines;
+            if passed && practice.min_output_lines > 0 {
+                passed = non_empty_lines.iter().all(|l| l.contains(':'));
+            }
+            if passed && !practice.source_requires.is_empty() {
+                let normalized = normalize_source_code(source);
+                passed = practice
+                    .source_requires
+                    .iter()
+                    .all(|n| normalized.contains(&normalize_source_code(n)));
+            }
             if passed {
                 (true, practice.explanation.to_string())
             } else {
@@ -1868,7 +1900,6 @@ pub fn validate_practice(
         }
     }
 }
-
 fn output_lines(output: &str) -> Vec<String> {
     output.replace("\r\n", "\n").replace('\r', "\n").split('\n').map(|s| s.to_string()).collect()
 }
