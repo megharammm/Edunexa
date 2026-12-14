@@ -142,10 +142,15 @@ if (PYTHON_MODULE_ONE_LESSONS.length !== 10) throw new Error("expected 10 Module
 if (moduleOneSteps.length !== 115) {
   throw new Error("expected 115 Module 1 steps, got " + moduleOneSteps.length);
 }
-for (const [name, lessons] of [["Module 2", PYTHON_MODULE_TWO_LESSONS], ["Module 3", PYTHON_MODULE_THREE_LESSONS]]) {
+for (const [name, lessons, expectedLessons, expectedSteps] of [
+  ["Module 2", PYTHON_MODULE_TWO_LESSONS, 5, 48],
+  // Module 3 is being rebuilt from 5 to 8 lessons phase by phase. Update the
+  // expected pair only after a phase's lesson is complete and tested.
+  ["Module 3", PYTHON_MODULE_THREE_LESSONS, 8, 99],
+]) {
   const steps = lessons.flatMap((l) => l.steps).length;
-  if (lessons.length !== 5 || steps !== 48) {
-    throw new Error(`expected 5 ${name} lessons with 48 steps, got ${lessons.length}/${steps}`);
+  if (lessons.length !== expectedLessons || steps !== expectedSteps) {
+    throw new Error(`expected ${expectedLessons} ${name} lessons with ${expectedSteps} steps, got ${lessons.length}/${steps}`);
   }
 }
 

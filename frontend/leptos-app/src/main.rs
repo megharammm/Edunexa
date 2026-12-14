@@ -1655,12 +1655,85 @@ async fn main() {
         course_slug: &str,
         lesson_slug: &str,
     ) -> Result<(u32, u32), guided_lesson::GuidedLessonError> {
+        // Local draft preview: resolve straight from the compiled curriculum so
+        // all eight Module 3 lessons can run code without production rows. It is
+        // enabled only by the local env switch, never in production.
+        if edunexa::app::local_draft_preview_enabled() && require_admin(token).await {
+            if let Some(pair) = resolve_local_draft_lesson(course_slug, lesson_slug) {
+                return Ok(pair);
+            }
+        }
+        // Admins may review unpublished lessons in the draft preview. The
+        // lessons RLS policy hides drafts from the normal embed, so the
+        // preview resolves through the admin RPC instead.
+        if require_admin(token).await {
+            if let Some(pair) = resolve_admin_preview_lesson(token, course_slug, lesson_slug).await {
+                return Ok(pair);
+            }
+        }
         let token = token.to_string();
         guided_lesson::resolve_with(course_slug, lesson_slug, move |path| {
             let token = token.clone();
             async move { sb_get_value(&token, &path).await }
         })
         .await
+    }
+
+    /// Resolves a lesson slug against the compiled curriculum for the local
+    /// draft preview. It performs no database lookup at all.
+    fn resolve_local_draft_lesson(course_slug: &str, lesson_slug: &str) -> Option<(u32, u32)> {
+        if course_slug != edunexa::app::PYTHON_GUIDED_COURSE_SLUG {
+            return None;
+        }
+        for module in 1..=3u32 {
+            for sort_order in 1..=13u32 {
+                if let Some(lesson) = edunexa::app::guided_lesson_in_module(module, sort_order) {
+                    if slugify_main(lesson.title) == lesson_slug {
+                        return Some((module, sort_order));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Resolves a draft lesson for the admin preview using the
+    /// administrator-authorised content RPC. Enrollment is not required here:
+    /// the caller has already proved administrator access.
+    async fn resolve_admin_preview_lesson(
+        token: &str,
+        course_slug: &str,
+        lesson_slug: &str,
+    ) -> Option<(u32, u32)> {
+        let courses = sb_get_value(
+            token,
+            "/rest/v1/courses?select=id,title,slug&is_published=eq.true",
+        )
+        .await?;
+        let course = courses.as_array()?.iter().find(|c| {
+            let source = c
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| c.get("title").and_then(|v| v.as_str()).unwrap_or(""));
+            slugify_main(source) == course_slug
+        })?;
+        let course_id = course.get("id")?.as_str()?;
+        let modules = edunexa::app::load_admin_content(token, course_id).await;
+        for module in &modules {
+            for lesson in &module.lessons {
+                if slugify_main(&lesson.title) != lesson_slug {
+                    continue;
+                }
+                let module_sort = u32::try_from(module.sort_order).ok()?;
+                let lesson_sort = u32::try_from(lesson.sort_order).ok()?;
+                if edunexa::app::guided_lesson_in_module(module_sort, lesson_sort).is_none() {
+                    return None;
+                }
+                return Some((module_sort, lesson_sort));
+            }
+        }
+        None
     }
 
     async fn project_run_handler(

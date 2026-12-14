@@ -1,7 +1,9 @@
 -- Python Beginner Modules 2 and 3 content import (generated).
 -- Source: frontend/static/assets/python-curriculum/ via scripts/build-python-modules-2-3-sql.mjs
 -- Upserts lessons by (module_id, sort_order): existing lesson IDs, publication
--- state and student progress are preserved. New rows start unpublished.
+-- state and student progress are preserved. Module 3 grows from 5 to 8 lessons:
+-- the assessment row moves from position 5 to 8 (same id) and three new rows
+-- receive fixed ids. New rows start unpublished.
 -- No schema, auth, RLS, enrollment, or progress-table changes.
 -- Run this file in Supabase Dashboard > SQL Editor (idempotent).
 BEGIN;
@@ -10,7 +12,8 @@ DO $preflight$
 DECLARE
   v_course_count integer;
   v_module_count integer;
-  v_unexpected integer;
+  v_m2 integer;
+  v_m3 integer;
 BEGIN
   SELECT count(*) INTO v_course_count
   FROM public.courses c
@@ -30,19 +33,66 @@ BEGIN
     RAISE EXCEPTION 'Expected Module 2 and Module 3 rows for python-programming-basic; found % module(s)', v_module_count;
   END IF;
 
-  SELECT count(*) INTO v_unexpected
+  SELECT count(*) INTO v_m2
   FROM public.lessons l
   JOIN public.course_modules m ON m.id = l.module_id
   JOIN public.courses c ON c.id = m.course_id
-  WHERE c.slug = 'python-programming-basic'
-    AND m.sort_order IN (2, 3)
-    AND l.sort_order NOT BETWEEN 1 AND 5;
+  WHERE c.slug = 'python-programming-basic' AND m.sort_order = 2;
 
-  IF v_unexpected > 0 THEN
-    RAISE EXCEPTION 'Unexpected lesson occupies a Module 2/3 order outside 1-5; refusing to overwrite';
+  IF v_m2 <> 5 THEN
+    RAISE EXCEPTION 'Expected exactly 5 Module 2 lessons before import; found %', v_m2;
+  END IF;
+
+  SELECT count(*) INTO v_m3
+  FROM public.lessons l
+  JOIN public.course_modules m ON m.id = l.module_id
+  JOIN public.courses c ON c.id = m.course_id
+  WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3;
+
+  IF v_m3 NOT IN (5, 8) THEN
+    RAISE EXCEPTION 'Expected 5 or 8 Module 3 lessons before import; found %', v_m3;
   END IF;
 END;
 $preflight$;
+
+-- Move the existing Module 3 assessment row from position 5 to position 8 so
+-- its id and every student progress association survive the restructure.
+DO $move$
+DECLARE
+  v_count integer;
+  v_old_id uuid;
+  v_old_title text;
+BEGIN
+  SELECT count(*) INTO v_count
+  FROM public.lessons l
+  JOIN public.course_modules m ON m.id = l.module_id
+  JOIN public.courses c ON c.id = m.course_id
+  WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3;
+
+  IF v_count = 5 THEN
+    SELECT l.id, l.title INTO v_old_id, v_old_title
+    FROM public.lessons l
+    JOIN public.course_modules m ON m.id = l.module_id
+    JOIN public.courses c ON c.id = m.course_id
+    WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3 AND l.sort_order = 5;
+
+    IF v_old_title IS DISTINCT FROM 'Module 3 Assessment and Final Project' THEN
+      RAISE EXCEPTION 'Refusing to move Module 3 lesson 5: unexpected title %', v_old_title;
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM public.lessons l
+      JOIN public.course_modules m ON m.id = l.module_id
+      JOIN public.courses c ON c.id = m.course_id
+      WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3 AND l.sort_order = 8
+    ) THEN
+      RAISE EXCEPTION 'Module 3 lesson 8 already exists; refusing to overwrite it';
+    END IF;
+
+    UPDATE public.lessons SET sort_order = 8 WHERE id = v_old_id;
+  END IF;
+END;
+$move$;
 
 INSERT INTO public.lessons (module_id, title, content, sort_order, is_published)
 SELECT m.id, v.title, v.content, v.sort_order, false
@@ -1606,6 +1656,7 @@ CROSS JOIN (VALUES
 - Explain the difference between parameters and arguments and predict what a call prints.
 - Use return to send a value back to the caller and consume that value in an expression.
 - Recognise that a function without return produces None, and why printing inside is not returning.
+- Trace a call through the body, including an early return, and explain why parameters are local names.
 
 ### Step 1: Write the recipe once, cook many times
 
@@ -1645,6 +1696,8 @@ add(5, 7)
 
 This prints 12. The body is reusable because `a` and `b` are placeholders: `add(10, 20)` would print 30 without changing a single line of the definition.
 
+The number of arguments must match the number of parameters. `add(5)` raises a TypeError because `b` never received a value, and `add(1, 2, 3)` fails because there is no third parameter to receive 3.
+
 ### Step 3: return sends a value back to the caller
 
 Printing inside a function shows a result to a human, but the caller gets nothing it can use. `return` is different: it hands a value back to the exact place that made the call, and the function ends at that point.
@@ -1667,7 +1720,56 @@ Expected output:
 
 Because the returned value lands in the caller's hands, it can be stored in a variable, printed, compared in a condition, or used in further arithmetic - `double(4) + 1` is 9. If a function reaches its end without a `return`, or executes a bare `return`, the caller receives `None`. That includes functions that only print: their caller gets None even though text appeared on the screen, which is why `print(add(5, 7))` can surprise beginners with extra output and a printed `None`.
 
-### Step 4: Knowledge check: a valid definition
+### Step 4: Parameters are local, and return ends the call
+
+A parameter is a **local name**: it exists only while that call of the function is running. The argument's value is bound to it at the start of the call, and the name disappears when the call ends. Other variables created in the body are local too.
+
+```python
+score = 100
+
+def bump(value):
+    value = value + 1
+    return value
+
+print(bump(score))
+print(score)
+```
+
+Expected output:
+
+```text
+101
+100
+```
+
+Inside the call, `value` starts as 100 and is rebound to 101, and that 101 is returned. The outer `score` is a different name in a different scope, so it is still 100. Reassigning a parameter never changes the caller's variable. (A list passed as an argument is a separate story - Module 3 Lesson 3 covers how mutable values behave.)
+
+`return` also exits immediately. The first return that runs ends the call; nothing below it in the same path executes:
+
+```python
+def sign(number):
+    if number < 0:
+        return "negative"
+    if number == 0:
+        return "zero"
+    return "positive"
+
+print(sign(-4))
+print(sign(0))
+print(sign(9))
+```
+
+Expected output:
+
+```text
+negative
+zero
+positive
+```
+
+For -4 the first branch returns and the rest is skipped. For 0 the first condition is False, the second returns, and the final line is skipped. This pattern - handle special cases early with return - keeps deeply nested if blocks out of your functions.
+
+### Step 5: Knowledge check: a valid definition
 
 **Task:** Which definition correctly defines a function named shout that takes one parameter word?
 
@@ -1685,7 +1787,7 @@ Choose one answer:
 
 **Why:** def name(parameters): introduces the function, and its body follows indented. The colon and the def keyword are both required.
 
-### Step 5: Predict: using a returned value
+### Step 6: Predict: using a returned value
 
 **Task:** What does this program print? def triple(value): return value * 3, then print(triple(3) + 1).
 
@@ -1703,7 +1805,31 @@ Choose one answer:
 
 **Why:** triple(3) returns 9 to the caller. The caller computes 9 + 1 and prints 10.
 
-### Step 6: Guided coding: a function that returns an area
+### Step 7: Explain: print or return?
+
+**Task:** A classmate writes a function that prints its result, then calls it inside another print(). The console shows the answer correctly and then None. In one or two sentences, explain why the caller receives None and how the function should be changed.
+
+Write your answer in the box (The caller receives ... because ...).
+
+**Expected answer:** See the explanation.
+
+**Why:** print displays the value but hands nothing back, so the caller receives None. The function should return the value and let the caller decide whether to print it.
+
+#### Hints
+
+- Ask what value the expression print(the_function(...)) evaluates to.
+
+- A function that only prints never supplies a value to its caller.
+
+- Replace the inner print with return so the outer print receives the real value.
+
+#### Solution
+
+**Answer:** The function only calls print, so the caller receives None and the outer print displays it. Change the function to return the value instead, and keep a single print at the outer level.
+
+print displays; return hands a value back. Mixing both prints the value twice, once from each level.
+
+### Step 8: Guided coding: a function that returns an area
 
 **Task:** Define a function area_of_square(side) that returns side * side, then print the result of calling it with 5.
 
@@ -1750,7 +1876,7 @@ print(area_of_square(5))
 
 The function returns 25 for side 5, and the caller prints that returned value.
 
-### Step 7: Debug: the caller receives None
+### Step 9: Debug: the caller receives None
 
 **Task:** The program should print only 12, but it prints 12 and then None. The calculation itself is correct - the problem is how the result leaves the function.
 
@@ -1800,7 +1926,7 @@ print(add(5, 7))
 
 The function returns 12 to the caller. The single outer print() displays it once, with no extra None.
 
-### Step 8: Independent practice: a grade label function
+### Step 10: Independent practice: a grade label function
 
 **Task:** Define grade_label(score) so it returns Excellent at 90 or above, Pass at 60 or above and Retry below 60, using return in each branch. Then print grade_label(82).
 
@@ -1852,11 +1978,62 @@ print(grade_label(82))
 
 82 reaches the second branch and returns Pass. The caller prints the returned value.
 
-### Step 9: Common mistakes and lesson summary
+### Step 11: Independent practice: an early return
+
+**Task:** Define safe_divide(a, b) that returns a / b, but returns None when b is 0. Use an early return for the zero case. Print safe_divide(10, 2) and then safe_divide(10, 0).
+
+**Your task:**
+
+- Define the function with two parameters, a and b.
+
+- Check b == 0 first and return None immediately in that branch.
+
+- After the guard, return a / b. Then print both calls.
+
+**Starter code:**
+
+```python
+# Define safe_divide(a, b) with a guard, then print both calls
+```
+
+**Expected output:**
+
+```text
+5.0
+None
+```
+
+**Expected behaviour:** The console shows 5.0 on the first line and None on the second.
+
+**Why this works:** safe_divide(10, 2) skips the guard and returns 5.0. safe_divide(10, 0) hits the guard and returns None without dividing, so no ZeroDivisionError occurs.
+
+#### Hints
+
+- Put the guard first: if b == 0, return None.
+
+- Only after the guard, return a / b.
+
+- Print each call on its own line to get 5.0 and None.
+
+#### Solution
+
+```python
+def safe_divide(a, b):
+    if b == 0:
+        return None
+    return a / b
+
+print(safe_divide(10, 2))
+print(safe_divide(10, 0))
+```
+
+The guard handles the impossible division and exits early. The normal path returns the quotient.
+
+### Step 12: Common mistakes and lesson summary
 
 Review the mistakes below before the final check. The return-versus-print distinction causes most early function confusion, so reread it if your caller ever printed None.
 
-### Step 10: Lesson review
+### Step 13: Lesson review
 
 **Task:** What is the essential difference between print() inside a function and return inside a function?
 
@@ -1880,6 +2057,7 @@ Choose one answer:
 - **Printing inside the function and also printing the call, producing a stray None.** Decide who owns the output: return the value and let the caller print it, exactly once.
 - **Forgetting that return ends the function immediately.** Code after a return on the same path never runs. That is useful for early decisions, but keep returns deliberate.
 - **Calling with the wrong number of arguments.** Count parameters in the definition and arguments in the call. They must match, or Python reports a TypeError.
+- **Assuming a parameter is the caller's variable.** Parameters are local names bound to the argument's value. Reassigning one does not change the caller's variable.
 
 ## Lesson summary
 
@@ -1887,13 +2065,15 @@ Choose one answer:
 - Parameters are placeholders in the definition; arguments are the actual values supplied at a call.
 - return hands a value back to the caller, where it can be stored, printed or computed with.
 - A function with no return gives its caller None, even if it printed something.
-- Well-factored functions return values; the caller decides how to display them.
+- return ends the call immediately, so early returns can replace deep nesting.
+- Parameters and body variables are local to the call; the caller's variables keep their own values.
 $edunexa_m3_l01$, 1),
     ('Parameters, Defaults and Scope', $edunexa_m3_l02$
 # Module 3 Lesson 2 -- Parameters, Defaults and Scope
 
 ## Learning objectives
 
+- Match positional arguments to parameters and explain why their order matters.
 - Give parameters default values and predict calls that rely on those defaults.
 - Pass arguments by keyword so the order at the call site does not matter.
 - Explain scope: names created inside a function are local and do not overwrite the caller's variables.
@@ -1903,9 +2083,36 @@ $edunexa_m3_l01$, 1),
 
 A printer dialog opens with sensible settings already chosen: colour on, one copy, A4 paper. You change only the settings you care about. Function parameters with **default values** work the same way: the definition supplies a value that is used whenever the caller does not provide one.
 
-Defaults keep common calls short - `welcome("Asha")` instead of repeating the course every time - while still allowing unusual calls to override them. This lesson covers default parameters, keyword arguments, and scope: which names belong to the function, which belong to the caller, and why changing a parameter inside a function never surprises the caller by rewriting its variables.
+Defaults keep common calls short - `welcome("Asha")` instead of repeating the course every time - while still allowing unusual calls to override them. This lesson covers parameters and arguments precisely, default parameters, keyword arguments, and scope: which names belong to the function, which belong to the caller, and why changing a parameter inside a function never surprises the caller by rewriting its variables.
 
-### Step 2: Default values and keyword arguments
+### Step 2: Parameters are names; arguments are values
+
+It is worth separating two words that beginners often mix:
+
+- A **parameter** is a name in the function definition. It is a local variable that receives a value when the function is called.
+- An **argument** is the actual value supplied at the call site.
+
+```python
+def describe(price, quantity):
+    total = price * quantity
+    return f"{quantity} items cost {total}"
+
+print(describe(250, 3))
+print(describe(quantity=2, price=100))
+```
+
+Expected output:
+
+```text
+3 items cost 750
+2 items cost 200
+```
+
+`describe` has two parameters, `price` and `quantity`. The call `describe(250, 3)` supplies two **positional arguments**: 250 is matched to the first parameter and 3 to the second, purely by position. Swap them - `describe(3, 250)` - and the function still runs, but the sentence becomes nonsense: 250 items at 3 each. Order matters for positional arguments.
+
+The second call uses **keyword arguments**: each value is labelled with the parameter name, so `quantity=2, price=100` works even though the order is reversed. Keyword arguments make calls self-documenting, and they are the only way to skip a parameter that has a default.
+
+### Step 3: Default values and keyword arguments
 
 A default is written in the definition with `=`, after any parameters without defaults:
 
@@ -1926,9 +2133,11 @@ Welcome Asha to Java
 Welcome Asha to Java
 ```
 
-Three call styles appear here. `welcome("Asha")` omits `course`, so the default `"Python"` is used. `welcome("Asha", "Java")` supplies both values positionally, overriding the default. `welcome(course="Java", name="Asha")` uses **keyword arguments**: each value is labelled with its parameter name, so their order no longer matters. Keyword arguments are also the clearest way to override just one setting in a long parameter list, such as `welcome("Asha", course="Java")` - name first by position, course by keyword.
+Three call styles appear here. `welcome("Asha")` omits `course`, so the default `"Python"` is used. `welcome("Asha", "Java")` supplies both values positionally, overriding the default. `welcome(course="Java", name="Asha")` uses keyword arguments, so their order no longer matters. Keyword arguments are also the clearest way to override just one setting in a long parameter list, such as `welcome("Asha", course="Java")` - name first by position, course by keyword.
 
-### Step 3: Scope: local names stay inside the function
+Two rules keep defaults predictable. First, parameters with defaults must come after parameters without them: `def welcome(name="student", course)` is a syntax error. Second, a default is evaluated once when the function is defined, not on every call, so keep defaults simple values such as numbers, strings and `None`.
+
+### Step 4: Scope: local names stay inside the function
 
 Names created inside a function body - its parameters and any assignments there - are **local** to that call. They disappear when the function returns, and assigning to a local name never rewrites a same-named variable in the caller:
 
@@ -1949,11 +2158,28 @@ Expected output:
 82
 ```
 
-The call passes the value 82 into the parameter `marks`. Setting that parameter to 0 changes only the local copy, which is returned and printed first. The caller's `score` still holds 82, printed second. Reading an outer variable inside a function is allowed (the function can look it up), but for maintainable code prefer passing values as parameters: the contract of the function - what it needs and what it returns - stays visible in its heading.
+The call passes the value 82 into the parameter `marks`. Setting that parameter to 0 changes only the local copy, which is returned and printed first. The caller's `score` still holds 82, printed second.
 
-Scope interacts with defaults in one more useful way: default expressions are evaluated once, when the function is defined, so keep them simple values such as numbers and strings.
+Reading a name from the outer program is allowed - the function looks it up when the local scope has no such name:
 
-### Step 4: Knowledge check: which value is used?
+```python
+rate = 0.18
+
+def with_tax(amount):
+    return amount + amount * rate
+
+print(with_tax(100))
+```
+
+Expected output:
+
+```text
+118.0
+```
+
+That works, but a function that quietly depends on an outer variable is harder to reuse and test. Prefer making the dependency a parameter, with a default if it is usually the same: `def with_tax(amount, rate=0.18)`. The caller can now see, override or test the rate. Reading outer values is allowed; assigning to an outer variable from inside a function is a more advanced topic and is deliberately not needed here.
+
+### Step 5: Knowledge check: which value is used?
 
 **Task:** Given def welcome(name, course="Python"): ..., what does welcome("Mia") use for course?
 
@@ -1971,7 +2197,7 @@ Choose one answer:
 
 **Why:** When an argument is omitted, the parameter keeps its default. welcome("Mia") therefore uses course = "Python".
 
-### Step 5: Predict: scope protects the caller
+### Step 6: Predict: scope protects the caller
 
 **Task:** What does this program print? score = 82; def reset(marks): marks = 0; return marks; then print(reset(score)) and print(score).
 
@@ -1989,7 +2215,31 @@ Choose one answer:
 
 **Why:** Parameters are local copies. reset returns 0 from its local marks, and the caller's score remains 82.
 
-### Step 6: Guided coding: a default course
+### Step 7: Explain: why the default, and when a keyword?
+
+**Task:** For def welcome(name, course="Python"), explain in two or three sentences why welcome("Mia") still uses Python for the course, and describe one situation where you would call it with a keyword argument instead.
+
+Write your answer in the box (welcome("Mia") uses ... because ... I would use a keyword argument when ...).
+
+**Expected answer:** See the explanation.
+
+**Why:** Only name is supplied, so course keeps its default value. A keyword argument such as welcome("Mia", course="Java") is useful when you want to override one setting in a longer parameter list without counting positions.
+
+#### Hints
+
+- What does the call welcome("Mia") actually supply? Only one value.
+
+- Which parameter has no supplied value, and what fills the gap?
+
+- A keyword argument is written like course="Java" at the call site. When would that be clearer than a positional value?
+
+#### Solution
+
+**Answer:** welcome("Mia") supplies only the name, so the course argument is omitted and its default value Python is used. I would use a keyword argument such as welcome("Mia", course="Java") when overriding one setting in a long parameter list, because the label makes the call readable without counting positions.
+
+Omitted arguments fall back to defaults; keyword arguments label values so order and position stop mattering.
+
+### Step 8: Guided coding: a default course
 
 **Task:** Define welcome(name, course="Python") so it returns Welcome NAME to COURSE using an f-string. Then print welcome("Asha") and rely on the default course.
 
@@ -2036,7 +2286,7 @@ print(welcome("Asha"))
 
 name receives "Asha" from the call and course keeps its default, so the returned greeting names Python as the course.
 
-### Step 7: Debug: the heading does not parse
+### Step 9: Debug: the heading does not parse
 
 **Task:** The program should print Hello Mia in Python, but Python reports a syntax error in the function heading. Repair the definition and keep the default course.
 
@@ -2086,7 +2336,7 @@ print(greet("Mia"))
 
 With the comma restored, name receives "Mia" and course keeps its default, producing the expected greeting.
 
-### Step 8: Independent practice: repeat a word
+### Step 10: Independent practice: repeat a word
 
 **Task:** Define repeat_word(word, times=2) so it returns word repeated times times, using the * operator. Print repeat_word("go") and rely on the default.
 
@@ -2133,11 +2383,66 @@ print(repeat_word("go"))
 
 The default times value is 2, so the function returns "go" repeated twice: gogo.
 
-### Step 9: Common mistakes and lesson summary
+### Step 11: Independent practice: defaults and keyword arguments
+
+**Task:** Define clamp(value, low=0, high=100) that returns low when value is below low, high when it is above high, and value otherwise. Print clamp(120), clamp(-5) and clamp(50, 10, 60).
+
+**Your task:**
+
+- Give low the default 0 and high the default 100, in that order.
+
+- Test value < low first and return low; then test value > high and return high.
+
+- Return value when neither test matches. Print the three calls, one per line.
+
+**Starter code:**
+
+```python
+# Define clamp with defaults, then print the three calls
+```
+
+**Expected output:**
+
+```text
+100
+0
+50
+```
+
+**Expected behaviour:** The console shows 100, then 0, then 50.
+
+**Why this works:** 120 is above the default high, so it becomes 100. -5 is below the default low, so it becomes 0. 50 sits inside the explicit bounds 10 and 60, so it is returned unchanged.
+
+#### Hints
+
+- The heading is def clamp(value, low=0, high=100):.
+
+- Handle the lower bound first, then the upper bound, then return the untouched value.
+
+- The third call supplies all three values positionally, overriding both defaults.
+
+#### Solution
+
+```python
+def clamp(value, low=0, high=100):
+    if value < low:
+        return low
+    if value > high:
+        return high
+    return value
+
+print(clamp(120))
+print(clamp(-5))
+print(clamp(50, 10, 60))
+```
+
+The defaults make the first two calls short, and the third call overrides both bounds positionally. Each branch returns as soon as it applies.
+
+### Step 12: Common mistakes and lesson summary
 
 Review the mistakes below before the final check. Missing commas in parameter lists and expecting local changes to leak into the caller are the two classic errors here.
 
-### Step 10: Lesson review
+### Step 13: Lesson review
 
 **Task:** A function assigns 0 to its parameter marks. The caller passed its score variable (82) as the argument. What is score afterwards?
 
@@ -2161,274 +2466,400 @@ Choose one answer:
 - **Expecting a default to override an explicitly passed argument.** Defaults apply only when the caller omits the argument. Any supplied value - positional or keyword - wins.
 - **Expecting local assignments to change the caller's variables.** Parameters and local names belong to the call. Return a new value if the caller needs something changed.
 - **Putting a non-default parameter after a default one.** Parameters without defaults must come first; Python requires defaults to trail the parameter list.
+- **Using a keyword name that does not match the parameter.** The label in a keyword argument must be the exact parameter name: repeat_word(word="go") works, repeat_word(text="go") raises TypeError.
 
 ## Lesson summary
 
+- Parameters are local names in the definition; arguments are the values supplied at each call.
+- Positional arguments are matched left to right, so their order matters.
 - A default value in the definition is used whenever the caller omits that argument.
 - Keyword arguments label values by parameter name, so call order does not matter.
-- Parameters and local names are scoped to the call and discarded on return.
-- Assigning to a parameter never rewrites the caller's variable that supplied the argument.
-- Pass needed values as parameters and return results explicitly for maintainable functions.
+- Parameters and local names are scoped to the call and discarded on return; assigning to one never rewrites the caller's variable.
+- Prefer passing outer values as parameters instead of reading them from the surrounding program.
 $edunexa_m3_l02$, 2),
     ('Lists and Dictionaries', $edunexa_m3_l03$
 # Module 3 Lesson 3 -- Lists and Dictionaries
 
 ## Learning objectives
 
-- Create lists and access items by index, including negative indexes from the end.
-- Measure a list with len(), test membership with in, and slice a range of items.
-- Update lists with append() and item assignment without losing track of positions.
-- Create a dictionary, look values up by key, and use get() with a default for missing keys.
+- Explain what a collection is and why one name holding many values is useful.
+- Create a list, read items by index (including negative indexes), and update an item.
+- Add and remove list items with append() and remove(), and measure a list with len().
+- Create a dictionary, read values by key, and add, update or delete entries.
+- Test membership with in for both lists and dictionaries, and explain what in checks for each.
+- Choose a list for ordered positions or a dictionary for lookup by a unique key.
 
-### Step 1: Ordered lists and lookup dictionaries
+### Step 1: Many values under one name
 
-A shopping list is ordered: milk before eggs matters, and the first item is special. Your phone contacts work differently: you look someone up **by name** and get their number back. Neither shape replaces the other; programs constantly need both.
+A shopping list, a class register and a stack of exam scores have something in common: each is a **group of related values** handled together. A **collection** stores many values under one name so a program can loop over them, count them, or look one up without inventing a variable per item.
 
-Python gives you both shapes. A **list** keeps values in order, addressable by position: `scores[0]` is the first score. A **dictionary** maps keys to values, addressable by name: `record["name"]` fetches the value stored under the key `"name"`. Choosing between them is a design decision you will make in almost every program from now on, so this lesson makes both concrete: indexing, measuring, updating and looking up.
+Python's two everyday collections are the **list** and the **dictionary**. A list keeps items in order and addresses them by position - the first student, the last score. A dictionary addresses values by a **key** you choose - `student["name"]` - which is perfect when the thing you know is a name or label rather than a position.
 
-### Step 2: Lists: order, indexes and len()
+This lesson builds both from the ground up: creating them, reading and changing their contents, adding and removing items, checking what they contain, and deciding which one a problem actually needs.
 
-A list literal stores values between square brackets, separated by commas. Items are addressed by **index**, starting at 0. Negative indexes count back from the end, so `-1` is the last item:
+### Step 2: Lists: order, indexes and length
 
-```python
-scores = [70, 82, 65]
-print(scores[0])
-print(scores[-1])
-print(len(scores))
-print(90 in scores)
-print(scores)
-```
-
-Expected output:
-
-```text
-70
-65
-3
-False
-[70, 82, 65]
-```
-
-`len(scores)` counts the items (indexes run 0 to 2 for three items). `90 in scores` tests membership and answers True or False. Printing the list itself shows the whole sequence in brackets. Two traps deserve attention now: index 3 does not exist in a three-item list (indexes stop at `len - 1`), and asking for it raises an **IndexError**; and lists keep whatever order you put them in - there is no automatic sorting unless you ask for it.
-
-### Step 3: Updating lists and reading dictionaries
-
-Lists are mutable: you can grow and edit them in place. `append()` adds one item at the end, and item assignment replaces the value at an index. A **slice** `scores[:2]` copies out a range of items - here, everything before index 2:
+A list literal puts values between square brackets, separated by commas. Items are addressed by **index**, and the first item is index 0 - not 1. Think of the index as an offset from the start: the first item is zero steps away.
 
 ```python
-scores = [70, 82, 65]
-scores.append(90)
-scores[1] = 88
-print(scores)
-print(scores[:2])
-```
-
-Expected output:
-
-```text
-[70, 88, 65, 90]
-[70, 88]
-```
-
-Read the last line carefully: after the update the list is `[70, 88, 65, 90]`, and the slice `scores[:2]` copies everything before index 2, namely `[70, 88]`. Predicting slices exactly, item by item, is a skill this module keeps testing.
-
-A dictionary maps keys to values with braces and colons. Lookup uses the key, not a position:
-
-```python
-record = {"name": "Asha", "score": 82}
-print(record["name"])
-print(record.get("course", "Not set"))
+names = ["Asha", "Ravi", "Mia"]
+print(names[0])
+print(names[-1])
+print(len(names))
+print("Ravi" in names)
 ```
 
 Expected output:
 
 ```text
 Asha
-Not set
+Mia
+3
+True
 ```
 
-Direct indexing `record["course"]` would raise a **KeyError** because that key does not exist. `record.get("course", "Not set")` returns the default instead, which is the safe way to read values that may be absent. Keys are usually strings (names, labels) or numbers; the same key stored twice keeps only the latest value.
+Index 0 is Asha, index 1 is Ravi and index 2 is Mia. Negative indexes count from the end: -1 is the last item, -2 the one before it. `len(names)` is 3, so the valid indexes are 0, 1 and 2 - asking for `names[3]` raises an **IndexError** because there is no fourth item. `in` tests whether a value appears anywhere in the list.
 
-### Step 4: Knowledge check: counting from the end
-
-**Task:** scores = [70, 82, 65, 90]. Which expressions give the last and first items correctly?
-
-Choose one answer:
-
-- scores[-1] is 90 and scores[0] is 70
-
-- scores[-1] raises an error; indexes start at 1
-
-- scores[len(scores)] is the last item
-
-- scores[1] is the first item
-
-**Correct answer:** scores[-1] is 90 and scores[0] is 70
-
-**Why:** Index 0 is the first item and index -1 is the last. For [70, 82, 65, 90] those values are 70 and 90.
-
-### Step 5: Predict: append then slice
-
-**Task:** What does this program print? scores = [70, 82]; scores.append(65); print(scores); print(scores[:2]).
-
-Choose one answer:
-
-- [70, 82, 65] then [70, 82]
-
-- [70, 82, 65] then [70, 82, 65]
-
-- [65, 70, 82] then [65, 70]
-
-- [70, 82, 65] then [70]
-
-**Correct answer:** [70, 82, 65] then [70, 82]
-
-**Why:** After append the list is [70, 82, 65]. The slice [:2] takes indexes 0 and 1, printing [70, 82].
-
-### Step 6: Guided coding: grow the scores list
-
-**Task:** scores starts as [70, 82, 65]. Append 90, then print the new length and the last score using a negative index.
-
-**Your task:**
-
-- Keep the starter list and add scores.append(90).
-
-- Print len(scores) on the first output line.
-
-- Print scores[-1] on the second output line.
-
-**Starter code:**
+Lists can be changed after creation. Item assignment replaces one position, `append()` adds at the end, and `remove()` deletes the first matching value:
 
 ```python
 scores = [70, 82, 65]
-```
-
-**Expected output:**
-
-```text
-4
-90
-```
-
-**Expected behaviour:** Two lines appear: 4 then 90.
-
-**Why this works:** append grows the list to four items ending in 90. len() reports 4 and index -1 reads that final 90.
-
-#### Hints
-
-- scores.append(90) adds the new score at the end of the list.
-
-- len(scores) counts items after the append, so it should be 4.
-
-- scores[-1] reads the last item without hard-coding its position.
-
-#### Solution
-
-```python
-scores = [70, 82, 65]
+scores[1] = 88
 scores.append(90)
+scores.remove(70)
+print(scores)
 print(len(scores))
-print(scores[-1])
 ```
 
-After appending, the list has four items. Its length is 4 and its last item, at index -1, is 90.
+Expected output:
 
-### Step 7: Debug: asking for an index that does not exist
+```text
+[88, 65, 90]
+3
+```
 
-**Task:** The program must print the last score, 65, but Python raises an IndexError. Repair the index without changing the list.
+After the update the list is [70, 88, 65]; append makes it [70, 88, 65, 90]; remove(70) deletes the first 70, leaving [88, 65, 90]. Notice that `append` and `remove` change the list **in place** and return None - writing `scores = scores.append(90)` would replace your list with None. `remove` also raises a ValueError if the value is absent, so check with `in` first when unsure.
+
+### Step 3: Dictionaries: values under named keys
+
+A dictionary stores **key-value pairs** in braces. Instead of a position, each value is reached through a key you choose - usually a string that names the value.
+
+```python
+student = {"name": "Asha", "course": "Python", "score": 82}
+print(student["name"])
+student["score"] = 90
+student["city"] = "Pune"
+del student["course"]
+print(student)
+print("score" in student)
+print("course" in student)
+```
+
+Expected output:
+
+```text
+Asha
+{'name': 'Asha', 'score': 90, 'city': 'Pune'}
+True
+False
+```
+
+Reading uses the key in square brackets. Assigning to an existing key **updates** it (score became 90); assigning to a new key **adds** it (city). `del` removes an entry by key. Keys are unique - storing `"score"` twice keeps only the latest value - while different keys may hold equal values.
+
+Asking for a key that does not exist raises a **KeyError**: `student["email"]` fails after the deletion above if no email key exists. `in` checks the **keys**, not the values: `"score" in student` is True, while `90 in student` is False even though 90 is a value. When a key may be missing, `student.get("email", "Not set")` returns a default instead of raising.
+
+### Step 4: Choosing between them, and the two missing-item errors
+
+Both collections hold many values, but they answer different questions:
+
+- Use a **list** when order matters, duplicates are allowed, or you process every item in turn: a shopping list, a class register, exam scores in the order taken.
+- Use a **dictionary** when each item has a unique label and you want to look it up directly: a student profile, a price by product name, a course by course code.
+
+A shopping list is naturally a list (`["milk", "eggs", "bread"]`), while the prices you pay are naturally a dictionary (`{"milk": 45, "eggs": 30}`) because each product name identifies one price.
+
+The two collections also fail differently when the item is missing, and the error names tell you exactly what to fix:
+
+```python
+scores = [70, 82]
+print(scores[2])
+```
+
+```text
+IndexError: list index out of range
+```
+
+```python
+record = {"score": 82}
+print(record["name"])
+````
+
+```text
+KeyError: 'name'
+```
+
+An **IndexError** means the position is outside 0..len-1: check the list's length first. A **KeyError** means the key was never stored: check with `in` or use `get` with a default. In both cases the fix is to know what the collection actually contains before asking for something.
+
+### Step 5: Knowledge check: reading positions
+
+**Task:** scores = [72, 85, 90]. What do scores[1] and scores[-1] give?
+
+Choose one answer:
+
+- 85 and 90
+
+- 72 and 90
+
+- 85 and 72
+
+- An IndexError for scores[1]
+
+**Correct answer:** 85 and 90
+
+**Why:** Positive indexes count from 0 at the start; -1 is the last item. For [72, 85, 90] those are 85 and 90.
+
+### Step 6: Predict: update, add and membership
+
+**Task:** record = {"name": "Asha", "score": 82}; record["score"] = 90; record["city"] = "Pune"; print(record["score"]); print("city" in record). What prints?
+
+Choose one answer:
+
+- 90 then True
+
+- 82 then True
+
+- 90 then False
+
+- A KeyError for city
+
+**Correct answer:** 90 then True
+
+**Why:** Assignment updates existing keys and creates new ones. in checks keys, so city is found after being added.
+
+### Step 7: Explain: when a dictionary beats a list
+
+**Task:** In two or three sentences, explain when you would choose a dictionary instead of a list, and what error appears if you read a key that was never stored.
+
+Write your answer in the box (I would use a dictionary when ... A missing key raises ...).
+
+**Expected answer:** See the explanation.
+
+**Why:** A dictionary is the right choice when each value has a unique key you can look up directly, instead of a position you must count. Reading a key that was never stored raises KeyError, which in or get() can prevent.
+
+#### Hints
+
+- Think about the student profile: do you know the position of the score, or just its label?
+
+- A dictionary answers record["score"] directly; a list needs you to remember where the score sits.
+
+- The error for a missing dictionary key has a specific name - mention it, and how in or get() avoids it.
+
+#### Solution
+
+**Answer:** I would use a dictionary when each item has a unique key I can look up directly, such as a student's name for their course, instead of remembering a position in a list. Reading a key that was never stored raises KeyError, so I check with in or use get() with a default.
+
+Keys make lookup direct and self-describing; KeyError is the failure mode for a missing key.
+
+### Step 8: Guided coding: edit the shopping list
+
+**Task:** shopping starts as ["milk", "eggs"]. Append "bread", replace "milk" at index 0 with "curd", remove "eggs", then print the list and its length.
 
 **Your task:**
 
-- List the valid indexes for a three-item list before changing anything.
+- Keep the starter list and append "bread" to it.
 
-- The wanted item is the final one, which also has a negative-index spelling.
+- Replace the first item with "curd" by assigning to index 0.
 
-- Fix the subscript so it addresses an existing item.
+- Remove "eggs", then print the list and len(shopping).
 
 **Starter code:**
 
 ```python
-scores = [70, 82, 65]
-print(scores[3])
+shopping = ["milk", "eggs"]
 ```
 
 **Expected output:**
 
 ```text
-65
+['curd', 'bread']
+2
 ```
 
-**Expected behaviour:** The console shows 65 with no IndexError.
+**Expected behaviour:** The console shows ['curd', 'bread'] then 2.
 
-**Why this works:** Valid indexes for three items are 0, 1 and 2 (or -3, -2, -1). Index 3 is out of range; -1 addresses the final item, 65.
+**Why this works:** After append the list is [milk, eggs, bread]; index 0 becomes curd; removing eggs leaves [curd, bread] with length 2.
 
 #### Hints
 
-- Three items occupy indexes 0, 1 and 2 - there is no index 3.
+- append adds one item at the end: shopping.append("bread").
 
-- The last item can be reached with index 2 or with -1.
+- Assign by position: shopping[0] = "curd" replaces milk.
 
-- Use scores[-1] so the code keeps working if the list grows.
+- remove deletes by value: shopping.remove("eggs"). Then print the list and len(shopping).
 
 #### Solution
 
 ```python
-scores = [70, 82, 65]
-print(scores[-1])
+shopping = ["milk", "eggs"]
+shopping.append("bread")
+shopping[0] = "curd"
+shopping.remove("eggs")
+print(shopping)
+print(len(shopping))
 ```
 
-Index -1 is the last item, 65. The program prints it without raising an IndexError.
+The list shrinks to two items in the final order [curd, bread], so its length prints as 2.
 
-### Step 8: Independent practice: the first two languages
+### Step 9: Debug: the profile key does not exist
 
-**Task:** languages is ["Python", "Java", "C"]. Print only the first two items as a list, using a slice.
+**Task:** The program should print Asha's score, 82, but it fails with KeyError: 'marks'. The dictionary is correct - the way the value is read is not. Fix the lookup.
 
 **Your task:**
 
-- Declare the three-item languages list from the prompt.
+- Read the dictionary literal and list its keys.
 
-- Print languages[:2] so indexes 0 and 1 appear as a list.
+- Compare the key used in the print with those keys.
 
-- Check that the output keeps the bracket and quote formatting Python uses for lists.
+- Use the real key (or get with a default) and rerun.
+
+- Note why KeyError names the missing key in its message.
 
 **Starter code:**
 
 ```python
-# Declare the languages list, then print its first two items
+student = {"name": "Asha", "score": 82}
+print(student["marks"])
 ```
 
 **Expected output:**
 
 ```text
-['Python', 'Java']
+82
 ```
 
-**Expected behaviour:** The console shows ['Python', 'Java'] on one line.
+**Expected behaviour:** The console shows 82 with no KeyError.
 
-**Why this works:** The slice [:2] copies indexes 0 and 1 into a new list, which prints with brackets and quoted strings.
+**Why this works:** The literal stores name and score. Asking for marks raises KeyError because no such key exists; student["score"] returns 82.
 
 #### Hints
 
-- A slice starts after the colon syntax: name[:2] means up to index 2, excluded.
+- Print the dictionary first if you like: keys appear before their colons.
 
-- Printing the slice shows list formatting, unlike printing items one by one.
+- KeyError: 'marks' means exactly that key was not found.
 
-- The expected line keeps the square brackets and single quotes.
+- Change ["marks"] to ["score"] - or use student.get("score", 0) if a default is wanted.
 
 #### Solution
 
 ```python
-languages = ["Python", "Java", "C"]
-print(languages[:2])
+student = {"name": "Asha", "score": 82}
+print(student["score"])
 ```
 
-languages[:2] is the two-item list ['Python', 'Java'], printed with standard list formatting.
+Using the existing key score returns 82, so the program prints the intended value.
 
-### Step 9: Common mistakes and lesson summary
+### Step 10: Independent practice: edit the course list
 
-Review the mistakes below before the final check. Off-by-one indexes and missing dictionary keys cause most collection errors, so double-check lengths before indexing.
+**Task:** courses starts as ["Python", "Java"]. Append "SQL", replace "Java" at index 1 with "C", remove "Python", then print the list.
 
-### Step 10: Lesson review
+**Your task:**
+
+- Keep the starter list and append "SQL".
+
+- Assign "C" to index 1 to replace Java.
+
+- Remove "Python" and print the final list.
+
+**Starter code:**
+
+```python
+courses = ["Python", "Java"]
+```
+
+**Expected output:**
+
+```text
+['C', 'SQL']
+```
+
+**Expected behaviour:** The console shows ['C', 'SQL'].
+
+**Why this works:** append makes [Python, Java, SQL]; index 1 becomes C; removing Python leaves [C, SQL].
+
+#### Hints
+
+- Index 1 is the second item, currently Java.
+
+- After the assignment the list is [Python, C, SQL].
+
+- remove("Python") leaves exactly two items - print the list itself, not its items.
+
+#### Solution
+
+```python
+courses = ["Python", "Java"]
+courses.append("SQL")
+courses[1] = "C"
+courses.remove("Python")
+print(courses)
+```
+
+The operations leave [C, SQL] in that order, printed with list formatting.
+
+### Step 11: Independent practice: build a student profile
+
+**Task:** Create profile with name "Ravi", course "Python" and score 70. Update score to 85, add city "Delhi", delete course, then print the dictionary and whether "city" is in it.
+
+**Your task:**
+
+- Write one dictionary literal with the three starter keys.
+
+- Update score and add city by assigning to those keys.
+
+- Delete course with del, then print profile and "city" in profile.
+
+**Starter code:**
+
+```python
+# Create the profile dictionary, update it, then print it
+```
+
+**Expected output:**
+
+```text
+{'name': 'Ravi', 'score': 85, 'city': 'Delhi'}
+True
+```
+
+**Expected behaviour:** The console shows the updated dictionary then True.
+
+**Why this works:** Updating score and adding city change the values; deleting course removes the pair. in checks keys, and city is now one, so it prints True.
+
+#### Hints
+
+- The literal is {"name": "Ravi", "course": "Python", "score": 70}.
+
+- profile["score"] = 85 updates; profile["city"] = "Delhi" adds.
+
+- del profile["course"] removes the pair. The printed order follows insertion: name, score, city.
+
+#### Solution
+
+```python
+profile = {"name": "Ravi", "course": "Python", "score": 70}
+profile["score"] = 85
+profile["city"] = "Delhi"
+del profile["course"]
+print(profile)
+print("city" in profile)
+```
+
+Two assignments update and add, one del removes, and in confirms the city key exists.
+
+### Step 12: Common mistakes and lesson summary
+
+Review the mistakes below before the final check. Off-by-one indexes and missing dictionary keys cause most collection errors, so check what the collection actually contains before reading from it.
+
+### Step 13: Lesson review
 
 **Task:** You need to look up a student's course by student name, and names are unique. Which structure fits best?
 
@@ -2448,18 +2879,20 @@ Choose one answer:
 
 ## Common mistakes and how to fix them
 
-- **Indexing with len(list) instead of len(list) - 1 for the last item.** Valid indexes run 0 to len - 1. Use -1 for the last item so the code survives list changes.
-- **Expecting the slice stop to be included.** Slice stops are excluded, like range stops: scores[:2] gives indexes 0 and 1 only.
-- **Reading a missing dictionary key with [] and crashing with KeyError.** Use get(key, default) when a key may be absent; reserve [] for keys you have guaranteed.
-- **Confusing dict keys with list positions.** Lists are addressed by integer position; dictionaries by their keys. record[0] and record["name"] mean entirely different things.
+- **Using len(list) as the last index.** Valid indexes run 0 to len - 1. Use -1 for the last item so the code survives list changes.
+- **Reading a missing dictionary key with [] and crashing with KeyError.** Use get(key, default) or check with in first; reserve [] for keys you have guaranteed.
+- **Expecting in to test dictionary values.** in checks keys for a dictionary: "score" in student is True, 82 in student is False.
+- **Writing scores = scores.append(90).** append changes the list in place and returns None; call it on its own line.
+- **Calling remove() for a value that is not in the list.** remove raises ValueError when nothing matches; test with in first if the value may be absent.
 
 ## Lesson summary
 
-- Lists keep order and are addressed by index, starting at 0; -1 is the last item.
-- len() counts items, in tests membership, and slices copy ranges with an excluded stop.
-- append() grows a list and item assignment replaces the value at an index.
-- Dictionaries map keys to values; [] raises KeyError for missing keys while get() can supply a default.
-- Choose lists for ordered positions and dictionaries for lookup by key.
+- A collection stores many related values under one name, so programs can loop, count and look things up.
+- Lists keep order and are addressed by index from 0; -1 is the last item and len() counts items.
+- Lists are mutable: item assignment replaces, append adds at the end, and remove deletes a matching value in place.
+- Dictionaries map unique keys to values; assignment updates existing keys or adds new ones and del removes a pair.
+- in tests membership - values for a list, keys for a dictionary - and a missing item raises IndexError for lists but KeyError for dictionaries.
+- Choose a list for ordered positions and a dictionary when a unique label is the natural way to find a value.
 $edunexa_m3_l03$, 3),
     ('Iterating Collections and Accumulating Results', $edunexa_m3_l04$
 # Module 3 Lesson 4 -- Iterating Collections and Accumulating Results
@@ -2470,6 +2903,7 @@ $edunexa_m3_l03$, 3),
 - Iterate over dictionary keys and key/value pairs with items(), unpacking each pair.
 - Count occurrences with the counts.get(key, 0) + 1 pattern without KeyError surprises.
 - Choose between iterating keys, values or items according to the question being answered.
+- Recognise conditional accumulation and keep one loop focused on one job.
 
 ### Step 1: Counting votes and totalling stock
 
@@ -2524,7 +2958,35 @@ C 1
 
 The counting pattern deserves a slow trace. Start: `counts` is empty. Word `"Python"`: `counts.get("Python", 0)` finds no key, returns the default 0, stores 0 + 1 = 1. Word `"C"`: stores 1 under `"C"`. Word `"Python"` again: `get` finds 1, stores 2. Final: `{"Python": 2, "C": 1}`. Using `counts[word]` instead of `get` would crash with KeyError on the very first word, because the key does not exist yet. The `items()` loop then unpacks each `(key, value)` pair into two variables, printing them in insertion order: Python first, then C.
 
-### Step 4: Knowledge check: why get() with a default?
+### Step 4: More accumulator shapes: conditional counts and a running maximum
+
+Accumulators are not only sums. The same skeleton - initialise before, update inside, report after - handles counting matches and finding the largest item:
+
+```python
+scores = [55, 72, 88, 40, 91]
+passed = 0
+for score in scores:
+    if score >= 60:
+        passed += 1
+print(passed)
+
+highest = scores[0]
+for score in scores:
+    if score > highest:
+        highest = score
+print(highest)
+```
+
+Expected output:
+
+```text
+3
+91
+```
+
+The first loop only adds 1 when the `if` test holds, so `passed` counts matches (72, 88, 91) instead of all items. The second starts `highest` from the first score rather than 0: if every score were negative, starting at 0 would wrongly report 0 as the maximum. Each loop does one job and finishes it before the next begins. If you need both a count and a maximum, use two accumulators in one loop - but keep the update rules separate so neither hides the other.
+
+### Step 5: Knowledge check: why get() with a default?
 
 **Task:** In counts[word] = counts.get(word, 0) + 1, why is get() with the default 0 used instead of counts[word]?
 
@@ -2542,7 +3004,7 @@ Choose one answer:
 
 **Why:** First visits have no existing count. get(word, 0) turns a would-be KeyError into the correct starting value 0.
 
-### Step 5: Predict: total and average over a list
+### Step 6: Predict: total and average over a list
 
 **Task:** What does this program print? values = [10, 20, 30]; total = 0; for value in values: total += value; then print(total) and print(total / len(values)).
 
@@ -2560,7 +3022,31 @@ Choose one answer:
 
 **Why:** The loop accumulates 10 + 20 + 30 = 60. Dividing by len(values) = 3 gives the float 20.0.
 
-### Step 6: Guided coding: total and average of scores
+### Step 7: Explain: why 0 before, and why average after?
+
+**Task:** In the scores example, explain in two or three sentences why total starts at 0 before the loop and why the average is printed after it. Include what would go wrong if the average were computed inside the loop.
+
+Write your answer in the box (total starts at 0 because ... The average is computed after ... Inside the loop it would ...).
+
+**Expected answer:** See the explanation.
+
+**Why:** 0 is the identity for addition, so every score can be folded in. The average divides the final total by the final length; inside the loop it would divide a partial total and print a changing, too-small value on every pass.
+
+#### Hints
+
+- What happens to total after the first item only?
+
+- The average uses two values: total and len(scores). When are both final?
+
+- Inside the loop, total is still growing, but len(scores) is already the full length.
+
+#### Solution
+
+**Answer:** total starts at 0 because that is the identity for addition: each score is added to it to build the full sum. The average is computed after the loop, when total and len(scores) are both final. Inside the loop it would divide a partial total by the full length and print a changing, too-small value on every pass.
+
+Accumulators need a neutral start, and derived results need the completed accumulation.
+
+### Step 8: Guided coding: total and average of scores
 
 **Task:** scores is [70, 82, 65, 90]. Loop over the list accumulating total, then print the total and the average rounded to two decimal places.
 
@@ -2610,7 +3096,7 @@ print(round(total / len(scores), 2))
 
 Accumulating every score gives 307. The average 307 / 4 rounds to 76.75.
 
-### Step 7: Debug: reading a key that was never stored
+### Step 9: Debug: reading a key that was never stored
 
 **Task:** The program should print 0 for the Java count, but Python raises a KeyError. The counts dictionary only ever received Python entries. Repair the lookup without changing how counts were built.
 
@@ -2660,7 +3146,7 @@ print(counts.get("Java", 0))
 
 get() returns the default 0 because "Java" is not a key, so the program prints 0 instead of raising KeyError.
 
-### Step 8: Independent practice: count the languages
+### Step 10: Independent practice: count the languages
 
 **Task:** Build counts from ["Python", "C", "Python"] using the get() pattern, then print counts["Python"].
 
@@ -2707,11 +3193,60 @@ print(counts["Python"])
 
 The counting loop stores Python: 2 and C: 1. Printing counts["Python"] shows 2.
 
-### Step 9: Common mistakes and lesson summary
+### Step 11: Independent practice: count the passing scores
+
+**Task:** scores is [55, 72, 88, 40, 91]. Count how many scores are at least 60 using an accumulator and an if inside the loop, then print the count.
+
+**Your task:**
+
+- Initialise passed = 0 before the loop.
+
+- Loop over scores and add 1 only when score >= 60.
+
+- Print passed after the loop finishes.
+
+**Starter code:**
+
+```python
+scores = [55, 72, 88, 40, 91]
+```
+
+**Expected output:**
+
+```text
+3
+```
+
+**Expected behaviour:** The console shows 3.
+
+**Why this works:** Three scores (72, 88, 91) satisfy >= 60, so the conditional accumulator ends at 3 instead of counting all five items.
+
+#### Hints
+
+- The accumulator counts matches, not items: start it at 0.
+
+- Indent passed += 1 inside the if, so non-passing scores do not count.
+
+- 72, 88 and 91 pass; 55 and 40 do not.
+
+#### Solution
+
+```python
+scores = [55, 72, 88, 40, 91]
+passed = 0
+for score in scores:
+    if score >= 60:
+        passed += 1
+print(passed)
+```
+
+Only passing scores increment the counter, giving 3.
+
+### Step 12: Common mistakes and lesson summary
 
 Review the mistakes below before the final check. Reaching for [] on possibly-missing keys, and averaging before the loop has finished, are the errors to watch for.
 
-### Step 10: Lesson review
+### Step 13: Lesson review
 
 **Task:** You must print each subject name together with its score from a results dictionary. Which iteration fits best?
 
@@ -2735,6 +3270,7 @@ Choose one answer:
 - **Computing the average inside the loop from a partial total.** Accumulate first, divide after the loop ends, when total and len() are final.
 - **Forgetting that iterating a dict visits keys, not values.** for k in d visits keys. Use d.values() for values and d.items() for unpacked pairs.
 - **Mutating a list's length while iterating over it.** Appending during iteration makes the loop visit the new items too. Collect changes and apply them afterwards, or iterate over a copy.
+- **Starting a maximum at 0 when all values could be negative.** Seed the maximum from the first item, then compare the rest. 0 is only a safe start when you know values cannot be negative.
 
 ## Lesson summary
 
@@ -2742,17 +3278,18 @@ Choose one answer:
 - Averages are total divided by len(), computed after the loop finishes accumulating.
 - Iterating a dictionary visits keys; items() yields (key, value) pairs for unpacking.
 - counts[k] = counts.get(k, 0) + 1 counts occurrences without KeyError on first visits.
+- Accumulators also count matches with an if inside the loop, and track a running maximum seeded from the first item.
 - Choose keys, values or items iteration according to what the output needs.
 $edunexa_m3_l04$, 4),
-    ('Module 3 Assessment and Final Project', $edunexa_m3_l05$
-# Module 3 Lesson 5 -- Module 3 Assessment and Final Project
+    ('Assessment and Study Progress Tracker', $edunexa_m3_l08$
+# Module 3 Lesson 8 -- Assessment and Study Progress Tracker
 
 ## Learning objectives
 
 - Combine functions, lists and dictionaries in one program without mixing up their roles.
 - Write helper functions that return computed values for the caller to display or reuse.
 - Debug loop-and-return placement errors using a deliberately wrong early result as evidence.
-- Meet the readiness standard for the comprehensive Beginner final project that follows this assessment.
+- Meet the readiness standard for the Study Progress Tracker capstone that follows this assessment.
 
 ### Step 1: How this assessment and final project works
 
@@ -2760,7 +3297,7 @@ This is the last assessment of Python Beginner. It combines everything from Modu
 
 Two coding tasks probe the combination directly: a counting function over a list, and a record built as a dictionary and read back through a helper. The debugging task targets the subtlest placement bug of the module: a `return` indented one level too deep, inside the loop it was meant to follow.
 
-Immediately after this assessment, the course outline opens the **comprehensive final project**: one program, built step by step, that uses every Beginner idea together. Passing this assessment means you already command each ingredient the final project needs.
+Immediately after this assessment, the course outline opens the **Study Progress Tracker** capstone: one program, built step by step, that uses every Beginner idea together. Passing this assessment means you already command each ingredient the capstone needs.
 
 ### Step 2: Worked example: functions over collections
 
@@ -3000,7 +3537,7 @@ Choose one answer:
 - Helpers return values so callers can print, store or reuse them.
 - return placement is part of correctness: inside a loop it exits on the first pass.
 - Dictionaries organise records by key; functions judge the values those keys hold.
-- The final project combines every Beginner module into one complete program.
+- The Study Progress Tracker capstone combines every Beginner module into one complete program.
 
 ------------------------------------------------------------------------
 
@@ -3090,15 +3627,1186 @@ This comprehensive final project is checked automatically step by step, and ever
 
 - [ ] Module 1 -- Introduction to Python and Programming (10 lessons and Personal Introduction Generator)
 - [ ] Module 2 -- Conditions and Loops (5 lessons and Study Session Tracker)
-- [ ] Module 3 -- Functions and Collections (5 lessons and Study Progress Tracker)
+- [ ] Module 3 -- Functions and Collections (8 lessons and Study Progress Tracker)
 - [ ] All three module assessments completed
 - [ ] Comprehensive final project code tested successfully
 
 ## Completion standard
 
 You have completed Python Beginner when you can write a program that separates decisions (functions), stored data (lists and dictionaries) and display (caller print statements), predict its output before running it, and debug boundary, indexing and return-placement errors from evidence. The Intermediate course builds on this foundation with modules, exceptions, files and classes.
-$edunexa_m3_l05$, 5)
+$edunexa_m3_l08$, 8)
 ) AS v(title, content, sort_order)
+WHERE m.sort_order = 3
+ON CONFLICT (module_id, sort_order) DO UPDATE
+SET title = EXCLUDED.title,
+    content = EXCLUDED.content;
+
+INSERT INTO public.lessons (id, module_id, title, content, sort_order, is_published)
+SELECT v.id, m.id, v.title, v.content, v.sort_order, false
+FROM public.course_modules m
+JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic'
+CROSS JOIN (VALUES
+    ('a3d10000-0000-4000-8000-000000000005'::uuid, 'Strings and Text Processing', $edunexa_m3_l05$
+# Module 3 Lesson 5 -- Strings and Text Processing
+
+## Learning objectives
+
+- Measure, index and slice strings, remembering that indexes start at 0 and slice stops are excluded.
+- Use upper(), lower(), strip(), split(), join() and replace() to transform text.
+- Search text with in, startswith(), endswith() and find().
+- Explain why strings are immutable and how methods return new strings.
+- Build readable output with f-strings and iterate over characters and words.
+
+### Step 1: Most real data arrives as text
+
+A student's name, a chat message, one line of a CSV file, a search box query - before anything can become a number, a list or a dictionary, it is usually a string. Text is the most common shape data arrives in, and cleaning it is half of the work.
+
+This lesson covers the string toolkit: measuring and slicing text, the methods that trim and reshape it, searching inside it, and formatting results for a human. The same zero-based indexing you learned for lists applies here, with one important difference: strings cannot be changed in place, so every transformation produces a **new** string.
+
+### Step 2: Length, indexing, slicing - and immutability
+
+A string is an ordered sequence of characters, so len(), indexing and slicing work exactly as they do for lists:
+
+```python
+name = "Asha"
+print(len(name))
+print(name[0])
+print(name[-1])
+print(name[1:3])
+```
+
+Expected output:
+
+```text
+4
+A
+a
+sh
+```
+
+Index 0 is the first character, -1 the last, and the slice `[1:3]` copies characters at indexes 1 and 2 - the stop is excluded, exactly like list slices. Valid indexes run from 0 to len - 1.
+
+The difference from lists: strings are **immutable**. You cannot assign to a character:
+
+```python
+name = "Asha"
+name[0] = "a"
+```
+
+```text
+TypeError: 'str' object does not support item assignment
+```
+
+Instead you build a new string: `"a" + name[1:]` gives `"asha"`, and methods such as `lower()` return a changed copy. Rebinding `name = name.lower()` replaces the variable's value with the new string; the original is discarded.
+
+### Step 3: Reshaping text with string methods
+
+String methods are functions attached to the string with a dot. Each returns a new string (or a list, for split):
+
+```python
+raw = "  Asha Rao  "
+print(raw.strip())
+print(raw.strip().lower())
+print("Asha Rao".split())
+print("-".join(["a", "b"]))
+print("banana".replace("a", "o"))
+print("Hello".upper())
+```
+
+Expected output:
+
+```text
+Asha Rao
+asha rao
+['Asha', 'Rao']
+a-b
+bonono
+HELLO
+```
+
+Read each line as a pipeline. `strip()` removes whitespace from both ends - that is why the first line loses its outer spaces. `split()` with no argument breaks on runs of whitespace and returns a **list** of words; `split(",")` would break on commas instead. `join()` is split's inverse: it glues a list of strings with the separator in front of the dot. `replace()` swaps every occurrence of one substring for another. Methods chain left to right: `raw.strip().lower()` trims first, then lowercases the trimmed result.
+
+### Step 4: Searching, formatting and iterating
+
+Membership and prefix tests answer most text questions without a loop:
+
+```python
+title = "Python Basics"
+print("Python" in title)
+print(title.startswith("Python"))
+print(title.endswith("Basics"))
+print(title.find("Basics"))
+print(f"Course: {title.upper()}")
+for ch in "hi":
+    print(ch)
+```
+
+Expected output:
+
+```text
+True
+True
+True
+7
+Course: PYTHON BASICS
+h
+i
+```
+
+`in` asks whether a substring appears anywhere; `startswith` and `endswith` check the edges. `find` returns the index where the substring begins, or -1 when it is absent - it never raises an error, so compare with -1 rather than assuming a match. An f-string embeds expressions directly in text: `{title.upper()}` was evaluated before formatting. Looping over a string visits one character at a time, which is how you count letters, build initials or filter characters.
+
+### Step 5: Knowledge check: slicing text
+
+**Task:** word = "Python". What does word[1:4] give?
+
+Choose one answer:
+
+- "yth"
+
+- "ytho"
+
+- "Pyt"
+
+- "y"
+
+**Correct answer:** "yth"
+
+**Why:** Slices copy from the start index up to, but not including, the stop index: indexes 1, 2 and 3.
+
+### Step 6: Predict: strip then split
+
+**Task:** text = " a,b ". What does text.strip().split(",") return?
+
+Choose one answer:
+
+- ['a', 'b']
+
+- [' a', ' b ']
+
+- ['a,b']
+
+- An error, because split needs a list
+
+**Correct answer:** ['a', 'b']
+
+**Why:** Methods chain left to right: strip cleans the ends, then split(",") divides on commas.
+
+### Step 7: Explain: immutability and cleaning
+
+**Task:** In two or three sentences, explain why raw.strip().split() is safer than raw.split() for a line like "  Asha Rao  ", and what it means that strings are immutable.
+
+Write your answer in the box (strip() removes ... so split ... Strings are immutable, which means ...).
+
+**Expected answer:** See the explanation.
+
+**Why:** strip() removes the leading and trailing spaces so split() produces only the two real words instead of empty items. Immutable means a string's characters can never be changed in place - methods return new strings and you rebind the variable if you want the change.
+
+#### Hints
+
+- What does "  Asha Rao  ".split() return? Try it item by item.
+
+- strip() removes whitespace from both ends before anything else runs.
+
+- Immutable: name[0] = ... fails; name.lower() returns a new value you can rebind.
+
+#### Solution
+
+**Answer:** strip() removes the leading and trailing spaces, so split() returns only the two real words instead of empty strings. Strings are immutable: their characters cannot be changed in place, so every method returns a new string that I rebind to the variable if I want to keep it.
+
+Cleaning before splitting avoids empty items, and immutability explains why methods return new values.
+
+### Step 8: Guided coding: build a username
+
+**Task:** name is "Asha Rao". Lowercase it, split it into parts, and build a username from the first letter of the first part plus the whole last part. Print it.
+
+**Your task:**
+
+- Start from name = "Asha Rao".
+
+- Lowercase and split: name.lower().split().
+
+- Take the first letter of the first part with parts[0][0], add the last part, and print the result.
+
+**Starter code:**
+
+```python
+name = "Asha Rao"
+```
+
+**Expected output:**
+
+```text
+arao
+```
+
+**Expected behaviour:** The console shows arao.
+
+**Why this works:** "Asha Rao".lower() is "asha rao", split gives ["asha", "rao"], and "a" + "rao" is arao.
+
+#### Hints
+
+- Chain the cleaning steps: name.lower().split() gives ['asha', 'rao'].
+
+- parts[0][0] is the first character of the first word: 'a'.
+
+- Combine it with parts[-1] (the last word) and print the joined string.
+
+#### Solution
+
+```python
+name = "Asha Rao"
+parts = name.lower().split()
+username = parts[0][0] + parts[-1]
+print(username)
+```
+
+The lowercase split yields two parts; the first initial plus the last name gives arao.
+
+### Step 9: Debug: too many values to unpack
+
+**Task:** The program should print Asha 82, but Python raises ValueError: too many values to unpack. The line has three comma-separated fields, but only two variables receive them. Fix the reading code.
+
+**Your task:**
+
+- Print or reason about parts = line.split(",") and count its items.
+
+- Either unpack three names or read the fields by index.
+
+- Strip the spaces around each field and convert the score to int.
+
+**Starter code:**
+
+```python
+line = "Asha, 82, Python"
+name, score = line.split(",")
+print(name, int(score))
+```
+
+**Expected output:**
+
+```text
+Asha 82
+```
+
+**Expected behaviour:** The console shows Asha 82.
+
+**Why this works:** split(",") on the line returns three items, but two variables can only receive two. Reading parts[0] and parts[1] (and stripping them) prints Asha 82.
+
+#### Hints
+
+- The error names the problem: more values arrived than variables can hold.
+
+- parts = line.split(",") gives ['Asha', ' 82', ' Python'] - three items.
+
+- Use parts[0].strip() for the name and int(parts[1]) for the score.
+
+#### Solution
+
+```python
+line = "Asha, 82, Python"
+parts = line.split(",")
+print(parts[0].strip(), int(parts[1]))
+```
+
+Splitting first and then reading fields by index handles any number of comma-separated values.
+
+### Step 10: Independent practice: clean and count words
+
+**Task:** sentence is "  python makes text easy  ". Strip it, split it into words, then print the number of words and the first word in capitals.
+
+**Your task:**
+
+- Remove the outer spaces with strip().
+
+- Split the cleaned text into words.
+
+- Print len(words) and words[0].upper(), one per line.
+
+**Starter code:**
+
+```python
+sentence = "  python makes text easy  "
+```
+
+**Expected output:**
+
+```text
+4
+PYTHON
+```
+
+**Expected behaviour:** The console shows 4 then PYTHON.
+
+**Why this works:** The trimmed sentence has exactly four words, and the first is python, which upper() turns into PYTHON.
+
+#### Hints
+
+- Without strip, the leading and trailing spaces are harmless for split() - but strip makes the intent explicit and the count certain.
+
+- words = sentence.strip().split() gives four items.
+
+- Print len(words) first, then words[0].upper().
+
+#### Solution
+
+```python
+sentence = "  python makes text easy  "
+words = sentence.strip().split()
+print(len(words))
+print(words[0].upper())
+```
+
+Four words remain after cleaning, and the first one upper-cased is PYTHON.
+
+### Step 11: Independent practice: build initials
+
+**Task:** name is "asha ravi mia". Split it and build initials - one uppercase letter per part - using a loop and an accumulator. Print the initials.
+
+**Your task:**
+
+- Split the name into lowercase parts.
+
+- Start initials as an empty string.
+
+- Loop over the parts, adding part[0].upper() to initials each time, then print it.
+
+**Starter code:**
+
+```python
+name = "asha ravi mia"
+```
+
+**Expected output:**
+
+```text
+ARM
+```
+
+**Expected behaviour:** The console shows ARM.
+
+**Why this works:** Each part contributes its first letter in uppercase: A, R, M. The accumulator joins them into ARM.
+
+#### Hints
+
+- parts = name.split() is ["asha", "ravi", "mia"].
+
+- Inside the loop, part[0] is the first letter; upper() capitalises it.
+
+- initials += part[0].upper() builds the result pass by pass.
+
+#### Solution
+
+```python
+name = "asha ravi mia"
+initials = ""
+for part in name.split():
+    initials += part[0].upper()
+print(initials)
+```
+
+The loop adds A, then R, then M to the accumulator, printing ARM.
+
+### Step 12: Common mistakes and lesson summary
+
+Review the mistakes below before the final check. Immutability and slice stops cause most string surprises, so reread those two if a result looks off by one.
+
+### Step 13: Lesson review
+
+**Task:** A line from a file looks like "  Asha Rao  ". You want the two words. Which expression is the most reliable?
+
+Choose one answer:
+
+- line.strip().split()
+
+- line.split()
+
+- line.split(",")
+
+- line[0] + line[1]
+
+**Correct answer:** line.strip().split()
+
+**Why:** Cleaning first, then splitting, keeps the intent explicit and avoids spaces leaking into the items.
+
+## Common mistakes and how to fix them
+
+- **Trying to change a character: name[0] = "A".** Strings are immutable. Build a new string - "A" + name[1:] - and rebind the variable.
+- **Expecting a slice stop to be included.** Like list slices, word[1:4] gives indexes 1, 2 and 3. Use word[1:5] to include index 4.
+- **Calling a method without parentheses: name.upper instead of name.upper().** name.upper is the method object; name.upper() calls it and returns the new string.
+- **Assuming find() raises an error for missing text.** find() returns -1 when the substring is absent. Test for -1, or use in for a yes/no answer.
+- **Splitting on a comma without stripping the fields.** " a, b ".split(",") keeps the spaces: [' a', ' b ']. Strip each field, or use split() for whitespace-separated text.
+
+## Lesson summary
+
+- Strings are ordered character sequences: len(), indexing from 0 and slices with an excluded stop all apply.
+- Strings are immutable - methods return new strings, and you rebind the variable to keep the change.
+- strip(), lower(), upper(), replace(), split() and join() cover most text cleaning and reshaping.
+- split() returns a list of words; join() turns a list back into one string.
+- in, startswith(), endswith() and find() answer search questions; find() returns -1 when absent.
+- f-strings embed expressions directly in readable output, and a for loop visits one character at a time.
+$edunexa_m3_l05$, 5),
+    ('a3d10000-0000-4000-8000-000000000006'::uuid, 'Nested Data and Safe Lookups', $edunexa_m3_l06$
+# Module 3 Lesson 6 -- Nested Data and Safe Lookups
+
+## Learning objectives
+
+- Read a list of dictionaries and a dictionary of lists one level at a time.
+- Chain an outer position with an inner key (or the reverse) and predict the result.
+- Modify nested data - append to a nested list, replace a nested value - and see the change in the outer structure.
+- Look up uncertain keys with in or get() instead of crashing with KeyError.
+- Distinguish an IndexError (bad position) from a KeyError (missing key) inside nested data.
+
+### Step 1: Real records are collections inside collections
+
+A class register is a list of students, and each student is a record with a name, a score and maybe a list of marks. A student profile is a dictionary whose scores value is itself a list. Real data rarely arrives flat: it nests.
+
+Nested data is not a new data type - it is the same lists and dictionaries you already know, stacked. The skill is reading them **one level at a time**: first get the outer item, then look inside it. This lesson practises that outside-in reading, changing inner values, and asking for uncertain keys safely so a missing field does not crash the program.
+
+### Step 2: A list of dictionaries
+
+The most common shape in real programs is a list of records, where each record is a dictionary:
+
+```python
+students = [
+    {"name": "Asha", "score": 82},
+    {"name": "Ravi", "score": 91},
+]
+print(students[0]["name"])
+print(students[1]["score"])
+for student in students:
+    print(student["name"], student["score"])
+```
+
+Expected output:
+
+```text
+Asha
+91
+Asha 82
+Ravi 91
+```
+
+Read `students[0]["name"]` from the outside in: `students[0]` selects the first dictionary, and `["name"]` reads a key inside it. The loop makes this natural: `student` is already one dictionary per pass, so only the inner key remains. Mixing the levels up - `students["name"]` - fails with TypeError, because a list needs a position, not a key.
+
+### Step 3: A dictionary of lists
+
+The reverse nesting stores a list under a key:
+
+```python
+profile = {"name": "Asha", "scores": [70, 82]}
+profile["scores"].append(90)
+print(profile["scores"][0])
+print(profile["scores"][-1])
+print(len(profile["scores"]))
+print(profile)
+```
+
+Expected output:
+
+```text
+70
+90
+3
+{'name': 'Asha', 'scores': [70, 82, 90]}
+```
+
+`profile["scores"]` returns the inner list, and append changes that list **in place** - the final print shows 90 stored inside the dictionary. Chained brackets read further: `profile["scores"][0]` is the first score, `[-1]` the last. If you need a copy rather than the stored list, slice it: `profile["scores"][:]`.
+
+### Step 4: Safe lookups: check before you read
+
+Square brackets assume the item exists. For data you did not create - a profile from a form, a record from a file - that assumption is risky:
+
+```python
+student = {"name": "Asha", "score": 82}
+print(student.get("email", "not set"))
+if "email" in student:
+    print(student["email"])
+else:
+    print("no email")
+```
+
+Expected output:
+
+```text
+not set
+no email
+```
+
+`get(key, default)` returns the default when the key is absent and never raises. An `if key in student` guard keeps [] safe when you really need the stored value. The same discipline applies to positions: check `len(items)` before reading `items[i]`, because a list read beyond its end raises **IndexError**, while a dictionary read with a missing key raises **KeyError**. For nested data, verify one level at a time - check the outer key, then the inner one - instead of chaining brackets blindly.
+
+### Step 5: Knowledge check: reading nested positions
+
+**Task:** students = [{"name": "Asha", "score": 82}, {"name": "Ravi", "score": 91}]. What is students[1]["score"]?
+
+Choose one answer:
+
+- 91
+
+- 82
+
+- "Ravi"
+
+- A KeyError
+
+**Correct answer:** 91
+
+**Why:** Read outside in: position 1 selects the second dictionary, then the score key returns 91.
+
+### Step 6: Predict: appending inside a dictionary
+
+**Task:** profile = {"name": "Asha", "scores": [70]}; profile["scores"].append(80); print(profile["scores"]); print(profile["scores"][1]). What prints?
+
+Choose one answer:
+
+- [70, 80] then 80
+
+- [70] then an IndexError
+
+- None then 80
+
+- A KeyError for scores
+
+**Correct answer:** [70, 80] then 80
+
+**Why:** The nested list is modified in place; printing it shows both items and index 1 is 80.
+
+### Step 7: Explain: why check before reading?
+
+**Task:** In two or three sentences, explain why student.get("email", "not set") or an in check is safer than student["email"], and say which error the unsafe version raises.
+
+Write your answer in the box (student["email"] assumes ... If the key is missing ... get() instead ...).
+
+**Expected answer:** See the explanation.
+
+**Why:** Square brackets assume the key exists; a missing key raises KeyError. get(key, default) returns a fallback, and in lets you check before indexing.
+
+#### Hints
+
+- What does student["email"] do when email was never stored?
+
+- The error for a missing dictionary key has a specific name.
+
+- get returns a default without storing anything; in only tests.
+
+#### Solution
+
+**Answer:** student["email"] assumes the key exists, but if email is missing it raises KeyError and stops the program. get("email", "not set") returns a default instead, and an in check lets me decide what to do without an exception.
+
+Uncertain keys need get or a membership check; [] is only safe once existence is guaranteed.
+
+### Step 8: Guided coding: edit a nested profile
+
+**Task:** Create profile = {"name": "Asha", "scores": [70, 82]}. Append 90 to the scores list, replace the first score with 75, then print the name, the scores list and the number of scores.
+
+**Your task:**
+
+- Write the dictionary literal with name and scores.
+
+- Append 90 to profile["scores"], then assign 75 to profile["scores"][0].
+
+- Print the name, the scores list and len(profile["scores"]), one per line.
+
+**Starter code:**
+
+```python
+# Create the profile, edit its nested list, then print it
+```
+
+**Expected output:**
+
+```text
+Asha
+[75, 82, 90]
+3
+```
+
+**Expected behaviour:** Three lines appear: Asha, [75, 82, 90] and 3.
+
+**Why this works:** The nested list ends as [75, 82, 90]: append adds 90, then index 0 is replaced by 75. Its length is 3.
+
+#### Hints
+
+- The literal is {"name": "Asha", "scores": [70, 82]}.
+
+- profile["scores"] is the inner list - call append on that expression.
+
+- Assign to profile["scores"][0] to change 70 into 75.
+
+#### Solution
+
+```python
+profile = {"name": "Asha", "scores": [70, 82]}
+profile["scores"].append(90)
+profile["scores"][0] = 75
+print(profile["name"])
+print(profile["scores"])
+print(len(profile["scores"]))
+```
+
+Outer key first, then the list operation: append, index assignment and len all work on profile["scores"].
+
+### Step 9: Debug: an index inside a nested list
+
+**Task:** The program should print 90, Asha's second score, but Python raises IndexError: list index out of range. The dictionary and the list are both correct - the inner index is not.
+
+**Your task:**
+
+- Print grades["Asha"] alone to see the inner list.
+
+- Count its items and list the valid indexes.
+
+- Change the inner index so it addresses an existing score.
+
+**Starter code:**
+
+```python
+grades = {"Asha": [82, 90], "Ravi": [70]}
+print(grades["Asha"][2])
+```
+
+**Expected output:**
+
+```text
+90
+```
+
+**Expected behaviour:** The console shows 90 with no IndexError.
+
+**Why this works:** Asha's list has indexes 0 and 1. Index 2 is out of range; index 1 (or -1) is 90.
+
+#### Hints
+
+- grades["Asha"] is [82, 90] - two items.
+
+- Two items occupy indexes 0 and 1.
+
+- Use [1] for the second item or [-1] for the last, which is the same here.
+
+#### Solution
+
+```python
+grades = {"Asha": [82, 90], "Ravi": [70]}
+print(grades["Asha"][-1])
+```
+
+-1 reads the last score of the inner list, 90, without assuming its exact length.
+
+### Step 10: Independent practice: print each record
+
+**Task:** students is a list of two dictionaries with name and score. Loop over it and print "name score" for each student on its own line.
+
+**Your task:**
+
+- Write the list literal from the prompt: Asha 82, then Ravi 91.
+
+- Loop with for student in students.
+
+- Inside the loop, print student["name"] and student["score"] separated by a space.
+
+**Starter code:**
+
+```python
+# Build the students list, loop, and print each record
+```
+
+**Expected output:**
+
+```text
+Asha 82
+Ravi 91
+```
+
+**Expected behaviour:** Two lines appear: Asha 82 and Ravi 91.
+
+**Why this works:** Each pass binds one dictionary to student, so the inner keys read that record's values in order.
+
+#### Hints
+
+- students = [{"name": "Asha", "score": 82}, {"name": "Ravi", "score": 91}]
+
+- In the loop, student is one dictionary - no outer index needed.
+
+- print(student["name"], student["score"]) prints both values on one line.
+
+#### Solution
+
+```python
+students = [{"name": "Asha", "score": 82}, {"name": "Ravi", "score": 91}]
+for student in students:
+    print(student["name"], student["score"])
+```
+
+The loop visits each record once and prints its two fields in order.
+
+### Step 11: Independent practice: keep a count in sync
+
+**Task:** club starts as {"members": ["Asha", "Ravi"], "count": 2}. Append "Mia" to the members list, update count to the real length, then print the members list and the count.
+
+**Your task:**
+
+- Write the club literal from the prompt.
+
+- Append Mia to club["members"].
+
+- Set club["count"] to len(club["members"]) - do not hardcode 3 - then print both values.
+
+**Starter code:**
+
+```python
+# Build the club dictionary, add a member, sync the count
+```
+
+**Expected output:**
+
+```text
+['Asha', 'Ravi', 'Mia']
+3
+```
+
+**Expected behaviour:** The console shows the three-member list then 3.
+
+**Why this works:** The list grows to three items and count is recomputed from it, so the two entries cannot drift apart.
+
+#### Hints
+
+- club["members"] is the list - append to that expression.
+
+- After appending, len(club["members"]) is 3.
+
+- Assign the length to club["count"] so both values agree.
+
+#### Solution
+
+```python
+club = {"members": ["Asha", "Ravi"], "count": 2}
+club["members"].append("Mia")
+club["count"] = len(club["members"])
+print(club["members"])
+print(club["count"])
+```
+
+Deriving count from the list keeps the summary honest after every change.
+
+### Step 12: Common mistakes and lesson summary
+
+Review the mistakes below before the final check. Read nested data one level at a time, and check uncertain keys before using brackets.
+
+### Step 13: Lesson review
+
+**Task:** You receive records shaped like {"name": "Asha", "scores": [82, 90]} and must find Asha's average. What is the right first move?
+
+Choose one answer:
+
+- Read record["scores"] to get the list, then loop over it for the total
+
+- Loop over the dictionary itself, treating each pass as a score
+
+- Use record[0] to get the first score
+
+- Call sum(record) and divide by 2
+
+**Correct answer:** Read record["scores"] to get the list, then loop over it for the total
+
+**Why:** Nested work happens in layers: select the inner list by key, then process it with the tools from earlier lessons.
+
+## Common mistakes and how to fix them
+
+- **Chaining brackets and guessing which level failed.** Print or store one level at a time: outer = students[0], then outer["name"]. The error line then tells you exactly which level broke.
+- **Using [] for a key that may not exist.** Use get(key, default) or an in check for data you did not create; reserve [] for keys you have verified.
+- **Mixing list positions with dictionary keys.** Lists take integers (students[0]), dictionaries take keys (student["name"]). Read from the outside in.
+- **Forgetting that appending to a nested list changes the outer structure.** profile["scores"].append(x) modifies the list stored in the dictionary - that is usually what you want, but know it happened.
+- **Confusing IndexError with KeyError.** IndexError means a position is out of range for a list; KeyError means a dictionary has no such key. The traceback names the collection involved.
+
+## Lesson summary
+
+- Nested data is lists and dictionaries stacked - read it from the outside in, one level at a time.
+- students[0]["name"] selects the first record, then a key inside it.
+- profile["scores"] returns the inner list, so list methods and indexes chain after it.
+- For uncertain keys use get(key, default) or check with in; [] assumes the key exists.
+- A list read past its end raises IndexError; a missing dictionary key raises KeyError.
+- When a summary value like count can be derived from a list, compute it with len() so it never drifts.
+$edunexa_m3_l06$, 6),
+    ('a3d10000-0000-4000-8000-000000000007'::uuid, 'Debugging Functions and Collections', $edunexa_m3_l07$
+# Module 3 Lesson 7 -- Debugging Functions and Collections
+
+## Learning objectives
+
+- Read a Python traceback from the last line backwards to identify the error type and location.
+- Recognise IndexError, KeyError, TypeError and ValueError and what each says about the data.
+- Isolate a bug by reproducing it, inspecting values and changing one thing at a time.
+- Fix common collection bugs: off-by-one indexes, missing keys, text-versus-number types and reset accumulators.
+- Write a guarded function that handles an empty collection instead of crashing.
+
+### Step 1: Errors are information, not failure
+
+Every programmer meets tracebacks constantly. A traceback is not a verdict on your ability - it is a precise note from Python about where it stopped and what it could not do. Reading it calmly is a skill, and like any skill it improves with a method.
+
+This lesson builds that method. You will learn the anatomy of a traceback, the four error types that dominate collection code, how to isolate a bug with prints and small experiments, and the recurring bugs that beginners meet again and again. Then you will fix real broken programs and write a function that survives an empty input.
+
+### Step 2: Anatomy of a traceback
+
+When Python hits a problem it prints a traceback. Read it from the **bottom up**: the last line names the error type and message, the line above shows the file and line number, and the block above shows the code that was running.
+
+```python
+scores = [70, 82]
+print(scores[2])
+```
+
+```text
+IndexError: list index out of range
+```
+
+Four error types carry most collection bugs:
+
+- **IndexError** - a list position is out of range. Here the valid indexes are 0 and 1; 2 does not exist.
+- **KeyError** - a dictionary has no such key: `record["name"]` when only `"score"` was stored.
+- **TypeError** - the value is the wrong kind for the operation: `"total: " + 5` mixes text and a number.
+- **ValueError** - the type is right but the value is impossible: `int("eighty")` is a string that cannot become a number.
+
+The error type narrows the search immediately: position problem, key problem, type problem or value problem. The message usually names the exact item involved, such as the missing key in quotes.
+
+### Step 3: Isolate before you change
+
+Random edits sometimes make a symptom disappear and the bug stay. A reliable loop is shorter than that:
+
+1. **Reproduce** the failure with the smallest input you can.
+2. **Read the traceback** for the error type and the last line of your code it names.
+3. **Inspect** the values just before that line: `print(len(scores), scores)` or `print(type(total), total)`.
+4. **Hypothesise** one cause, then change **one thing** and rerun.
+
+Comparing expected and actual output line by line is often faster than reading code. If the bug is inside a long program, bisect: comment out the second half, see whether the problem remains, and keep halving. Keep print statements labelled - `print("total", total)` tells you which value you are seeing, while a bare `print(total)` becomes anonymous once there are three of them.
+
+### Step 4: The bugs that keep returning
+
+Five mistakes account for a large share of broken collection code:
+
+**Off-by-one indexes.** `range(len(scores) + 1)` or `scores[len(scores)]` reaches one past the end. Valid indexes are 0 to len - 1.
+
+**Missing keys.** `counts[word]` before the key exists raises KeyError. Use `get(word, 0)`.
+
+**Text versus numbers.** `input()` returns a string, and a file line is a string: `"82" + 1` is a TypeError. Convert with `int(...)` or `float(...)` deliberately.
+
+**Resetting an accumulator.** `count = 0` written *inside* the loop wipes the work of every earlier pass. Initialise before the loop, update inside it.
+
+**Forgetting return.** A function that computes a value but does not return it hands the caller None - the classic source of `None` in later arithmetic.
+
+Each bug has a different error signature or wrong output, so tracing values is more reliable than staring at the code.
+
+### Step 5: Knowledge check: name the error
+
+**Task:** data = {"a": [1, 2]}; print(data["a"][2]). What happens?
+
+Choose one answer:
+
+- IndexError - the inner list has no index 2
+
+- KeyError - the key "a" is missing
+
+- TypeError - you cannot index a list
+
+- It prints 2
+
+**Correct answer:** IndexError - the inner list has no index 2
+
+**Why:** Read inside out: the key "a" succeeds and returns [1, 2]; position 2 then fails with IndexError.
+
+### Step 6: Predict: an accumulator that resets
+
+**Task:** total = 0; for n in [1, 2, 3]: total = n; print(total). What prints, and why?
+
+Choose one answer:
+
+- 3, because = replaces the total on every pass
+
+- 6, because the values are added
+
+- 1, because the loop stops early
+
+- An error, because total is undefined
+
+**Correct answer:** 3, because = replaces the total on every pass
+
+**Why:** total = n overwrites instead of accumulating; after the last pass total is 3.
+
+### Step 7: Explain: your first three debugging steps
+
+**Task:** A function raises KeyError inside a loop over records. In two or three sentences, describe your first three debugging steps - what you read, what you inspect, and what you change.
+
+Write your answer in the box (First I read ... Then I inspect ... Finally I ...).
+
+**Expected answer:** See the explanation.
+
+**Why:** Read the last traceback line for the error type and key, inspect the record and its keys just before the failing line, then change one thing and rerun.
+
+#### Hints
+
+- What does the last line of a traceback tell you?
+
+- Before the failing line, what would you print - the record, its keys, its length?
+
+- Why change only one thing before rerunning?
+
+#### Solution
+
+**Answer:** First I read the last line of the traceback to see which key is missing and where. Then I print the record and its keys just before the failing line to compare what exists with what the code asks for. Finally I change one thing - the key or the data - and rerun to confirm the hypothesis.
+
+Reading, inspecting and one controlled change turn an error into a confirmed cause.
+
+### Step 8: Debug: the average is too small
+
+**Task:** The program prints 61.4 instead of 76.75. The total is correct - the divisor is not. Repair the average without changing the loop.
+
+**Your task:**
+
+- Print total and len(scores) to see both numbers.
+
+- The average of n items divides by n - the starter adds 1.
+
+- Fix the divisor and print the average (76.75).
+
+**Starter code:**
+
+```python
+scores = [70, 82, 65, 90]
+total = 0
+for score in scores:
+    total += score
+avg = total / (len(scores) + 1)
+print(avg)
+```
+
+**Expected output:**
+
+```text
+76.75
+```
+
+**Expected behaviour:** The console shows 76.75.
+
+**Why this works:** 307 divided by 4 is 76.75. The + 1 made the divisor 5, shrinking the average to 61.4.
+
+#### Hints
+
+- total is 307 and there are 4 scores.
+
+- 307 / 5 = 61.4 - the extra 1 in the divisor is the bug.
+
+- Write avg = total / len(scores).
+
+#### Solution
+
+```python
+scores = [70, 82, 65, 90]
+total = 0
+for score in scores:
+    total += score
+avg = total / len(scores)
+print(avg)
+```
+
+Dividing by the true count gives the correct mean.
+
+### Step 9: Debug: two bugs in one function
+
+**Task:** The program should print Average: 86.0 but crashes. There are two separate bugs: a wrong key and a type mismatch in the print. Fix both.
+
+**Your task:**
+
+- Read the first traceback: KeyError names the key that does not exist. Compare it with the literal.
+
+- After fixing the key, rerun. The next error will be a TypeError in the print line.
+
+- Concatenate with + only for strings, or pass values to print separated by commas.
+
+**Starter code:**
+
+```python
+student = {"name": "Asha", "scores": [82, 90]}
+total = 0
+for s in student["score"]:
+    total += s
+print("Average: " + total / len(student["scores"]))
+```
+
+**Expected output:**
+
+```text
+Average: 86.0
+```
+
+**Expected behaviour:** The console shows Average: 86.0.
+
+**Why this works:** The literal stores scores, so the loop must read that key. Then 172 / 2 is 86.0, a float that cannot be concatenated to text with +; a comma in print handles it.
+
+#### Hints
+
+- The KeyError message quotes the exact missing key.
+
+- After the key fix, "Average: " + 86.0 raises TypeError.
+
+- print("Average:", total / len(student["scores"])) prints both values separated by a space.
+
+#### Solution
+
+```python
+student = {"name": "Asha", "scores": [82, 90]}
+total = 0
+for s in student["scores"]:
+    total += s
+print("Average:", total / len(student["scores"]))
+```
+
+The correct key supplies the list, and the comma lets print show text and the float together.
+
+### Step 10: Independent practice: stop resetting the count
+
+**Task:** The program should print 3 - the number of "go" entries - but prints 1 because the counter resets on every pass. Move the initialisation to the right place and keep the counting logic.
+
+**Your task:**
+
+- Trace the loop: what is count at the start of each pass?
+
+- Initialise the accumulator once, before the loop.
+
+- Keep += 1 inside the if, then print the final count.
+
+**Starter code:**
+
+```python
+words = ["go", "stop", "go", "go"]
+count = 0
+for w in words:
+    count = 0
+    if w == "go":
+        count += 1
+print(count)
+```
+
+**Expected output:**
+
+```text
+3
+```
+
+**Expected behaviour:** The console shows 3.
+
+**Why this works:** With the reset removed, count grows by one for each go: 1, then 2, then 3.
+
+#### Hints
+
+- On each pass the starter wipes count back to 0 before testing.
+
+- Move count = 0 above the for line.
+
+- After the loop, count holds every match: 3.
+
+#### Solution
+
+```python
+words = ["go", "stop", "go", "go"]
+count = 0
+for w in words:
+    if w == "go":
+        count += 1
+print(count)
+```
+
+Initialising once preserves the accumulated matches across passes.
+
+### Step 11: Independent practice: survive an empty list
+
+**Task:** Write average(values) returning the mean, or 0 for an empty list. Use a loop and an accumulator, not sum(). Print average([10, 20, 30]) and average([]).
+
+**Your task:**
+
+- Define average(values).
+
+- Guard the empty case first: if len(values) == 0 return 0.
+
+- Accumulate with a for loop, then return total / len(values). Print both calls.
+
+**Starter code:**
+
+```python
+# Define average(values), then print average([10, 20, 30]) and average([])
+```
+
+**Expected output:**
+
+```text
+20.0
+0
+```
+
+**Expected behaviour:** The console shows 20.0 then 0.
+
+**Why this works:** The guard returns 0 before any division, so the empty call is safe; the three-item call accumulates 60 and returns 20.0.
+
+#### Hints
+
+- Dividing by len(values) when it is 0 raises ZeroDivisionError.
+
+- Handle that case first with an early return, as in Lesson 1.
+
+- For [10, 20, 30] the accumulator reaches 60, and 60 / 3 is 20.0.
+
+#### Solution
+
+```python
+def average(values):
+    if len(values) == 0:
+        return 0
+    total = 0
+    for value in values:
+        total += value
+    return total / len(values)
+
+print(average([10, 20, 30]))
+print(average([]))
+```
+
+The early guard removes the impossible division, and the loop handles any non-empty length.
+
+### Step 12: Common mistakes and lesson summary
+
+Review the mistakes below before the final check. The traceback's last line and one-change-at-a-time discipline solve most collection bugs.
+
+### Step 13: Lesson review
+
+**Task:** A loop prints the wrong total. What is the most reliable first step?
+
+Choose one answer:
+
+- Print the running total and the item on each pass to see where it diverges
+
+- Rewrite the whole loop from scratch immediately
+
+- Add + 1 somewhere and rerun
+
+- Ignore it if the program does not crash
+
+**Correct answer:** Print the running total and the item on each pass to see where it diverges
+
+**Why:** Observable values before and during the loop turn a guess into a confirmed cause.
+
+## Common mistakes and how to fix them
+
+- **Changing several lines at once and losing track of what fixed it.** One hypothesis, one change, rerun. If the result changes unexpectedly, revert and rethink.
+- **Reading only the top of the traceback.** The last line has the error type and message; the line above names the failing file and line. Start there.
+- **Assuming the bug is on the line the traceback names.** The named line is where Python stopped. The bad value often came from earlier code - inspect what arrived there.
+- **Unlabelled print statements.** print("total", total, "score", score) tells you which value is which; bare prints blur together.
+- **Not rerunning after a fix, or assuming a silent run means success.** Rerun and compare the output with the expected result every time - a crash removed is not yet a bug fixed.
+
+## Lesson summary
+
+- A traceback is read bottom-up: error type and message first, then the failing location.
+- IndexError means a bad position, KeyError a missing key, TypeError a wrong kind of value, ValueError an impossible value.
+- Reproduce, inspect the actual values, hypothesise, change one thing, rerun.
+- Off-by-one indexes, missing keys, text-versus-number types, reset accumulators and missing return cover most collection bugs.
+- Guard edge cases such as an empty list with an early return instead of letting the division crash.
+- Wrong output without a crash is still a bug - compare against the expected result, not just the absence of errors.
+$edunexa_m3_l07$, 7)
+) AS v(id, title, content, sort_order)
 WHERE m.sort_order = 3
 ON CONFLICT (module_id, sort_order) DO UPDATE
 SET title = EXCLUDED.title,
@@ -3110,20 +4818,26 @@ BEGIN
     RAISE EXCEPTION 'Expected exactly 5 Module 2 lessons after upsert';
   END IF;
 
-  IF (SELECT count(*) FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3) <> 5 THEN
-    RAISE EXCEPTION 'Expected exactly 5 Module 3 lessons after upsert';
+  IF (SELECT count(*) FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3) <> 8 THEN
+    RAISE EXCEPTION 'Expected exactly 8 Module 3 lessons after upsert';
   END IF;
 
   IF EXISTS (SELECT 1 FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id WHERE c.slug = 'python-programming-basic' AND m.sort_order IN (2, 3) AND length(l.content) < 1500) THEN
     RAISE EXCEPTION 'A Module 2/3 lesson is missing its full teaching content';
   END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 2 AND l.sort_order = 5 AND l.content LIKE '%# Module 2 Project -- Study Session Tracker%') THEN
+  IF NOT EXISTS (SELECT 1 FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id WHERE c.slug = 'python-programming-basic' AND m.sort_order = 2 AND l.sort_order = 5 AND l.content LIKE '%# Module 2 Project -- Study Session Tracker%') THEN
     RAISE EXCEPTION 'Module 2 lesson 5 is missing its project marker';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 3 AND l.sort_order = 5 AND l.content LIKE '%# Final Project -- Study Progress Tracker%') THEN
-    RAISE EXCEPTION 'Module 3 lesson 5 is missing its project marker';
+
+  IF NOT EXISTS (SELECT 1 FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3 AND l.sort_order = 8 AND l.content LIKE '%# Final Project -- Study Progress Tracker%') THEN
+    RAISE EXCEPTION 'Module 3 lesson 8 is missing its project marker';
   END IF;
+
+  IF (SELECT l.id FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id WHERE c.slug = 'python-programming-basic' AND m.sort_order = 3 AND l.sort_order = 8) IN ('a3d10000-0000-4000-8000-000000000005'::uuid, 'a3d10000-0000-4000-8000-000000000006'::uuid, 'a3d10000-0000-4000-8000-000000000007'::uuid) THEN
+    RAISE EXCEPTION 'Module 3 lesson 8 kept a new-lesson id; the original assessment row was not preserved';
+  END IF;
+
   IF (SELECT l.title FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 2 AND l.sort_order = 1) IS DISTINCT FROM 'Conditions and Truth Values' THEN
     RAISE EXCEPTION 'Module 2 lesson 1 title mismatch after upsert';
   END IF;
@@ -3151,8 +4865,17 @@ BEGIN
   IF (SELECT l.title FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 3 AND l.sort_order = 4) IS DISTINCT FROM 'Iterating Collections and Accumulating Results' THEN
     RAISE EXCEPTION 'Module 3 lesson 4 title mismatch after upsert';
   END IF;
-  IF (SELECT l.title FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 3 AND l.sort_order = 5) IS DISTINCT FROM 'Module 3 Assessment and Final Project' THEN
+  IF (SELECT l.title FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 3 AND l.sort_order = 5) IS DISTINCT FROM 'Strings and Text Processing' THEN
     RAISE EXCEPTION 'Module 3 lesson 5 title mismatch after upsert';
+  END IF;
+  IF (SELECT l.title FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 3 AND l.sort_order = 6) IS DISTINCT FROM 'Nested Data and Safe Lookups' THEN
+    RAISE EXCEPTION 'Module 3 lesson 6 title mismatch after upsert';
+  END IF;
+  IF (SELECT l.title FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 3 AND l.sort_order = 7) IS DISTINCT FROM 'Debugging Functions and Collections' THEN
+    RAISE EXCEPTION 'Module 3 lesson 7 title mismatch after upsert';
+  END IF;
+  IF (SELECT l.title FROM public.lessons l JOIN public.course_modules m ON m.id = l.module_id JOIN public.courses c ON c.id = m.course_id AND c.slug = 'python-programming-basic' WHERE m.sort_order = 3 AND l.sort_order = 8) IS DISTINCT FROM 'Assessment and Study Progress Tracker' THEN
+    RAISE EXCEPTION 'Module 3 lesson 8 title mismatch after upsert';
   END IF;
 END;
 $verify$;

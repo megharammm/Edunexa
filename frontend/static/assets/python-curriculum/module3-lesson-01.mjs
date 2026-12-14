@@ -1,15 +1,16 @@
-import { choice, code, debug, read, summary } from "./helpers.mjs";
+import { choice, code, debug, read, summary, text } from "./helpers.mjs";
 
 export const lesson = {
   moduleSortOrder: 3,
   sortOrder: 1,
   title: "Functions and Return Values",
-  minutes: 28,
+  minutes: 32,
   objectives: [
     "Define a function with def, a parameter list and an indented body, then call it with arguments.",
     "Explain the difference between parameters and arguments and predict what a call prints.",
     "Use return to send a value back to the caller and consume that value in an expression.",
-    "Recognise that a function without return produces None, and why printing inside is not returning."
+    "Recognise that a function without return produces None, and why printing inside is not returning.",
+    "Trace a call through the body, including an early return, and explain why parameters are local names."
   ],
   prerequisites: [
     "Module 2: decisions with if/elif/else and loops with accumulators.",
@@ -52,6 +53,8 @@ add(5, 7)
 \`\`\`
 
 This prints 12. The body is reusable because \`a\` and \`b\` are placeholders: \`add(10, 20)\` would print 30 without changing a single line of the definition.
+
+The number of arguments must match the number of parameters. \`add(5)\` raises a TypeError because \`b\` never received a value, and \`add(1, 2, 3)\` fails because there is no third parameter to receive 3.
 `),
     read("return-value", "return sends a value back to the caller", `
 Printing inside a function shows a result to a human, but the caller gets nothing it can use. \`return\` is different: it hands a value back to the exact place that made the call, and the function ends at that point.
@@ -74,6 +77,54 @@ Expected output:
 
 Because the returned value lands in the caller's hands, it can be stored in a variable, printed, compared in a condition, or used in further arithmetic - \`double(4) + 1\` is 9. If a function reaches its end without a \`return\`, or executes a bare \`return\`, the caller receives \`None\`. That includes functions that only print: their caller gets None even though text appeared on the screen, which is why \`print(add(5, 7))\` can surprise beginners with extra output and a printed \`None\`.
 `),
+    read("scope", "Parameters are local, and return ends the call", `
+A parameter is a **local name**: it exists only while that call of the function is running. The argument's value is bound to it at the start of the call, and the name disappears when the call ends. Other variables created in the body are local too.
+
+\`\`\`python
+score = 100
+
+def bump(value):
+    value = value + 1
+    return value
+
+print(bump(score))
+print(score)
+\`\`\`
+
+Expected output:
+
+\`\`\`text
+101
+100
+\`\`\`
+
+Inside the call, \`value\` starts as 100 and is rebound to 101, and that 101 is returned. The outer \`score\` is a different name in a different scope, so it is still 100. Reassigning a parameter never changes the caller's variable. (A list passed as an argument is a separate story - Module 3 Lesson 3 covers how mutable values behave.)
+
+\`return\` also exits immediately. The first return that runs ends the call; nothing below it in the same path executes:
+
+\`\`\`python
+def sign(number):
+    if number < 0:
+        return "negative"
+    if number == 0:
+        return "zero"
+    return "positive"
+
+print(sign(-4))
+print(sign(0))
+print(sign(9))
+\`\`\`
+
+Expected output:
+
+\`\`\`text
+negative
+zero
+positive
+\`\`\`
+
+For -4 the first branch returns and the rest is skipped. For 0 the first condition is False, the second returns, and the final line is skipped. This pattern - handle special cases early with return - keeps deeply nested if blocks out of your functions.
+`),
     choice("check-def", "Knowledge check: a valid definition", {
       prompt: "Which definition correctly defines a function named shout that takes one parameter word?",
       options: [
@@ -95,6 +146,31 @@ Because the returned value lands in the caller's hands, it can be stored in a va
       ],
       correct: "10",
       explanation: "triple(3) returns 9 to the caller. The caller computes 9 + 1 and prints 10."
+    }),
+    text("m3-explain-return", "Explain: print or return?", {
+      prompt: "A classmate writes a function that prints its result, then calls it inside another print(). The console shows the answer correctly and then None. In one or two sentences, explain why the caller receives None and how the function should be changed.",
+      placeholder: "The caller receives ... because ...",
+      minLength: 60,
+      validateAnswer(value) {
+        const mentionsNone = /\bnone\b/.test(value);
+        const mentionsReturn = /\breturn/.test(value);
+        const mentionsPrint = /\bprint/.test(value);
+        if (!mentionsNone || !mentionsReturn || !mentionsPrint) {
+          return { passed: false, feedback: "Name all three parts: what print does with the value, what the caller gets instead, and how return fixes it." };
+        }
+        return true;
+      },
+      explanation: "print displays the value but hands nothing back, so the caller receives None. The function should return the value and let the caller decide whether to print it.",
+      wrongFeedback: "The key words are print, return and None. Say what each one does in the story.",
+      hints: [
+        "Ask what value the expression print(the_function(...)) evaluates to.",
+        "A function that only prints never supplies a value to its caller.",
+        "Replace the inner print with return so the outer print receives the real value."
+      ],
+      solution: {
+        answer: "The function only calls print, so the caller receives None and the outer print displays it. Change the function to return the value instead, and keep a single print at the outer level.",
+        explanation: "print displays; return hands a value back. Mixing both prints the value twice, once from each level."
+      }
     }),
     code("guided-function", "Guided coding: a function that returns an area", {
       prompt: "Define a function area_of_square(side) that returns side * side, then print the result of calling it with 5.",
@@ -183,6 +259,36 @@ Because the returned value lands in the caller's hands, it can be stored in a va
         explanation: "82 reaches the second branch and returns Pass. The caller prints the returned value."
       }
     }),
+    code("safe-divide", "Independent practice: an early return", {
+      prompt: "Define safe_divide(a, b) that returns a / b, but returns None when b is 0. Use an early return for the zero case. Print safe_divide(10, 2) and then safe_divide(10, 0).",
+      instructions: [
+        "Define the function with two parameters, a and b.",
+        "Check b == 0 first and return None immediately in that branch.",
+        "After the guard, return a / b. Then print both calls."
+      ],
+      starterCode: "# Define safe_divide(a, b) with a guard, then print both calls\n",
+      expectedOutput: "5.0\nNone",
+      expectedBehaviour: "The console shows 5.0 on the first line and None on the second.",
+      check: {
+        exactOutput: "5.0\nNone",
+        sourceRequires: [
+          { pattern: /\bdef\s+safe_divide\s*\(/, message: "Define safe_divide with two parameters." },
+          { pattern: /\bif\b[\s\S]*\breturn\s+None\b/, message: "Guard the zero case with an if that returns None before dividing." },
+          { pattern: /\breturn\s+a\s*\/\s*b\b|[\s\S]*return\s+[\w\s\/]*\/\s*b/, message: "Return the division a / b after the guard." }
+        ],
+        failure: "The console should show 5.0 then None. Guard b == 0 with an early return None, then return a / b, and print both calls."
+      },
+      explanation: "safe_divide(10, 2) skips the guard and returns 5.0. safe_divide(10, 0) hits the guard and returns None without dividing, so no ZeroDivisionError occurs.",
+      hints: [
+        "Put the guard first: if b == 0, return None.",
+        "Only after the guard, return a / b.",
+        "Print each call on its own line to get 5.0 and None."
+      ],
+      solution: {
+        code: "def safe_divide(a, b):\n    if b == 0:\n        return None\n    return a / b\n\nprint(safe_divide(10, 2))\nprint(safe_divide(10, 0))",
+        explanation: "The guard handles the impossible division and exits early. The normal path returns the quotient."
+      }
+    }),
     summary("recap", "Common mistakes and lesson summary", "Review the mistakes below before the final check. The return-versus-print distinction causes most early function confusion, so reread it if your caller ever printed None."),
     choice("review", "Lesson review", {
       prompt: "What is the essential difference between print() inside a function and return inside a function?",
@@ -200,13 +306,15 @@ Because the returned value lands in the caller's hands, it can be stored in a va
     { mistake: "Expecting a definition to run its body automatically.", fix: "A def only creates the function. The body runs when the function is called with matching arguments." },
     { mistake: "Printing inside the function and also printing the call, producing a stray None.", fix: "Decide who owns the output: return the value and let the caller print it, exactly once." },
     { mistake: "Forgetting that return ends the function immediately.", fix: "Code after a return on the same path never runs. That is useful for early decisions, but keep returns deliberate." },
-    { mistake: "Calling with the wrong number of arguments.", fix: "Count parameters in the definition and arguments in the call. They must match, or Python reports a TypeError." }
+    { mistake: "Calling with the wrong number of arguments.", fix: "Count parameters in the definition and arguments in the call. They must match, or Python reports a TypeError." },
+    { mistake: "Assuming a parameter is the caller's variable.", fix: "Parameters are local names bound to the argument's value. Reassigning one does not change the caller's variable." }
   ],
   summary: [
     "def name(parameters): defines a reusable block; the body is indented and runs only when called.",
     "Parameters are placeholders in the definition; arguments are the actual values supplied at a call.",
     "return hands a value back to the caller, where it can be stored, printed or computed with.",
     "A function with no return gives its caller None, even if it printed something.",
-    "Well-factored functions return values; the caller decides how to display them."
+    "return ends the call immediately, so early returns can replace deep nesting.",
+    "Parameters and body variables are local to the call; the caller's variables keep their own values."
   ]
 };
