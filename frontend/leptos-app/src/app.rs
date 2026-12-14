@@ -10593,7 +10593,7 @@ fn build_lesson_dialog(
                     </button>
                 </div>
                 {progress_widget(completed_count, total_lessons, "Course progress", "course-learning-sidebar-progress")}
-                <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons">
+                <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons" data-hydration-gate="true">
                     {module_views}
                 </nav>
             </aside>
@@ -12017,24 +12017,10 @@ fn install_client_effects() {
             if a.get_attribute("target").is_some() || a.get_attribute("download").is_some() {
                 return;
             }
-            // Lesson links inside the course dialog are swapped in place by
-            // course-lesson-nav.js; never force a reload for those, whichever
-            // capture listener happened to register first. Other dialog links
-            // (Return to dashboard, brand) keep the full-reload behaviour.
-            let in_dialog = a
-                .closest("dialog.course-learning-dialog")
-                .ok()
-                .flatten()
-                .is_some();
-            let path_part = href.split('?').next().unwrap_or("");
-            let seg_count = path_part.split('/').filter(|s| !s.is_empty()).count();
-            let is_lesson_link = path_part.starts_with("/courses/")
-                && (seg_count == 3
-                    || (seg_count == 2
-                        && (href.contains("project=") || href.contains("resume="))));
-            if in_dialog && is_lesson_link {
-                return;
-            }
+            // Course lesson links now load as full SSR pages. The legacy in-place
+            // swap (course-lesson-nav.js) is disabled on hydrated dialogs because it
+            // replaced the Leptos tree and left every button dead. If this click fell
+            // through, the Leptos router would render a client stub with no data.
             let _ = a.set_attribute("reload", "");
             event.prevent_default();
             event.stop_propagation();
