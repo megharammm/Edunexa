@@ -1963,8 +1963,16 @@ async fn main() {
             .await
             .map_err(|_| "Could not reach the server.".to_string())?;
         if resp.status().is_success() {
-            resp.json::<serde_json::Value>()
+            // Supabase RPCs that return void send an empty success body.
+            // Treating that as invalid JSON showed a false error after a real save.
+            let body = resp
+                .text()
                 .await
+                .map_err(|_| "Unexpected response from the server.".to_string())?;
+            if body.trim().is_empty() {
+                return Ok(serde_json::Value::Null);
+            }
+            serde_json::from_str(&body)
                 .map_err(|_| "Unexpected response from the server.".to_string())
         } else {
             let msg = resp
@@ -1984,7 +1992,10 @@ async fn main() {
     }
 
     fn notice_redirect(path: &str, notice: &str) -> axum::response::Response {
-        redirect_to(&format!("{path}?notice={}", percent_encode(notice)))
+        // Paths such as /admin/courses?course=... already carry a query string.
+        // Using a second '?' folded the course id and notice into one broken value.
+        let separator = if path.contains('?') { '&' } else { '?' };
+        redirect_to(&format!("{path}{separator}notice={}", percent_encode(notice)))
     }
 
     fn parse_int_field(form: &std::collections::HashMap<String, String>, key: &str, field: &str) -> Result<i64, String> {
