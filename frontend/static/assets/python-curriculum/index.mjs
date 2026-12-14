@@ -18,6 +18,9 @@ import { lesson as module3Lesson02 } from "./module3-lesson-02.mjs";
 import { lesson as module3Lesson03 } from "./module3-lesson-03.mjs";
 import { lesson as module3Lesson04 } from "./module3-lesson-04.mjs";
 import { lesson as module3Lesson05 } from "./module3-lesson-05.mjs";
+import { lesson as module3Lesson06 } from "./module3-lesson-06.mjs";
+import { lesson as module3Lesson07 } from "./module3-lesson-07.mjs";
+import { lesson as module3Lesson08 } from "./module3-lesson-08.mjs";
 export const PYTHON_MODULE_ONE_COURSE_SLUG = "python-programming-basic";
 export const PYTHON_MODULE_ONE_SORT_ORDER = 1;
 
@@ -50,7 +53,10 @@ export const PYTHON_MODULE_THREE_LESSONS = [
   module3Lesson02,
   module3Lesson03,
   module3Lesson04,
-  module3Lesson05
+  module3Lesson05,
+  module3Lesson06,
+  module3Lesson07,
+  module3Lesson08
 ];
 
 export const PYTHON_BEGINNER_LESSONS = [
@@ -310,7 +316,7 @@ export const BEGINNER_REVISION = `## Key concepts
 
 - [ ] Module 1 -- Introduction to Python and Programming (10 lessons and Personal Introduction Generator)
 - [ ] Module 2 -- Conditions and Loops (5 lessons and Study Session Tracker)
-- [ ] Module 3 -- Functions and Collections (5 lessons and Study Progress Tracker)
+- [ ] Module 3 -- Functions and Collections (8 lessons and Study Progress Tracker)
 - [ ] All three module assessments completed
 - [ ] Comprehensive final project code tested successfully
 
@@ -537,7 +543,7 @@ export function lessonToMarkdown(lesson) {
 
   if (moduleSort === 2 && lesson.sortOrder === 5) {
     appendProjectMarkdown(lines, MODULE_TWO_PROJECT_BRIEF, "# Module 2 Project -- Study Session Tracker", "# Module 2 -- Final Revision", MODULE_TWO_REVISION);
-  } else if (moduleSort === 3 && lesson.sortOrder === 5) {
+  } else if (moduleSort === 3 && lesson.sortOrder === 8) {
     appendProjectMarkdown(lines, BEGINNER_FINAL_PROJECT_BRIEF, "# Final Project -- Study Progress Tracker", "# Python Beginner -- Final Revision", BEGINNER_REVISION);
   }
 

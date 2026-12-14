@@ -1073,29 +1073,54 @@ pub struct CourseDetail {
 
 #[cfg(feature = "ssr")]
 pub async fn load_course_detail(token: &str, sub: &str, course_id: &str) -> CourseDetail {
+    load_course_detail_with(token, sub, course_id, false).await
+}
+
+/// Loads course detail. `include_unpublished` exists only for the admin
+/// `?preview=1` view so drafts can be reviewed in the real guided UI without
+/// publishing them. It uses a separate cache key, so a preview can never
+/// populate the student catalogue cache.
+#[cfg(feature = "ssr")]
+pub async fn load_course_detail_with(
+    token: &str,
+    sub: &str,
+    course_id: &str,
+    include_unpublished: bool,
+) -> CourseDetail {
     // Module/content payload is the heavy query and only changes via admin
     // POSTs, which clear all user caches in the middleware. Completed
     // progress below stays uncached so the bar updates immediately.
-    let modules_kind = format!("course_modules:{course_id}");
-    let modules: Vec<ModuleData> = match user_cache_get_ttl(&modules_kind, sub, 300) {
-        Some(modules) => modules,
-        None => {
-            let mut modules: Vec<ModuleData> = sb_get(
-                token,
-                &format!(
-                    "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
-                ),
-            )
-            .await
-            .unwrap_or_default();
-            for module in &mut modules {
-                module.lessons.retain(|l| l.is_published);
-                module.lessons.sort_by_key(|l| l.sort_order);
+    let modules: Vec<ModuleData> = if include_unpublished {
+        // Admin draft preview. The lessons RLS policy hides unpublished rows
+        // from the regular embed even for admins, so this uses the
+        // admin-authorised RPC. It is not cached, so edits show immediately.
+        let mut modules = load_admin_content(token, course_id).await;
+        for module in &mut modules {
+            module.lessons.sort_by_key(|l| l.sort_order);
+        }
+        modules
+    } else {
+        let modules_kind = format!("course_modules:{course_id}");
+        match user_cache_get_ttl(&modules_kind, sub, 300) {
+            Some(modules) => modules,
+            None => {
+                let mut modules: Vec<ModuleData> = sb_get(
+                    token,
+                    &format!(
+                        "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
+                    ),
+                )
+                .await
+                .unwrap_or_default();
+                for module in &mut modules {
+                    module.lessons.retain(|l| l.is_published);
+                    module.lessons.sort_by_key(|l| l.sort_order);
+                }
+                if !modules.is_empty() {
+                    user_cache_put(&modules_kind, sub, modules.clone());
+                }
+                modules
             }
-            if !modules.is_empty() {
-                user_cache_put(&modules_kind, sub, modules.clone());
-            }
-            modules
         }
     };
     let lesson_ids: Vec<String> = modules
@@ -1122,6 +1147,16 @@ pub async fn load_course_detail(token: &str, sub: &str, course_id: &str) -> Cour
 
 #[cfg(not(feature = "ssr"))]
 pub async fn load_course_detail(_token: &str, _sub: &str, _course_id: &str) -> CourseDetail {
+    CourseDetail::default()
+}
+
+#[cfg(not(feature = "ssr"))]
+pub async fn load_course_detail_with(
+    _token: &str,
+    _sub: &str,
+    _course_id: &str,
+    _include_unpublished: bool,
+) -> CourseDetail {
     CourseDetail::default()
 }
 
@@ -2310,9 +2345,9 @@ pub const PROJECT_STEPS_FINAL: [ProjectStep; 7] = [
         title: "Keep the scores in a list",
         objective: "Store the four subject scores in a list and report the list and its length.",
         instructions: &[
-            "Create scores = [70, 82, 65, 90].",
-            "Print Scores: followed by the whole list.",
-            "Print Attempts: followed by len(scores)."
+            "Create scores = [70, 82, 65, 90] and store it in the record with learner[\"scores\"] = scores.",
+            "Print Scores: followed by learner[\"scores\"].",
+            "Print Attempts: followed by len(learner[\"scores\"])."
         ],
         expected: "The Console shows Scores: [70, 82, 65, 90] and Attempts: 4.",
         hints: &[
@@ -2430,7 +2465,7 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
     ProjectDef {
         id: "study-progress-tracker",
         module_sort_order: 3,
-        lesson_sort_order: 5,
+        lesson_sort_order: 8,
         title: "Study Progress Tracker",
         sidebar_label: "FINAL PROJECT",
         filename: "study_progress_tracker.py",
@@ -2694,6 +2729,97 @@ fn module2_project_requirement_feedback(index: usize) -> &'static str {
     }
 }
 
+/// Removes Python comments while respecting quoted strings, so validators
+/// cannot be satisfied by logic that only exists in a comment.
+fn code_without_comments(source: &str) -> String {
+    let mut out = String::new();
+    for line in source.lines() {
+        let mut in_single = false;
+        let mut in_double = false;
+        let mut cut = line.len();
+        for (idx, ch) in line.char_indices() {
+            match ch {
+                '\'' if !in_double => in_single = !in_single,
+                '"' if !in_single => in_double = !in_double,
+                '#' if !in_single && !in_double => {
+                    cut = idx;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&line[..cut]);
+        out.push('\n');
+    }
+    out
+}
+
+fn has_string_literal(code: &str, literal: &str) -> bool {
+    code.contains(&format!("\"{literal}\"")) || code.contains(&format!("'{literal}'"))
+}
+
+fn calls_at_least(code: &str, needle: &str, minimum: usize) -> bool {
+    code.matches(needle).count() >= minimum
+}
+
+/// Hardened final-project checks layered over the line-level ones: comments are
+/// stripped, computed values may not be hardcoded as string literals, and each
+/// helper must actually be defined and called.
+fn final_project_requirement_passed_hardened(index: usize, source: &str, lines: &[String]) -> bool {
+    if !final_project_requirement_passed(index, source, lines) {
+        return false;
+    }
+    let code = code_without_comments(source);
+    let no_literal = |text: &str| !has_string_literal(&code, text);
+    match index {
+        0 => {
+            calls_at_least(&code, "greet(", 2)
+                && code.contains("return")
+                && code.contains("name")
+                && code.contains("print(")
+                && no_literal("Welcome, Asha!")
+        }
+        1 => {
+            (code.contains("learner[\"course\"]") || code.contains("learner['course']"))
+                && no_literal("Course: Python Beginner")
+        }
+        2 => {
+            (code.contains("learner[\"scores\"]") || code.contains("learner['scores']"))
+                && code.contains("len(")
+                && no_literal("Scores: [70, 82, 65, 90]")
+                && no_literal("Attempts: 4")
+        }
+        3 => {
+            calls_at_least(&code, "grade_for(", 2)
+                && code.contains("elif")
+                && code.contains("[-1]")
+                && no_literal("Latest grade: Excellent")
+        }
+        4 => {
+            calls_at_least(&code, "total_score(", 2)
+                && code.contains("for ")
+                && code.contains("+=")
+                && code.contains("return")
+                && code.contains("round(")
+                && no_literal("Total: 307")
+                && no_literal("Average: 76.75")
+        }
+        5 => {
+            calls_at_least(&code, "passed_count(", 2)
+                && code.contains("if ")
+                && code.contains("+=")
+                && code.contains("return")
+                && no_literal("Passed subjects: 4")
+        }
+        6 => {
+            calls_at_least(&code, "summary_line(", 2)
+                && code.contains("print(")
+                && no_literal("Passed 4 of 4 subjects")
+        }
+        _ => false,
+    }
+}
+
 fn final_project_requirement_passed(index: usize, source: &str, lines: &[String]) -> bool {
     match index {
         0 => {
@@ -2771,7 +2897,7 @@ pub fn validate_project_step_for(
     for index in 0..=step_index {
         let passed = match project.id {
             "study-session-tracker" => module2_project_requirement_passed(index, source, &lines),
-            "study-progress-tracker" => final_project_requirement_passed(index, source, &lines),
+            "study-progress-tracker" => final_project_requirement_passed_hardened(index, source, &lines),
             _ => project_requirement_passed(index, source, &lines),
         };
         if !passed {
@@ -7125,6 +7251,104 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
+        (1, "m3-explain-return") => {
+            let mentions_print = contains_word(normalized, "print");
+            let mentions_return = contains_word(normalized, "return");
+            let mentions_none = contains_word(normalized, "none");
+            if !mentions_print || !mentions_return || !mentions_none {
+                Err("Name all three parts: what print does with the value, what the caller gets instead, and how return fixes it.".to_string())
+            } else if len < 40 {
+                Err("Write one or two complete sentences explaining the cause and the fix.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        (2, "m3-explain-default") => {
+            let mentions_default = contains_word(normalized, "default");
+            let mentions_keyword =
+                contains_word(normalized, "keyword") || contains_word(normalized, "named");
+            let mentions_omitted = has_any_word(
+                normalized,
+                &["omit", "omitted", "missing", "only", "not supplied", "not provided", "single"],
+            );
+            if !mentions_default || !mentions_keyword || !mentions_omitted {
+                Err("Cover three ideas: the argument is omitted so the default applies, a keyword argument labels a value by name, and one situation where that helps.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences with an example call.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        (3, "m3-explain-collections") => {
+            let mentions_key = contains_word(normalized, "key");
+            let mentions_lookup = has_any_word(
+                normalized,
+                &["lookup", "look", "name", "label", "unique", "index", "position"],
+            );
+            let mentions_error =
+                normalized.contains("keyerror") || contains_word(normalized, "error");
+            if !mentions_key || !mentions_lookup || !mentions_error {
+                Err("Cover three ideas: a dictionary is reached by key (a label), that key enables direct lookup, and a missing key raises KeyError.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences with an example.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        (4, "m3-explain-accumulator") => {
+            let start = has_any_word(normalized, &["0", "zero", "identity", "start", "starts"]);
+            let after = has_any_word(normalized, &["after", "end", "final", "finish", "finished"]);
+            let partial = has_any_word(
+                normalized,
+                &["partial", "incomplete", "premature", "wrong", "small", "changes", "changing"],
+            );
+            if !start || !after || !partial {
+                Err("Cover three ideas: 0 is the starting value for a sum, the average needs the finished total and length, and a partial total would give a changing, too-small average.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        (5, "m3-explain-strings") => {
+            let strip = normalized.contains("strip");
+            let space = has_any_word(normalized, &["space", "spaces", "whitespace", "blank", "empty"]);
+            let immutable = normalized.contains("immutable")
+                || normalized.contains("cannot be changed")
+                || normalized.contains("can't be changed")
+                || normalized.contains("new string");
+            if !strip || !space || !immutable {
+                Err("Cover three ideas: strip removes the outer whitespace, split then yields only real words, and immutable means operations build new strings.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        (6, "m3-explain-nested") => {
+            let missing = has_any_word(normalized, &["missing", "absent", "not", "never", "exist", "exists"]);
+            let error = normalized.contains("keyerror") || (contains_word(normalized, "key") && contains_word(normalized, "error"));
+            let safe = has_any_word(normalized, &["get", "in", "default", "check", "guard"]);
+            if !missing || !error || !safe {
+                Err("Cover three ideas: the key may be missing, [] raises KeyError, and get or in supplies a safe alternative.".to_string())
+            } else if len < 40 {
+                Err("Write two or three complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        (7, "m3-explain-debug") => {
+            let read_error = has_any_word(normalized, &["traceback", "keyerror", "error", "last", "line"]);
+            let inspect = has_any_word(normalized, &["print", "inspect", "check", "keys", "len", "type"]);
+            let change = has_any_word(normalized, &["reproduce", "isolate", "hypothes", "rerun", "change", "one"]);
+            if !read_error || !inspect || !change {
+                Err("Cover three moves: read the traceback, inspect the actual values or keys, and change one thing before rerunning.".to_string())
+            } else if len < 40 {
+                Err("Write two or three complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
         _ => return None,
     };
     Some(result)
@@ -7364,7 +7588,7 @@ mod guided_tests {
             }
         }
         assert_eq!(PYTHON_MODULE_TWO_LESSONS.len(), 5);
-        assert_eq!(PYTHON_MODULE_THREE_LESSONS.len(), 5);
+        assert_eq!(PYTHON_MODULE_THREE_LESSONS.len(), 8);
         for lesson in PYTHON_MODULE_TWO_LESSONS {
             assert_eq!(lesson.module_sort_order, 2);
             assert!(!lesson.prerequisites.is_empty());
@@ -7377,6 +7601,7 @@ mod guided_tests {
         }
         assert!(is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 1));
         assert!(is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 5));
+        assert!(is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 8));
         assert!(!is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 4, 1));
         assert!(!is_python_guided_lesson(Some("another-course"), 2, 1));
         assert_eq!(GUIDED_FINAL_PROJECT_BRIEF.requirements.len(), 9);
@@ -7384,6 +7609,32 @@ mod guided_tests {
         assert_eq!(GUIDED_FINAL_PROJECT_BRIEF.self_review.len(), 7);
         assert!(GUIDED_FINAL_PROJECT_BRIEF.sample_output.contains("MY INTRODUCTION"));
         assert!(!GUIDED_FINAL_PROJECT_BRIEF.no_solution_note.is_empty());
+    }
+
+    #[test]
+    fn final_project_rejects_hardcoded_output() {
+        let lines = vec!["STUDY PROGRESS TRACKER".to_string(), "Welcome, Asha!".to_string()];
+        let placeholder = "def greet(name):\n    return \"Welcome, Asha!\"\n\nprint(\"STUDY PROGRESS TRACKER\")\nprint(greet(\"Asha\"))";
+        assert!(final_project_requirement_passed(0, placeholder, &lines));
+        assert!(!final_project_requirement_passed_hardened(0, placeholder, &lines));
+        let real = "def greet(name):\n    return f\"Welcome, {name}!\"\n\nprint(\"STUDY PROGRESS TRACKER\")\nprint(greet(\"Asha\"))";
+        assert!(final_project_requirement_passed_hardened(0, real, &lines));
+    }
+
+    #[test]
+    fn final_project_rejects_comment_only_logic() {
+        let lines = vec!["Total: 307".to_string(), "Average: 76.75".to_string()];
+        let source = "def total_score(values):\n    # for value in values: total += value\n    return 307\nprint(\"Total:\", total_score([70, 82, 65, 90]))\nprint(\"Average:\", round(total_score([70, 82, 65, 90]) / 4, 2))";
+        assert!(final_project_requirement_passed(4, source, &lines));
+        assert!(!final_project_requirement_passed_hardened(4, source, &lines));
+    }
+
+    #[test]
+    fn final_project_rejects_placeholder_function() {
+        let lines = vec!["Latest grade: Excellent".to_string()];
+        let source = "def grade_for(score):\n    return \"Excellent\"\nprint(\"Latest grade:\", grade_for(90))";
+        assert!(final_project_requirement_passed(3, source, &lines));
+        assert!(!final_project_requirement_passed_hardened(3, source, &lines));
     }
 
     fn project_source_sample() -> String {
@@ -7748,7 +7999,7 @@ Great work, keep learning!",
                 checked += 1;
             }
         }
-        assert_eq!(checked, 44, "14 Module 1 + 15 Module 2 + 15 Module 3 code/debug solutions exercised");
+        assert_eq!(checked, 60, "14 Module 1 + 15 Module 2 + 31 Module 3 code/debug solutions exercised");
     }
 
     #[cfg(feature = "ssr")]
@@ -7771,7 +8022,7 @@ Great work, keep learning!",
                 checked += 1;
             }
         }
-        assert_eq!(checked, 15, "5 Module 1 + 10 Module 2/3 debug starters exercised");
+        assert_eq!(checked, 18, "5 Module 1 + 5 Module 2 + 8 Module 3 debug starters exercised");
     }
 
     #[cfg(feature = "ssr")]
@@ -7828,8 +8079,8 @@ Great work, keep learning!",
         let (passed, _) = validate_project_step_for(module2, 2, module2_source, module2_output, "");
         assert!(passed, "module 2 project cumulative steps 1-3");
 
-        let final_project = project_def_by_module_lesson(3, 5).expect("final project def");
-        let final_source = "def greet(name):\n    return \"Welcome, \" + name + \"!\"\n\ndef grade_for(score):\n    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\ndef total_score(values):\n    total = 0\n    for value in values:\n        total += value\n    return total\n\ndef passed_count(values):\n    count = 0\n    for value in values:\n        if value >= 60:\n            count += 1\n    return count\n\ndef summary_line(passed, attempts):\n    return \"Passed \" + str(passed) + \" of \" + str(attempts) + \" subjects\"\n\nlearner = {\"name\": \"Asha\", \"course\": \"Python Beginner\", \"goal\": \"Build a study tracker\"}\nscores = [70, 82, 65, 90]\n\nprint(\"====================\")\nprint(\"STUDY PROGRESS TRACKER\")\nprint(\"--------------------\")\nprint(greet(\"Asha\"))\nprint(\"Course:\", learner[\"course\"])\nprint(\"Scores:\", scores)\nprint(\"Attempts:\", len(scores))\nprint(\"Latest grade:\", grade_for(scores[-1]))\nprint(\"Total:\", total_score(scores))\nprint(\"Average:\", round(total_score(scores) / len(scores), 2))\nprint(\"Passed subjects:\", passed_count(scores))\nprint(summary_line(passed_count(scores), len(scores)))\nprint(\"Keep practising - you are improving!\")\n";
+        let final_project = project_def_by_module_lesson(3, 8).expect("final project def");
+        let final_source = "def greet(name):\n    return \"Welcome, \" + name + \"!\"\n\ndef grade_for(score):\n    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\ndef total_score(values):\n    total = 0\n    for value in values:\n        total += value\n    return total\n\ndef passed_count(values):\n    count = 0\n    for value in values:\n        if value >= 60:\n            count += 1\n    return count\n\ndef summary_line(passed, attempts):\n    return \"Passed \" + str(passed) + \" of \" + str(attempts) + \" subjects\"\n\nlearner = {\"name\": \"Asha\", \"course\": \"Python Beginner\", \"goal\": \"Build a study tracker\"}\nscores = [70, 82, 65, 90]\nlearner[\"scores\"] = scores\n\nprint(\"====================\")\nprint(\"STUDY PROGRESS TRACKER\")\nprint(\"--------------------\")\nprint(greet(\"Asha\"))\nprint(\"Course:\", learner[\"course\"])\nprint(\"Scores:\", learner[\"scores\"])\nprint(\"Attempts:\", len(learner[\"scores\"]))\nprint(\"Latest grade:\", grade_for(scores[-1]))\nprint(\"Total:\", total_score(scores))\nprint(\"Average:\", round(total_score(scores) / len(scores), 2))\nprint(\"Passed subjects:\", passed_count(scores))\nprint(summary_line(passed_count(scores), len(scores)))\nprint(\"Keep practising - you are improving!\")\n";
         let final_output = "====================\nSTUDY PROGRESS TRACKER\n--------------------\nWelcome, Asha!\nCourse: Python Beginner\nScores: [70, 82, 65, 90]\nAttempts: 4\nLatest grade: Excellent\nTotal: 307\nAverage: 76.75\nPassed subjects: 4\nPassed 4 of 4 subjects\nKeep practising - you are improving!\n";
         let run3 = run_sandbox_blocking(final_source);
         assert!(run3.ok, "final project source must run: {}", run3.error);
@@ -10593,7 +10844,7 @@ fn build_lesson_dialog(
                     </button>
                 </div>
                 {progress_widget(completed_count, total_lessons, "Course progress", "course-learning-sidebar-progress")}
-                <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons">
+                <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons" data-hydration-gate="true">
                     {module_views}
                 </nav>
             </aside>
@@ -11581,10 +11832,51 @@ struct AdminContentRow {
     lesson_is_published: Option<bool>,
 }
 
+/// Local-only draft preview switch. Never set in production: it lets the
+/// admin preview show the compiled Module 3 curriculum without production rows.
 #[cfg(feature = "ssr")]
-async fn load_admin_content(user: &SessionUser, course_id: &str) -> Vec<ModuleData> {
+pub fn local_draft_preview_enabled() -> bool {
+    std::env::var("EDUNEXA_LOCAL_DRAFT_PREVIEW")
+        .map(|value| value == "1")
+        .unwrap_or(false)
+}
+
+#[cfg(not(feature = "ssr"))]
+pub fn local_draft_preview_enabled() -> bool {
+    false
+}
+
+/// The compiled Module 3 lessons as read-only preview rows with local ids, so
+/// no production lesson row or student progress is touched.
+#[cfg(feature = "ssr")]
+fn local_module_three_lessons() -> Vec<LessonData> {
+    crate::python_curriculum::PYTHON_MODULE_THREE_LESSONS
+        .iter()
+        .map(|lesson| LessonData {
+            id: format!("local-module3-lesson-{}", lesson.sort_order),
+            title: lesson.title.to_string(),
+            content: if lesson.sort_order == 8 {
+                "# Final Project -- Study Progress Tracker\n".to_string()
+            } else {
+                String::new()
+            },
+            sort_order: lesson.sort_order as i64,
+            is_published: false,
+        })
+        .collect()
+}
+
+#[cfg(feature = "ssr")]
+fn merge_local_module_three(modules: &mut [ModuleData]) {
+    if let Some(module) = modules.iter_mut().find(|module| module.sort_order == 3) {
+        module.lessons = local_module_three_lessons();
+    }
+}
+
+#[cfg(feature = "ssr")]
+pub async fn load_admin_content(token: &str, course_id: &str) -> Vec<ModuleData> {
     let rows: Vec<AdminContentRow> = sb_post(
-        &user.token,
+        token,
         "/rest/v1/rpc/admin_get_course_content",
         serde_json::json!({ "p_course_id": course_id }),
     )
@@ -11615,11 +11907,14 @@ async fn load_admin_content(user: &SessionUser, course_id: &str) -> Vec<ModuleDa
             });
         }
     }
+    if local_draft_preview_enabled() {
+        merge_local_module_three(&mut modules);
+    }
     modules
 }
 
 #[cfg(not(feature = "ssr"))]
-async fn load_admin_content(_user: &SessionUser, _course_id: &str) -> Vec<ModuleData> {
+pub async fn load_admin_content(_token: &str, _course_id: &str) -> Vec<ModuleData> {
     Vec::new()
 }
 
@@ -12017,24 +12312,10 @@ fn install_client_effects() {
             if a.get_attribute("target").is_some() || a.get_attribute("download").is_some() {
                 return;
             }
-            // Lesson links inside the course dialog are swapped in place by
-            // course-lesson-nav.js; never force a reload for those, whichever
-            // capture listener happened to register first. Other dialog links
-            // (Return to dashboard, brand) keep the full-reload behaviour.
-            let in_dialog = a
-                .closest("dialog.course-learning-dialog")
-                .ok()
-                .flatten()
-                .is_some();
-            let path_part = href.split('?').next().unwrap_or("");
-            let seg_count = path_part.split('/').filter(|s| !s.is_empty()).count();
-            let is_lesson_link = path_part.starts_with("/courses/")
-                && (seg_count == 3
-                    || (seg_count == 2
-                        && (href.contains("project=") || href.contains("resume="))));
-            if in_dialog && is_lesson_link {
-                return;
-            }
+            // Course lesson links now load as full SSR pages. The legacy in-place
+            // swap (course-lesson-nav.js) is disabled on hydrated dialogs because it
+            // replaced the Leptos tree and left every button dead. If this click fell
+            // through, the Leptos router would render a client stub with no data.
             let _ = a.set_attribute("reload", "");
             event.prevent_default();
             event.stop_propagation();
@@ -12170,6 +12451,10 @@ fn CoursesPage() -> impl IntoView {
     let resume_flag = query.with(|p| p.get("resume").as_deref() == Some("1"));
     let pstate_raw = query.with(|p| p.get("pstate").unwrap_or_default());
     let complete_error_flag = query.with(|p| p.get("complete_error").as_deref() == Some("1"));
+    // Admin-only draft preview: ?preview=1 shows unpublished lessons in the
+    // real course UI. The flag is checked against the admin RPC on the server,
+    // so a non-admin visitor keeps the published catalogue.
+    let preview_flag = query.with(|p| p.get("preview").as_deref() == Some("1"));
     let course_slug_for_fetch = course_slug_param.clone();
     let data = Resource::new(
         || (),
@@ -12194,8 +12479,11 @@ fn CoursesPage() -> impl IntoView {
                         })
                         .cloned()
                 });
+                let preview = preview_flag && sb_is_admin(&user).await;
                 let detail = match &course {
-                    Some(c) => Some(load_course_detail(&user.token, &user.sub, &c.id).await),
+                    Some(c) => Some(
+                        load_course_detail_with(&user.token, &user.sub, &c.id, preview).await,
+                    ),
                     None => None,
                 };
                 LessonSource { catalogue, course, detail }
@@ -14500,7 +14788,7 @@ fn AdminCoursesPage() -> impl IntoView {
                 return Vec::new();
             }
             match ssr_session_user() {
-                Some(user) => load_admin_content(&user, &cid).await,
+                Some(user) => load_admin_content(&user.token, &cid).await,
                 None => Vec::new(),
             }
         },

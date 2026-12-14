@@ -1,15 +1,16 @@
-import { choice, code, debug, read, summary } from "./helpers.mjs";
+import { choice, code, debug, read, summary, text } from "./helpers.mjs";
 
 export const lesson = {
   moduleSortOrder: 3,
   sortOrder: 4,
   title: "Iterating Collections and Accumulating Results",
-  minutes: 29,
+  minutes: 34,
   objectives: [
     "Iterate over a list with for and accumulate a total and an average from its items.",
     "Iterate over dictionary keys and key/value pairs with items(), unpacking each pair.",
     "Count occurrences with the counts.get(key, 0) + 1 pattern without KeyError surprises.",
-    "Choose between iterating keys, values or items according to the question being answered."
+    "Choose between iterating keys, values or items according to the question being answered.",
+    "Recognise conditional accumulation and keep one loop focused on one job."
   ],
   prerequisites: [
     "Module 3 Lesson 3: lists, dictionaries, len(), in and dict.get() with a default.",
@@ -67,6 +68,33 @@ C 1
 
 The counting pattern deserves a slow trace. Start: \`counts\` is empty. Word \`"Python"\`: \`counts.get("Python", 0)\` finds no key, returns the default 0, stores 0 + 1 = 1. Word \`"C"\`: stores 1 under \`"C"\`. Word \`"Python"\` again: \`get\` finds 1, stores 2. Final: \`{"Python": 2, "C": 1}\`. Using \`counts[word]\` instead of \`get\` would crash with KeyError on the very first word, because the key does not exist yet. The \`items()\` loop then unpacks each \`(key, value)\` pair into two variables, printing them in insertion order: Python first, then C.
 `),
+    read("more-shapes", "More accumulator shapes: conditional counts and a running maximum", `
+Accumulators are not only sums. The same skeleton - initialise before, update inside, report after - handles counting matches and finding the largest item:
+
+\`\`\`python
+scores = [55, 72, 88, 40, 91]
+passed = 0
+for score in scores:
+    if score >= 60:
+        passed += 1
+print(passed)
+
+highest = scores[0]
+for score in scores:
+    if score > highest:
+        highest = score
+print(highest)
+\`\`\`
+
+Expected output:
+
+\`\`\`text
+3
+91
+\`\`\`
+
+The first loop only adds 1 when the \`if\` test holds, so \`passed\` counts matches (72, 88, 91) instead of all items. The second starts \`highest\` from the first score rather than 0: if every score were negative, starting at 0 would wrongly report 0 as the maximum. Each loop does one job and finishes it before the next begins. If you need both a count and a maximum, use two accumulators in one loop - but keep the update rules separate so neither hides the other.
+`),
     choice("check-get-count", "Knowledge check: why get() with a default?", {
       prompt: "In counts[word] = counts.get(word, 0) + 1, why is get() with the default 0 used instead of counts[word]?",
       options: [
@@ -88,6 +116,31 @@ The counting pattern deserves a slow trace. Start: \`counts\` is empty. Word \`"
       ],
       correct: "60and20",
       explanation: "The loop accumulates 10 + 20 + 30 = 60. Dividing by len(values) = 3 gives the float 20.0."
+    }),
+    text("m3-explain-accumulator", "Explain: why 0 before, and why average after?", {
+      prompt: "In the scores example, explain in two or three sentences why total starts at 0 before the loop and why the average is printed after it. Include what would go wrong if the average were computed inside the loop.",
+      placeholder: "total starts at 0 because ... The average is computed after ... Inside the loop it would ...",
+      minLength: 70,
+      validateAnswer(value) {
+        const mentionsStart = /\b0\b|\bzero\b|\bidentity\b|\bstart/.test(value);
+        const mentionsAfter = /\bafter\b|\bend\b|\bfinish|\bfinal/.test(value);
+        const mentionsPartial = /\bpartial|\bincomplete|\bpremature|\bwrong|\btoo small|\bchanges|\bchang/.test(value);
+        if (!mentionsStart || !mentionsAfter || !mentionsPartial) {
+          return { passed: false, feedback: "Cover three ideas: 0 is the starting value for a sum, the average needs the final total and length, and computing it inside would use a partial total." };
+        }
+        return true;
+      },
+      explanation: "0 is the identity for addition, so every score can be folded in. The average divides the final total by the final length; inside the loop it would divide a partial total and print a changing, too-small value on every pass.",
+      wrongFeedback: "Say what 0 means for the sum, why the division needs the finished loop, and what a partial total would do to the average.",
+      hints: [
+        "What happens to total after the first item only?",
+        "The average uses two values: total and len(scores). When are both final?",
+        "Inside the loop, total is still growing, but len(scores) is already the full length."
+      ],
+      solution: {
+        answer: "total starts at 0 because that is the identity for addition: each score is added to it to build the full sum. The average is computed after the loop, when total and len(scores) are both final. Inside the loop it would divide a partial total by the full length and print a changing, too-small value on every pass.",
+        explanation: "Accumulators need a neutral start, and derived results need the completed accumulation."
+      }
     }),
     code("guided-average", "Guided coding: total and average of scores", {
       prompt: "scores is [70, 82, 65, 90]. Loop over the list accumulating total, then print the total and the average rounded to two decimal places.",
@@ -174,6 +227,36 @@ The counting pattern deserves a slow trace. Start: \`counts\` is empty. Word \`"
         explanation: "The counting loop stores Python: 2 and C: 1. Printing counts[\"Python\"] shows 2."
       }
     }),
+    code("passing-count", "Independent practice: count the passing scores", {
+      prompt: "scores is [55, 72, 88, 40, 91]. Count how many scores are at least 60 using an accumulator and an if inside the loop, then print the count.",
+      instructions: [
+        "Initialise passed = 0 before the loop.",
+        "Loop over scores and add 1 only when score >= 60.",
+        "Print passed after the loop finishes."
+      ],
+      starterCode: "scores = [55, 72, 88, 40, 91]\n",
+      expectedOutput: "3",
+      expectedBehaviour: "The console shows 3.",
+      check: {
+        exactOutput: "3",
+        sourceRequires: [
+          { pattern: /\bfor\s+\w+\s+in\s+scores\b/, message: "Iterate over every score in the list." },
+          { pattern: /\bif\s+\w+\s*>=\s*60\b/, message: "Test each score with if score >= 60." },
+          { pattern: /\bpassed\s*\+=/, message: "Add 1 to the accumulator only inside the if block." }
+        ],
+        failure: "The console should show 3. Increment the counter only when a score passes the threshold."
+      },
+      explanation: "Three scores (72, 88, 91) satisfy >= 60, so the conditional accumulator ends at 3 instead of counting all five items.",
+      hints: [
+        "The accumulator counts matches, not items: start it at 0.",
+        "Indent passed += 1 inside the if, so non-passing scores do not count.",
+        "72, 88 and 91 pass; 55 and 40 do not."
+      ],
+      solution: {
+        code: "scores = [55, 72, 88, 40, 91]\npassed = 0\nfor score in scores:\n    if score >= 60:\n        passed += 1\nprint(passed)",
+        explanation: "Only passing scores increment the counter, giving 3."
+      }
+    }),
     summary("recap", "Common mistakes and lesson summary", "Review the mistakes below before the final check. Reaching for [] on possibly-missing keys, and averaging before the loop has finished, are the errors to watch for."),
     choice("review", "Lesson review", {
       prompt: "You must print each subject name together with its score from a results dictionary. Which iteration fits best?",
@@ -191,13 +274,15 @@ The counting pattern deserves a slow trace. Start: \`counts\` is empty. Word \`"
     { mistake: "Reading counts[key] during counting, before the key exists.", fix: "Use counts.get(key, 0) + 1 while building counts; direct indexing is safe only after the loop, for keys you know were stored." },
     { mistake: "Computing the average inside the loop from a partial total.", fix: "Accumulate first, divide after the loop ends, when total and len() are final." },
     { mistake: "Forgetting that iterating a dict visits keys, not values.", fix: "for k in d visits keys. Use d.values() for values and d.items() for unpacked pairs." },
-    { mistake: "Mutating a list's length while iterating over it.", fix: "Appending during iteration makes the loop visit the new items too. Collect changes and apply them afterwards, or iterate over a copy." }
+    { mistake: "Mutating a list's length while iterating over it.", fix: "Appending during iteration makes the loop visit the new items too. Collect changes and apply them afterwards, or iterate over a copy." },
+    { mistake: "Starting a maximum at 0 when all values could be negative.", fix: "Seed the maximum from the first item, then compare the rest. 0 is only a safe start when you know values cannot be negative." }
   ],
   summary: [
     "for over a list visits every item once; pair it with an accumulator to fold items into a result.",
     "Averages are total divided by len(), computed after the loop finishes accumulating.",
     "Iterating a dictionary visits keys; items() yields (key, value) pairs for unpacking.",
     "counts[k] = counts.get(k, 0) + 1 counts occurrences without KeyError on first visits.",
+    "Accumulators also count matches with an if inside the loop, and track a running maximum seeded from the first item.",
     "Choose keys, values or items iteration according to what the output needs."
   ]
 };
