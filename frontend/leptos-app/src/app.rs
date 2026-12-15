@@ -12857,6 +12857,8 @@ pub struct CompetitionLite {
     pub title: String,
     pub description: Option<String>,
     pub status: Option<String>,
+    pub start_at: Option<String>,
+    pub end_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -12868,12 +12870,25 @@ pub struct SearchData {
 #[cfg(feature = "ssr")]
 async fn load_search_data(user: &SessionUser) -> SearchData {
     let courses = load_courses_cached(&user.token).await;
-    let competitions: Vec<CompetitionLite> = sb_get(
+    let mut competitions: Vec<CompetitionLite> = sb_get(
         &user.token,
-        "/rest/v1/competitions?select=id,title,description,status&status=neq.cancelled&order=start_at.asc",
+        "/rest/v1/competitions?select=id,title,description,status,start_at,end_at&status=neq.cancelled&order=start_at.asc",
     )
     .await
     .unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    for comp in &mut competitions {
+        let effective = effective_competition_status(
+            comp.status.as_deref().unwrap_or(""),
+            comp.start_at.as_deref().unwrap_or(""),
+            comp.end_at.as_deref().unwrap_or(""),
+            now,
+        );
+        comp.status = Some(effective.to_string());
+    }
     SearchData { courses, competitions }
 }
 
@@ -13112,6 +13127,61 @@ fn epoch_of(value: &str) -> i64 {
     i64::MIN
 }
 
+/// Effective competition status, mirroring
+/// public.competition_effective_status (see migration
+/// 20261215120000_dynamic_competition_status.sql): upcoming before start_at,
+/// live from start_at until end_at, completed from end_at on; a stored
+/// 'cancelled' always wins. Applied at the SSR loader boundary so every
+/// consumer sees clock-derived status even if a stored column went stale.
+#[allow(dead_code)]
+fn effective_competition_status(
+    stored_status: &str,
+    start_at: &str,
+    end_at: &str,
+    now: i64,
+) -> &'static str {
+    if stored_status == "cancelled" {
+        return "cancelled";
+    }
+    if now < epoch_of(start_at) {
+        "upcoming"
+    } else if now < epoch_of(end_at) {
+        "live"
+    } else {
+        "completed"
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod competition_status_tests {
+    use super::*;
+
+    const START: &str = "2026-12-15T10:00:00+00:00";
+    const END: &str = "2026-12-15T12:00:00+00:00";
+
+    #[test]
+    fn derives_status_from_the_clock_not_the_stored_value() {
+        let start = epoch_of(START);
+        let end = epoch_of(END);
+        // Stale stored values are ignored at every point in time.
+        assert_eq!(effective_competition_status("live", START, END, start - 1), "upcoming");
+        assert_eq!(effective_competition_status("completed", START, END, start - 1), "upcoming");
+        assert_eq!(effective_competition_status("upcoming", START, END, start), "live");
+        assert_eq!(effective_competition_status("live", START, END, end - 1), "live");
+        assert_eq!(effective_competition_status("upcoming", START, END, end), "completed");
+        assert_eq!(effective_competition_status("live", START, END, end + 3600), "completed");
+    }
+
+    #[test]
+    fn cancelled_is_a_permanent_override() {
+        let start = epoch_of(START);
+        let end = epoch_of(END);
+        assert_eq!(effective_competition_status("cancelled", START, END, start - 1), "cancelled");
+        assert_eq!(effective_competition_status("cancelled", START, END, start), "cancelled");
+        assert_eq!(effective_competition_status("cancelled", START, END, end + 3600), "cancelled");
+    }
+}
+
 fn fmt_date_med(value: &str) -> String {
     #[cfg(feature = "ssr")]
     {
@@ -13286,8 +13356,22 @@ async fn load_competitions_data(user: &SessionUser) -> CompetitionsData {
             serde_json::json!({ "p_limit": 10 })
         )
     );
+    let mut competitions = competitions.unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    for comp in &mut competitions {
+        comp.status = effective_competition_status(
+            &comp.status,
+            &comp.start_at,
+            comp.end_at.as_deref().unwrap_or(""),
+            now,
+        )
+        .to_string();
+    }
     let data = CompetitionsData {
-        competitions: competitions.unwrap_or_default(),
+        competitions,
         attempts: attempts.unwrap_or_default(),
         leaderboard: leaderboard.unwrap_or_default(),
     };
