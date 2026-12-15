@@ -1918,6 +1918,7 @@ label.course-learning-menu {
   color: var(--color-ash);
   font-size: var(--text-12);
   line-height: 1.5;
+  white-space: pre-wrap;
 }
 
 .python-guided-choices .btn { justify-self: start; margin-top: var(--space-4); }

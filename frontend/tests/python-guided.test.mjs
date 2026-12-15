@@ -89,12 +89,14 @@ function complete(progress, ...ids) {
 test("the guided experience is scoped to Python Module 1 lessons", () => {
   const course = { slug: "python-programming-basic" };
   assert.equal(isPythonGuidedLesson(course, { sort_order: 1 }, { sort_order: 1 }), true);
-  assert.equal(isPythonGuidedLesson(course, { sort_order: 1 }, { sort_order: 10 }), true);
+  assert.equal(isPythonGuidedLesson(course, { sort_order: 1 }, { sort_order: 7 }), true);
+  assert.equal(isPythonGuidedLesson(course, { sort_order: 1 }, { sort_order: 10 }), false);
   assert.equal(isPythonGuidedLesson(course, { sort_order: 2 }, { sort_order: 1 }), false);
   assert.equal(isPythonGuidedLesson({ slug: "other" }, { sort_order: 1 }, { sort_order: 1 }), false);
   assert.equal(isPythonGuidedLesson(course, { sort_order: 1 }, { sort_order: 11 }), false);
   assert.equal(isPythonGuidedLesson(course, { sort_order: 1 }, null), false);
-  assert.equal(getPythonGuidedLesson(10).title, "Python Syntax and Indentation");
+  assert.equal(getPythonGuidedLesson(7).title, "Putting It All Together");
+  assert.equal(getPythonGuidedLesson(10), null);
   assert.equal(getPythonGuidedLesson(0), null);
 });
 

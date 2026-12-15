@@ -3,7 +3,7 @@ import { choice, code, debug, read, summary } from "./helpers.mjs";
 export const lesson = {
   moduleSortOrder: 2,
   sortOrder: 5,
-  title: "Module 2 Assessment and Project",
+  title: "Module 2 Assessment",
   minutes: 30,
   objectives: [
     "Apply comparisons, if/elif/else chains and both loop types to unseen short programs.",

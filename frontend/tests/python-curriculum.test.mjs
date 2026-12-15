@@ -6,6 +6,7 @@ import {
   FINAL_PROJECT_BRIEF,
   MODULE_OUTCOMES,
   PYTHON_MODULE_ONE_LESSONS,
+  PYTHON_PROJECT_LESSON_SORT_ORDER,
   lessonToMarkdown
 } from "../static/assets/python-curriculum/index.mjs";
 import {
@@ -15,20 +16,17 @@ import {
 } from "../static/assets/python-curriculum/validation.mjs";
 
 const EXPECTED_TITLES = [
-  "What is Programming?",
-  "Introduction to Python",
-  "Real-World Applications of Python",
-  "Understanding Programming Languages",
-  "Installing Python",
-  "Setting Up VS Code",
-  "Writing Your First Python Program",
-  "Understanding print()",
-  "Comments in Python",
-  "Python Syntax and Indentation"
+  "Understanding Programming and Algorithms",
+  "Introduction to Python and Its Applications",
+  "Installing and Running Python",
+  "Print, Comments and Clean Output",
+  "Variables, Values and Comparisons",
+  "Indentation, Decisions and Errors",
+  "Putting It All Together"
 ];
 
-test("Module 1 keeps all ten lessons in their required order", () => {
-  assert.equal(PYTHON_MODULE_ONE_LESSONS.length, 10);
+test("Module 1 keeps seven strong lessons in their required order", () => {
+  assert.equal(PYTHON_MODULE_ONE_LESSONS.length, 7);
   assert.equal(MODULE_OUTCOMES.length >= 6, true);
   PYTHON_MODULE_ONE_LESSONS.forEach((lesson, index) => {
     assert.equal(lesson.sortOrder, index + 1);
@@ -57,7 +55,12 @@ test("every lesson teaches objectives, practice, debugging, and review", () => {
       `Lesson ${lesson.sortOrder} has no prediction challenge`
     );
     assert.equal(
-      lesson.steps.some((step) => step.kind === "code" || step.kind === "text"),
+      lesson.steps.some(
+        (step) =>
+          step.kind === "code" ||
+          step.kind === "text" ||
+          (step.kind === "choice" && /guided|practice|independent/.test(step.id))
+      ),
       true,
       `Lesson ${lesson.sortOrder} has no hands-on activity`
     );
@@ -147,12 +150,26 @@ test("the final project stays separate and has no copyable complete solution", (
   assert.equal(FINAL_PROJECT_BRIEF.sampleOutput.includes("MY INTRODUCTION"), true);
   assert.match(FINAL_PROJECT_BRIEF.noSolutionNote, /No complete solution/i);
 
-  const lessonTen = lessonToMarkdown(PYTHON_MODULE_ONE_LESSONS[9]);
-  assert.equal((lessonTen.match(/# Final Project -- Personal Introduction Generator/g) || []).length, 1);
-  assert.match(lessonTen, /## Requirements/);
-  assert.match(lessonTen, /## Sample output/);
-  assert.match(lessonTen, /## Self-review checklist -- not automatically graded/);
-  assert.doesNotMatch(lessonTen, /Assessment rubric|Grading rubric|Complete sample solution/);
+  // The project belongs to its own host row (sort order 10), never to a
+  // normal lesson. Attaching it to lesson 7 would make it an eighth lesson.
+  assert.equal(PYTHON_PROJECT_LESSON_SORT_ORDER, 10);
+  for (const lesson of PYTHON_MODULE_ONE_LESSONS) {
+    const markdown = lessonToMarkdown(lesson);
+    assert.doesNotMatch(
+      markdown,
+      /# Final Project -- Personal Introduction Generator/,
+      `Lesson ${lesson.sortOrder} must not host the final project`
+    );
+  }
+  const projectHostMarkdown = lessonToMarkdown({
+    ...PYTHON_MODULE_ONE_LESSONS[0],
+    sortOrder: PYTHON_PROJECT_LESSON_SORT_ORDER
+  });
+  assert.equal((projectHostMarkdown.match(/# Final Project -- Personal Introduction Generator/g) || []).length, 1);
+  assert.match(projectHostMarkdown, /## Requirements/);
+  assert.match(projectHostMarkdown, /## Sample output/);
+  assert.match(projectHostMarkdown, /## Self-review checklist -- not automatically graded/);
+  assert.doesNotMatch(projectHostMarkdown, /Assessment rubric|Grading rubric|Complete sample solution/);
 
   const curriculum = readFileSync(
     new URL("../../supabase/content/python_beginner_module_1.sql", import.meta.url),
@@ -206,12 +223,14 @@ test("every MCQ has four valid options, one correct answer, and specific feedbac
       optionSets.add(setKey);
     }
   }
-  assert.equal(reviewed, 36, "expected 36 audited MCQs across Module 1");
+  assert.equal(reviewed, 31, "expected 31 audited MCQs across Module 1");
 });
 
-test("Lesson 4 accepts any well-reasoned language choice, not only Python", () => {
-  const lesson = PYTHON_MODULE_ONE_LESSONS[3];
-  const step = lesson.steps.find((entry) => entry.id === "independent-language");
+test("the language-choice task accepts any well-reasoned choice, not only Python", () => {
+  const step = PYTHON_MODULE_ONE_LESSONS
+    .flatMap((lesson) => lesson.steps)
+    .find((entry) => entry.id === "independent-language");
+  assert.notEqual(step, undefined, "the language-choice activity must survive consolidation");
   const accepted = [
     "I would choose Java because its CSV and chart libraries are mature and its tooling is strong for large projects. A trade-off is that Java needs more boilerplate than Python.",
     "I would choose C because it gives direct performance control for very large files and has no runtime overhead. A trade-off is that CSV parsing and chart code take more work to write safely.",
@@ -232,10 +251,12 @@ test("Lesson 4 accepts any well-reasoned language choice, not only Python", () =
   );
 });
 
-test("Lesson 5 accepts Windows, macOS, and Linux command forms", () => {
-  const lesson = PYTHON_MODULE_ONE_LESSONS[4];
-  const version = lesson.steps.find((entry) => entry.id === "guided-version");
-  const run = lesson.steps.find((entry) => entry.id === "guided-run");
+test("the setup lesson accepts Windows, macOS, and Linux command forms", () => {
+  const allSteps = PYTHON_MODULE_ONE_LESSONS.flatMap((lesson) => lesson.steps);
+  const version = allSteps.find((entry) => entry.id === "guided-version");
+  const run = allSteps.find((entry) => entry.id === "guided-run");
+  assert.notEqual(version, undefined);
+  assert.notEqual(run, undefined);
   for (const answer of ["python --version", "py --version", "python3 --version"]) {
     assert.equal(validateText(version, answer).passed, true, `rejected ${answer}`);
   }
@@ -246,10 +267,15 @@ test("Lesson 5 accepts Windows, macOS, and Linux command forms", () => {
   assert.equal(validateText(run, "hello.py").passed, false);
 });
 
-test("Lesson 9 requires an original meaningful comment", () => {
-  const lesson = PYTHON_MODULE_ONE_LESSONS[8];
+test("the comments lesson requires an original meaningful comment", () => {
+  const lesson = PYTHON_MODULE_ONE_LESSONS.find((entry) =>
+    entry.steps.some((step) => step.id === "debug-comment")
+  );
+  assert.notEqual(lesson, undefined);
   const guided = lesson.steps.find((entry) => entry.id === "guided");
   const independent = lesson.steps.find((entry) => entry.id === "independent");
+  assert.notEqual(guided, undefined);
+  assert.notEqual(independent, undefined);
   const noComment = validateCode(guided, {
     source: 'print("Welcome to Python!")',
     output: "Welcome to Python!"
@@ -275,7 +301,7 @@ test("Lesson 9 requires an original meaningful comment", () => {
 test("Lessons 2 and 7 exercises are distinct and no longer repeat Hello World", () => {
   const lessonTwo = PYTHON_MODULE_ONE_LESSONS[1];
   const lessonSeven = PYTHON_MODULE_ONE_LESSONS[6];
-  assert.match(lessonSeven.objectives.join(" "), /workflow/i);
+  assert.match(lessonSeven.objectives.join(" "), /combine|practice/i);
   const exerciseText = (lesson) => lesson.steps
     .filter((step) => step.kind === "code" || step.kind === "debug")
     .map((step) => `${step.expectedOutput ?? ""} ${step.solution?.code ?? ""}`)
@@ -288,29 +314,38 @@ test("Lessons 2 and 7 exercises are distinct and no longer repeat Hello World", 
   );
 });
 
-test("Lesson 3 activities are scenario-based rather than copy-typing", () => {
-  const lesson = PYTHON_MODULE_ONE_LESSONS[2];
-  assert.equal(lesson.steps.some((step) => step.kind === "code"), false);
-  const guided = lesson.steps.find((step) => step.id === "guided-scenario");
-  assert.equal(guided.kind, "text");
-  assert.match(guided.prompt, /attendance/i);
-  assert.equal(validateText(guided, guided.solution.answer).passed, true);
+test("Python applications are practised with scenarios rather than copy-typing", () => {
+  const step = PYTHON_MODULE_ONE_LESSONS
+    .flatMap((lesson) => lesson.steps)
+    .find((entry) => entry.id === "applications-scenario");
+  assert.notEqual(step, undefined);
+  assert.equal(step.kind, "choice");
+  assert.match(step.prompt, /attendance/i);
+  assert.equal(validateChoice(step, step.correct).passed, true);
+  for (const option of step.options.filter((entry) => entry.value !== step.correct)) {
+    assert.equal(validateChoice(step, option.value).passed, false);
+  }
 });
 
-test("Lesson 10 teaches variables, Booleans, comparisons, and conditions before using them", () => {
-  const lesson = PYTHON_MODULE_ONE_LESSONS[9];
-  const indexOf = (id) => lesson.steps.findIndex((step) => step.id === id);
-  const variables = lesson.steps[indexOf("variables")];
-  const booleans = lesson.steps[indexOf("booleans")];
-  const indentation = lesson.steps[indexOf("indentation")];
+test("variables, Booleans and conditions are taught before they are used", () => {
+  const variablesLesson = PYTHON_MODULE_ONE_LESSONS.find((lesson) =>
+    lesson.steps.some((step) => step.id === "variables")
+  );
+  const indentationLesson = PYTHON_MODULE_ONE_LESSONS.find((lesson) =>
+    lesson.steps.some((step) => step.id === "indentation")
+  );
+  assert.notEqual(variablesLesson, undefined);
+  assert.notEqual(indentationLesson, undefined);
+  assert.equal(variablesLesson.sortOrder < indentationLesson.sortOrder, true);
+  const variables = variablesLesson.steps.find((step) => step.id === "variables");
+  const booleans = variablesLesson.steps.find((step) => step.id === "booleans");
+  const indentation = indentationLesson.steps.find((step) => step.id === "indentation");
   assert.match(variables.body, /assignment/i);
   assert.match(booleans.body, /True/);
   assert.match(booleans.body, />=/);
   assert.match(booleans.body, /condition/i);
   assert.match(indentation.body, /condition/i);
   assert.match(indentation.body, /False/);
-  assert.equal(indexOf("variables") < indexOf("predict-indent"), true);
-  assert.equal(indexOf("booleans") < indexOf("predict-indent"), true);
-  assert.equal(indexOf("variables") < indexOf("guided"), true);
-  assert.equal(indexOf("booleans") < indexOf("guided"), true);
+  const guidedIndex = indentationLesson.steps.findIndex((step) => step.id === "guided");
+  assert.equal(indentationLesson.steps.indexOf(indentation) < guidedIndex, true);
 });
