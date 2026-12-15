@@ -12736,51 +12736,6 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
     }
 }
 
-fn my_course_card(course: &Course, progress: (usize, usize)) -> impl IntoView {
-    let title = course.title.clone().unwrap_or_default();
-    let language = course.programming_language.clone().unwrap_or_default();
-    let slug_source = course.slug.clone().unwrap_or_else(|| slugify_rust(&title));
-    let slug = slugify_rust(&slug_source);
-    let (completed, total) = progress;
-    let percent = progress_percent(progress);
-    let complete = total > 0 && percent == 100;
-    view! {
-        <article class="my-card" data-course-id=course.id.clone()>
-            <div class="my-head">
-                <div class=format!("my-media {}-sm", language_class(&language)) aria-hidden="true"></div>
-                <div class="my-copy">
-                    <h3 class="my-title">{title.clone()}</h3>
-                    <div class="my-status">
-                        <span class="status status-done-soft">{if complete { "Completed" } else { "In Progress" }}</span>
-                        <span class="body-sm">{format!("• {percent}% completed")}</span>
-                    </div>
-                </div>
-            </div>
-            <div class="progress" role="progressbar" aria-label=format!("{title} progress") aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{percent}")>
-                <span class="progress-bar" style=format!("width: {percent}%;")></span>
-            </div>
-            <p class="my-meta body-sm">
-                {if total > 0 {
-                    format!("{completed} of {total} lessons complete")
-                } else {
-                    "No published lessons yet".to_string()
-                }}
-            </p>
-            <div class="my-foot">
-                {if total == 0 {
-                    view! { <button class="btn btn-primary btn-sm" type="button" disabled=true>"Continue learning"</button> }.into_any()
-                } else {
-                    view! {
-                        <a class="btn btn-primary btn-sm" href=format!("/courses/{slug}?resume=1")>
-                            {if complete { "Review course" } else { "Continue learning" }}
-                        </a>
-                    }.into_any()
-                }}
-            </div>
-        </article>
-    }
-}
-
 #[cfg(feature = "ssr")]
 fn oauth_google_href() -> String {
     let parts = use_context::<axum::http::request::Parts>();
@@ -14262,11 +14217,6 @@ fn CoursesPage() -> impl IntoView {
                                     <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
                                     <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
                                 </section>
-                                <section class="my-courses" id="myCourses">
-                                    <h2 class="heading-sm">"My Courses"</h2>
-                                    <p class="body-sm">"Continue where you left off."</p>
-                                    <p class="empty-state" id="myCourseLoading" role="status">"Loading your enrollments..."</p>
-                                </section>
                             }.into_any()
                         }
                     }>
@@ -14341,24 +14291,6 @@ fn CoursesPage() -> impl IntoView {
                                             .cmp(&b.title.clone().unwrap_or_default().to_lowercase())
                                     }),
                                 }
-                                let my_courses: Vec<(&Course, (usize, usize))> = d
-                                    .enrollments
-                                    .iter()
-                                    .filter_map(|e| {
-                                        d.courses
-                                            .iter()
-                                            .find(|c| c.id == e.course_id)
-                                            .map(|c| {
-                                                (
-                                                    c,
-                                                    d.progress
-                                                        .get(&e.course_id)
-                                                        .copied()
-                                                        .unwrap_or((0, 0)),
-                                                )
-                                            })
-                                    })
-                                    .collect();
                                 view! {
                                     <section class="explore" id="courses">
                                         <h2 class="heading-sm">"Explore Courses"</h2>
@@ -14408,27 +14340,6 @@ fn CoursesPage() -> impl IntoView {
                                             view! { <p class="empty-state" id="courseEmpty">"No courses match your filters."</p> }.into_any()
                                         } else {
                                             view! { <p class="empty-state" id="courseEmpty" hidden=true>"No courses match your filters."</p> }.into_any()
-                                        }}
-                                    </section>
-                                    <section class="my-courses" id="myCourses">
-                                        <h2 class="heading-sm">"My Courses"</h2>
-                                        <p class="body-sm">"Continue where you left off."</p>
-                                        {if my_courses.is_empty() {
-                                            view! {
-                                                <p class="empty-state" id="myCourseLoading" hidden=true>"Loading your enrollments..."</p>
-                                                <div class="my-grid" id="myCourseGrid"></div>
-                                                <p class="empty-state" id="myCourseEmpty">"You have not enrolled in any courses yet."</p>
-                                            }.into_any()
-                                        } else {
-                                            view! {
-                                                <p class="empty-state" id="myCourseLoading" hidden=true>"Loading your enrollments..."</p>
-                                                <div class="my-grid" id="myCourseGrid">
-                                                    {my_courses.iter().map(|(course, progress)| {
-                                                        my_course_card(course, *progress).into_any()
-                                                    }).collect::<Vec<_>>()}
-                                                </div>
-                                                <p class="empty-state" id="myCourseEmpty" hidden=true>"You have not enrolled in any courses yet."</p>
-                                            }.into_any()
                                         }}
                                     </section>
                                     {dialog_view}
@@ -15619,10 +15530,13 @@ fn ProfilePage() -> impl IntoView {
                             let points_val = profile.points.or(profile.total_points);
                             let rank_val = profile.rank;
                             let streak_val = profile.streak.or(profile.streak_days);
-                            let form_name = if err_name { v_name.clone() } else { profile.full_name.clone().unwrap_or_default() };
-                            let form_mobile = if err_mobile { v_mobile.clone() } else { profile.mobile.clone().unwrap_or_default() };
-                            let form_college = if err_college { v_college.clone() } else { profile.college.clone().unwrap_or_default() };
-                            let form_degree = if err_degree { v_degree.clone() } else { profile.degree.clone().unwrap_or_default() };
+                            // Error redirects preserve every submitted value; echo
+                            // all of them, or untouched fields revert to DB values.
+                            let has_form_err = err_name || err_mobile || err_college || err_degree || err_auth.is_some();
+                            let form_name = if has_form_err { v_name.clone() } else { profile.full_name.clone().unwrap_or_default() };
+                            let form_mobile = if has_form_err { v_mobile.clone() } else { profile.mobile.clone().unwrap_or_default() };
+                            let form_college = if has_form_err { v_college.clone() } else { profile.college.clone().unwrap_or_default() };
+                            let form_degree = if has_form_err { v_degree.clone() } else { profile.degree.clone().unwrap_or_default() };
                             view! {
                                 <section class="profile-head card-lite">
                                     <span class="avatar avatar-xl" id="profileAvatar" aria-hidden="true">{initials_of(&name)}</span>

@@ -2375,7 +2375,8 @@ async fn main() {
         if name.chars().count() < 2 { errs.push("err_name=1".to_string()); }
         if !valid_mobile(&mobile) { errs.push("err_mobile=1".to_string()); }
         if college.chars().count() < 2 { errs.push("err_college=1".to_string()); }
-        if degree.chars().count() < 2 { errs.push("err_degree=1".to_string()); }
+        // Degree is optional on profile edit: a blank degree must not block
+        // saving contact fields (registration still requires it).
         let preserved = format!(
             "name={}&mobile={}&college={}&degree={}",
             percent_encode(&name),
