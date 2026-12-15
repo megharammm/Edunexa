@@ -39,7 +39,7 @@ for student in students:
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Asha
 91
 Asha 82
@@ -62,7 +62,7 @@ print(profile)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 70
 90
 3
@@ -85,7 +85,7 @@ else:
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 not set
 no email
 \`\`\`
@@ -104,7 +104,7 @@ no email
       explanation: "Read outside in: position 1 selects the second dictionary, then the score key returns 91."
     }),
     choice("predict-nested-update", "Predict: appending inside a dictionary", {
-      prompt: "profile = {\"name\": \"Asha\", \"scores\": [70]}; profile[\"scores\"].append(80); print(profile[\"scores\"]); print(profile[\"scores\"][1]). What prints?",
+      prompt: "profile = {\"name\": \"Asha\", \"scores\": [70]}\nprofile[\"scores\"].append(80)\nprint(profile[\"scores\"])\nprint(profile[\"scores\"][1])\n\nWhat prints?",
       options: [
         { value: "list80", label: "[70, 80] then 80", feedback: "Correct. append changes the stored list, and index 1 reads the new item." },
         { value: "list70", label: "[70] then an IndexError", feedback: "append did add 80 to the stored list, so index 1 now exists." },

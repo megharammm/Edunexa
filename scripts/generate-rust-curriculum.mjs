@@ -98,6 +98,9 @@ function stepRust(step) {
     "starter_code: " + rustStr(step.starterCode || ""),
     "expected_output: " + (step.expectedOutput !== undefined ? "Some(" + rustStr(step.expectedOutput) + ")" : "None"),
     "expected_behaviour: " + rustStr(step.expectedBehaviour || ""),
+    "support_simpler: " + rustStr(step.support?.simpler || ""),
+    "support_example: " + rustStr(step.support?.example || ""),
+    "support_steps: " + rustStr(step.support?.steps || ""),
     "hints: " + strArray(step.hints || []),
     "solution_code: " + rustStr(step.solution?.code || ""),
     "solution_answer: " + rustStr(step.solution?.answer || ""),
@@ -138,15 +141,23 @@ const beginnerLessons = [
 const allSteps = beginnerLessons.flatMap((l) => l.steps);
 const guidedSteps = allSteps.filter((s) => s.kind !== "summary");
 const moduleOneSteps = PYTHON_MODULE_ONE_LESSONS.flatMap((l) => l.steps);
-if (PYTHON_MODULE_ONE_LESSONS.length !== 10) throw new Error("expected 10 Module 1 lessons");
-if (moduleOneSteps.length !== 115) {
-  throw new Error("expected 115 Module 1 steps, got " + moduleOneSteps.length);
+if (PYTHON_MODULE_ONE_LESSONS.length !== 7) throw new Error("expected 7 Module 1 lessons");
+if (moduleOneSteps.length !== 88) {
+  throw new Error("expected 88 Module 1 steps, got " + moduleOneSteps.length);
+}
+// Beginner confusion recovery: every hands-on Module 1 step must offer a
+// simpler explanation, a second example and a step-by-step walkthrough.
+for (const step of moduleOneSteps.filter((entry) => entry.kind === "code" || entry.kind === "debug")) {
+  const support = step.support || {};
+  if (!support.simpler || !support.example || !support.steps) {
+    throw new Error("Module 1 step without support content: " + step.id);
+  }
 }
 for (const [name, lessons, expectedLessons, expectedSteps] of [
-  ["Module 2", PYTHON_MODULE_TWO_LESSONS, 5, 48],
+  ["Module 2", PYTHON_MODULE_TWO_LESSONS, 5, 49],
   // Module 3 is being rebuilt from 5 to 8 lessons phase by phase. Update the
   // expected pair only after a phase's lesson is complete and tested.
-  ["Module 3", PYTHON_MODULE_THREE_LESSONS, 8, 99],
+  ["Module 3", PYTHON_MODULE_THREE_LESSONS, 8, 100],
 ]) {
   const steps = lessons.flatMap((l) => l.steps).length;
   if (lessons.length !== expectedLessons || steps !== expectedSteps) {
@@ -200,6 +211,9 @@ lines.push("    pub min_length: usize,");
 lines.push("    pub starter_code: &'static str,");
 lines.push("    pub expected_output: Option<&'static str>,");
 lines.push("    pub expected_behaviour: &'static str,");
+lines.push("    pub support_simpler: &'static str,");
+lines.push("    pub support_example: &'static str,");
+lines.push("    pub support_steps: &'static str,");
 lines.push("    pub hints: &'static [&'static str],");
 lines.push("    pub solution_code: &'static str,");
 lines.push("    pub solution_answer: &'static str,");

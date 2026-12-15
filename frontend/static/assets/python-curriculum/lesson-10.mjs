@@ -69,7 +69,7 @@ print(age)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 20
 \`\`\`
 
@@ -84,7 +84,7 @@ print(name)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Asha
 \`\`\`
 
@@ -111,7 +111,7 @@ print(3 >= 5)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 True
 False
 \`\`\`
@@ -134,7 +134,7 @@ print("This line is outside the block")
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 This line is inside the block
 This line is outside the block
 \`\`\`

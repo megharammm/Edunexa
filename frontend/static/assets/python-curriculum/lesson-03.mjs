@@ -43,7 +43,7 @@ These examples are illustrations, not full programs. They show the shape of the 
 
 **Example 1: A study reminder.** A script reads a list of assignment deadlines and prints the ones due this week.
 
-\`\`\`text
+\`\`\`example-output
 Due this week:
 - Maths assignment: Friday
 - Python practice: Saturday

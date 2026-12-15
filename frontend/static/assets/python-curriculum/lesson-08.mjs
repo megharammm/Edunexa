@@ -29,7 +29,7 @@ print("Hello")
 
 you are making a **function call**. The name \`print\` identifies the function. The parentheses mark the call. The value inside the parentheses is an **argument**: information the function receives.
 
-\`\`\`text
+\`\`\`diagram
 print("Hello")
 │     │
 │     └── argument: the string "Hello"
@@ -44,7 +44,7 @@ print("Age:", 20)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Age: 20
 \`\`\`
 
@@ -68,7 +68,7 @@ print("25")
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 25
 25
 \`\`\`
@@ -82,7 +82,7 @@ print("Hello")
 print('Hello')
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello
 Hello
 \`\`\`
@@ -98,7 +98,7 @@ When you pass several arguments, \`print()\` displays them in order. Its default
 print("Python", "Java", "C")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Python Java C
 \`\`\`
 
@@ -108,7 +108,7 @@ The \`sep\` keyword argument changes the separator:
 print("Python", "Java", "C", sep=", ")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Python, Java, C
 \`\`\`
 
@@ -124,7 +124,7 @@ print("Hello")
 print("World")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello
 World
 \`\`\`
@@ -136,7 +136,7 @@ print("Hello", end=" ")
 print("World")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello World
 \`\`\`
 

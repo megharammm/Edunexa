@@ -16,7 +16,7 @@ export const lesson = {
   prerequisites: [
     "Module 3 Lessons 1 and 2: functions, parameters, return values and scope.",
     "Module 2 Lesson 3: for loops and the accumulator pattern over repeated values.",
-    "Module 1 Lessons 2 and 10: strings, variables and indentation."
+    "Module 1 Lessons 4 to 6: strings, variables and indentation."
   ],
   steps: [
     read("hook", "Many values under one name", `
@@ -39,7 +39,7 @@ print("Ravi" in names)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Asha
 Mia
 3
@@ -61,7 +61,7 @@ print(len(scores))
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 [88, 65, 90]
 3
 \`\`\`
@@ -84,7 +84,7 @@ print("course" in student)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Asha
 {'name': 'Asha', 'score': 90, 'city': 'Pune'}
 True
@@ -110,7 +110,7 @@ scores = [70, 82]
 print(scores[2])
 \`\`\`
 
-\`\`\`text
+\`\`\`error
 IndexError: list index out of range
 \`\`\`
 
@@ -119,7 +119,7 @@ record = {"score": 82}
 print(record["name"])
 \`\`\`\`
 
-\`\`\`text
+\`\`\`error
 KeyError: 'name'
 \`\`\`
 
@@ -137,7 +137,7 @@ An **IndexError** means the position is outside 0..len-1: check the list's lengt
       explanation: "Positive indexes count from 0 at the start; -1 is the last item. For [72, 85, 90] those are 85 and 90."
     }),
     choice("predict-dict", "Predict: update, add and membership", {
-      prompt: "record = {\"name\": \"Asha\", \"score\": 82}; record[\"score\"] = 90; record[\"city\"] = \"Pune\"; print(record[\"score\"]); print(\"city\" in record). What prints?",
+      prompt: "record = {\"name\": \"Asha\", \"score\": 82}\nrecord[\"score\"] = 90\nrecord[\"city\"] = \"Pune\"\nprint(record[\"score\"])\nprint(\"city\" in record)\n\nWhat prints?",
       options: [
         { value: "90true", label: "90 then True", feedback: "Correct. score is updated to 90, city is added, and in checks the keys - city now exists." },
         { value: "82true", label: "82 then True", feedback: "The assignment to the existing key score replaces 82 with 90 before the print." },

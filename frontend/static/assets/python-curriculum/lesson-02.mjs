@@ -64,7 +64,7 @@ print("Hello, Python!")
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Hello, Python!
 \`\`\`
 
@@ -77,7 +77,7 @@ print("I am learning to program.")
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Hello, Python!
 I am learning to program.
 \`\`\`
@@ -90,7 +90,7 @@ print("I have", 2, "questions.")
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 I have 2 questions.
 \`\`\`
 
@@ -110,6 +110,7 @@ If you run code and nothing appears, check that you actually called \`print()\`,
       explanation: "A string is text inside matching single or double quotes. The quotes tell Python where the text begins and ends."
     }),
     choice("predict", "Predict the output", {
+      body: "**Before you predict: the `sep` separator.** When `print()` receives more than one value, it joins them with a separator placed between the values. The default separator is a single space (`sep=' '`), so `print('is', 'fun')` shows `is fun`. You can change the separator with the `sep` keyword argument: `print('Python', 'Java', sep='-')` shows `Python-Java`. Keep that in mind for the program below.",
       prompt: "What does this program display?\n\nprint(\"Python\")\nprint(\"is\", \"fun\")",
       options: [
         { value: "two-lines", label: "Python\nis fun", feedback: "Correct. Each print() call ends with a newline, and the two values share a space." },

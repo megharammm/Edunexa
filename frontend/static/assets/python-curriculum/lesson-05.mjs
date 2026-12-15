@@ -16,7 +16,7 @@ You can write a perfect recipe in a notebook, but the notebook does not cook the
 
 Many beginners install VS Code first, type a program, press a Run button, and see an error. Sometimes the code is fine; the interpreter is missing or not selected. Installing Python is therefore a real setup step, not a formality.
 
-In this lesson you will install the interpreter, confirm that your terminal can find it, and run a file. You do not need to memorise every installer screen. You need to understand what the installer puts on your computer and how to check that it works.
+In this lesson you will first run a complete program in the browser workspace, so you can see the result immediately. Then you will install the interpreter, confirm that your terminal can find it, and run the same program as a file. You do not need to memorise every installer screen. You need to understand what the installer puts on your computer and how to check that it works.
 `),
     read("what-install", "What the Python installer provides", `
 A typical Python installation includes:
@@ -41,19 +41,19 @@ The exact screens differ by operating system, but the sequence is similar.
 3. Open a new PowerShell or Command Prompt window. Existing terminals may not see the updated PATH.
 4. Run one of these commands:
 
-\`\`\`text
+\`\`\`shell
 python --version
 \`\`\`
 
 or, if the launcher is installed:
 
-\`\`\`text
+\`\`\`shell
 py --version
 \`\`\`
 
 Expected output is a version number, for example:
 
-\`\`\`text
+\`\`\`example-output
 Python 3.14.0
 \`\`\`
 
@@ -75,7 +75,7 @@ Your version may be different. What matters is that a version appears and the co
 
 **Verify pip**
 
-\`\`\`text
+\`\`\`shell
 python -m pip --version
 \`\`\`
 
@@ -86,7 +86,7 @@ A terminal is a text interface for running commands. When you type a command, th
 
 A successful version check looks like this:
 
-\`\`\`text
+\`\`\`terminal
 $ python --version
 Python 3.14.0
 \`\`\`
@@ -95,7 +95,7 @@ The \`$\` is a common prompt symbol in examples; on Windows PowerShell you may s
 
 A failed command often looks like this:
 
-\`\`\`text
+\`\`\`error
 python : The term 'python' is not recognized as the name of a cmdlet, function, script file, or operable program.
 \`\`\`
 
@@ -105,7 +105,7 @@ When you run a file, the file must exist in the folder the terminal is currently
 
 Useful commands:
 
-\`\`\`text
+\`\`\`shell
 cd folder-name
 dir
 \`\`\`

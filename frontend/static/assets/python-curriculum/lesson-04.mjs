@@ -58,7 +58,7 @@ Here is the same greeting in four languages. The point is not to memorise the sy
 print("Hello, world!")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello, world!
 \`\`\`
 
@@ -68,7 +68,7 @@ Hello, world!
 console.log("Hello, world!");
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello, world!
 \`\`\`
 
@@ -82,7 +82,7 @@ public class Main {
 }
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello, world!
 \`\`\`
 
@@ -97,7 +97,7 @@ int main(void) {
 }
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello, world!
 \`\`\`
 
