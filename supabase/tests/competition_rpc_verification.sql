@@ -97,13 +97,14 @@ end $$;
 --   Y = ...992 (registered on B)
 --   Z = ...993 (registered on D only; will register on A in section 3)
 
--- 2. list_competitions under X: effective statuses + is_registered, D absent.
+-- 2. list_competitions under X: effective statuses + is_registered,
+--    cancelled D listed exactly once with status 'cancelled'.
 select set_config('request.jwt.claims', json_build_object('sub', '99999999-9999-4999-8999-999999999991', 'role', 'authenticated')::text, false);
 select set_config('test.uid', '99999999-9999-4999-8999-999999999991', false);
 set local role authenticated;
 do $$
 declare
-  v_up text; v_live text; v_done text; v_up_reg boolean; v_live_reg boolean; v_d_count int;
+  v_up text; v_live text; v_done text; v_up_reg boolean; v_live_reg boolean; v_d_count int; v_d_status text;
 begin
   select status, is_registered into v_up, v_up_reg from public.list_competitions()
     where id = '55555555-5555-4555-8555-555555555551';
@@ -113,10 +114,12 @@ begin
     where id = '55555555-5555-4555-8555-555555555553';
   select count(*) into v_d_count from public.list_competitions()
     where id = '55555555-5555-4555-8555-555555555554';
+  select status into v_d_status from public.list_competitions()
+    where id = '55555555-5555-4555-8555-555555555554';
   if v_up <> 'upcoming' or v_up_reg then raise exception 'ASSERT 2a failed: % %', v_up, v_up_reg; end if;
   if v_live <> 'live' or not v_live_reg then raise exception 'ASSERT 2b failed: % %', v_live, v_live_reg; end if;
   if v_done <> 'completed' then raise exception 'ASSERT 2c failed: %', v_done; end if;
-  if v_d_count <> 0 then raise exception 'ASSERT 2d failed: cancelled D listed'; end if;
+  if v_d_count <> 1 or v_d_status <> 'cancelled' then raise exception 'ASSERT 2d failed: % %', v_d_count, v_d_status; end if;
 end $$;
 reset role;
 
