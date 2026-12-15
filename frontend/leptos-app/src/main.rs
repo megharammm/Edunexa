@@ -2846,6 +2846,7 @@ async fn main() {
     let app = Router::new()
         .route("/logout", axum::routing::post(logout_handler))
         .route("/courses/enroll", axum::routing::post(enroll_handler))
+        .route("/api/search", axum::routing::get(search_api_handler))
         .nest_service("/assets", tower_http::services::ServeDir::new(assets_dir))
         .leptos_routes(&leptos_options, routes, {
             let leptos_options = leptos_options.clone();

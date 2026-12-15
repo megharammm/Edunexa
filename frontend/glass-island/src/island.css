@@ -28,3 +28,33 @@ button[data-glass-host][data-glass-tone="light"] {
 .topbar[data-glass]::after {
   background: none;
 }
+
+/* Island global search: centred in the free space between the page
+   title and the tools (auto margins in the tools flex row), so it never
+   covers the bell/user at narrow widths. The kit draws its own rim, so
+   suppress the site-wide :focus-visible outline on its inner input -
+   it drew a hard rectangle around the shrunk text room. */
+.topbar .topbar-tools {
+  flex: 1 1 auto;
+}
+.topbar span.global-search {
+  margin-left: auto;
+  margin-right: auto;
+}
+span.global-search input:focus {
+  outline: none;
+}
+/* While the island search awaits its post-hydration mount, keep the SSR
+   plain form hidden in its reserved space (no flash, no layout shift). */
+html.island-search-pending form.global-search {
+  visibility: hidden;
+}
+@media (max-width: 900px) {
+  .topbar .topbar-tools {
+    flex: initial;
+  }
+  .topbar span.global-search {
+    margin-left: 0;
+    margin-right: 0;
+  }
+}

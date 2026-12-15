@@ -1,7 +1,10 @@
 import { createRoot } from 'react-dom/client'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { GlassButton } from './liquid-glass/glass-button'
+import { sweepFrom, sweepPage, warmSweep } from './liquid-glass/glass-sweep'
 import { GlassLayer } from './liquid-glass/glass-layer'
+import { GlassSearch, type GlassSearchLayer } from './liquid-glass/glass-search'
+import { GlassSlideToConfirm } from './liquid-glass/glass-slide-to-confirm'
 import './island.css'
 
 /*
@@ -111,10 +114,207 @@ function mountLoginLink() {
   })
 }
 
+/* Continue buttons (a[href*="?resume=1"]): the kit's sweep page-turn, then
+ * the normal full-page load. This app has no SPA router, so `change` turns
+ * nothing (the same page sits behind the wave) and navigation happens when
+ * the kit hands the pressed link back (inert removed, turn over). Where the
+ * sweep cannot play it returns false and we navigate at once, as today. */
+let sweepNavPlaying = false
+
+function installSweepNav() {
+  window.addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const target = event.target as Element | null
+    const link = target?.closest?.('a[href*="?resume=1"]')
+    if (!(link instanceof HTMLAnchorElement) || sweepNavPlaying) return
+    const href = link.href
+    if (!href) return
+    event.preventDefault()
+    event.stopPropagation()
+    const work = fetch(href, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+      .then((r) => r.text())
+      .then(() => undefined, () => undefined)
+    const playing = sweepPage({ ...sweepFrom(link, 'center'), tune: { gather: 1250, snap: 583, release: 1000, run: 1417, ramp: 117, rippleRun: 750, letGo: 200, wave: { anticipation: 0.208, travel: 2.858, linger: -0.292, rimFade: 2.092, hairlineLinger: 0.8, hairlineFade: 2.5, particleLife: 3.275 } }, work, change: () => undefined })
+    if (!playing) {
+      window.location.assign(href)
+      return
+    }
+    sweepNavPlaying = true
+    let sawTurn = false
+    const poll = window.setInterval(() => {
+      const turning = link.inert || document.documentElement.hasAttribute('data-sweep')
+      if (turning) sawTurn = true
+      if (sawTurn && !turning) {
+        window.clearInterval(poll)
+        window.location.assign(href)
+      }
+    }, 100)
+    window.setTimeout(() => {
+      window.clearInterval(poll)
+      window.location.assign(href)
+    }, 8000)
+  }, true)
+
+  // Pre-make the sweep's engine, shader programs and first page picture
+  // while idle: created mid-gesture they block the first frames (~415ms
+  // measured). Hover/focus on a Continue link warms early as a fallback.
+  let warmed = false
+  const warm = () => {
+    if (warmed) return
+    const link = document.querySelector<HTMLAnchorElement>('a[href*="?resume=1"]')
+    if (!link) return
+    warmed = true
+    warmSweep(link, 'center')
+  }
+  const warmOnInterest = (event: Event) => {
+    if ((event.target as Element | null)?.closest?.('a[href*="?resume=1"]')) warm()
+  }
+  window.addEventListener('mouseover', warmOnInterest, true)
+  window.addEventListener('focusin', warmOnInterest, true)
+  window.setTimeout(warm, 1500)
+}
+installSweepNav()
+
+/* Hide the SSR plain search form as soon as this bundle runs (Leptos
+ * pages only) until GlassSearch mounts over it after hydration, so a
+ * navigation never flashes the old design. If the mount somehow never
+ * happens, the form comes back after a grace period. */
+if (document.querySelector('link[rel="modulepreload"][href*="edunexa"]')) {
+  document.documentElement.classList.add('island-search-pending')
+  window.setTimeout(() => {
+    if (!document.querySelector('span.global-search')) {
+      document.documentElement.classList.remove('island-search-pending')
+    }
+  }, 6000)
+}
+
+
+/* Global topbar search: kit GlassSearch over /api/search (Courses +
+ * Competitions layers, live) plus static Pages. Mounted in place of the
+ * SSR form on Leptos pages only; without the bundle the plain form stays.
+ * Choosing a result navigates to its URL; no match falls back to /search. */
+type SearchApiItem = { value: string; label: string; description?: string }
+type SearchApiData = { courses: SearchApiItem[]; competitions: SearchApiItem[] }
+
+async function fetchSearchApi(query: string, signal: AbortSignal): Promise<SearchApiData> {
+  try {
+    const r = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal, credentials: 'same-origin' })
+    if (!r.ok) return { courses: [], competitions: [] }
+    return (await r.json()) as SearchApiData
+  } catch (err) {
+    if (signal.aborted) throw err
+    return { courses: [], competitions: [] }
+  }
+}
+
+const searchLayerIcon = (children: ReactNode) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {children}
+  </svg>
+)
+
+function GlobalSearchField() {
+  const [query, setQuery] = useState('')
+  const layers: GlassSearchLayer[] = [
+    {
+      value: 'courses',
+      label: 'Courses',
+      icon: searchLayerIcon(<><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></>),
+      search: async (q, signal) => (await fetchSearchApi(q, signal)).courses,
+    },
+    {
+      value: 'competitions',
+      label: 'Competitions',
+      icon: searchLayerIcon(<><path d="M8 21h8M12 17v4" /><path d="M7 4h10v6a5 5 0 0 1-10 0V4z" /><path d="M7 6H4a2 2 0 0 0 0 4h3M17 6h3a2 2 0 0 1 0 4h-3" /></>),
+      search: async (q, signal) => (await fetchSearchApi(q, signal)).competitions,
+    },
+    {
+      value: 'pages',
+      label: 'Pages',
+      icon: searchLayerIcon(<><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>),
+      items: [
+        { value: '/dashboard', label: 'Dashboard', description: 'Overview, stats and recent activity', keywords: ['home', 'stats', 'progress'] },
+        { value: '/courses', label: 'Courses', description: 'Course catalog and your learning', keywords: ['catalog', 'lessons', 'learning'] },
+        { value: '/competitions', label: 'Competitions', description: 'Contests, exams and leaderboard', keywords: ['exams', 'points', 'ranking'] },
+        { value: '/profile', label: 'Profile', description: 'Personal details, certificates and badges', keywords: ['account', 'certificates'] },
+        { value: '/settings', label: 'Settings', description: 'Account, password and preferences', keywords: ['password', 'security'] },
+      ],
+    },
+  ]
+  return (
+    <GlassSearch
+      label="Global search"
+      placeholder="Search courses, competitions, certificates..."
+      className="w-full"
+      limit={8}
+      layers={layers}
+      onQueryChange={setQuery}
+      onAction={(item) => { window.location.assign(item.value) }}
+      empty={query.trim() ? (
+        <button
+          type="button"
+          onClick={() => window.location.assign(`/search?q=${encodeURIComponent(query.trim())}`)}
+          style={{ font: 'inherit', cursor: 'pointer', background: 'none', border: 0, color: 'inherit', textDecoration: 'underline' }}
+        >
+          {"Search for \u201C"}{query.trim()}{"\u201D"}
+        </button>
+      ) : undefined}
+    />
+  )
+}
+
+
+/* Danger-zone delete: slide-to-confirm in place of the plain button.
+ * Confirming submits the existing form unchanged (the server currently
+ * refuses deletion - settings_delete_handler redirects with a notice).
+ * Leptos pages only: the static :3100 reference keeps its button. */
+function mountDeleteSlide() {
+  const form = document.querySelector<HTMLFormElement>('form[action="/settings/delete"]')
+  const button = form?.querySelector<HTMLElement>('button[data-delete-account]')
+  if (!form || !button) return
+  if (!document.querySelector('link[rel="modulepreload"][href*="edunexa"]')) return
+  const holder = document.createElement('span')
+  // The kit root is w-full: give the holder (a flex item, via the
+  // display:contents form) the track width instead of the component.
+  holder.style.width = '288px'
+  holder.style.maxWidth = '100%'
+  holder.style.flex = 'none'
+  button.replaceWith(holder)
+  mountInto(holder, (
+    <GlassSlideToConfirm
+      pendingLabel="Deleting account\u2026"
+      successLabel="Deleted"
+      errorLabel="Could not delete account"
+      fillClassName="bg-red-600 text-white"
+      className="w-full"
+      threshold={1}
+      hint
+      onConfirm={() => { form.requestSubmit() }}
+    >
+      Slide to delete account
+    </GlassSlideToConfirm>
+  ))
+}
+function mountGlobalSearch() {
+  const form = document.querySelector<HTMLElement>('form.global-search')
+  if (!form || form.hasAttribute('data-glass-search')) return
+  // Leptos pages only: the static :3100 reference keeps its plain search.
+  if (!document.querySelector('link[rel="modulepreload"][href*="edunexa"]')) return
+  form.setAttribute('data-glass-search', '')
+  const holder = document.createElement('span')
+  holder.className = 'global-search'
+  form.replaceWith(holder)
+  mountInto(holder, <GlobalSearchField />)
+}
 let mountsRan = false
 function runMounts() {
   if (mountsRan) return
   mountsRan = true
+  mountGlobalSearch()
+  mountDeleteSlide()
+  // Glass surfaces are landing-only; student pages load this bundle for the
+  // sweep handler and global search above and must not gain kit canvases.
+  if (!document.querySelector('.nav-shell')) return
   mountGlassSurfaces()
   mountGlassButtons()
   mountNavCta()

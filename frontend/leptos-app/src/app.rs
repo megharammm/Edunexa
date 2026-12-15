@@ -23,6 +23,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="preload" r#as="style" href="/assets/raycast/page-admin.css" />
                 <script src="/assets/python-practice-ajax.js" defer=true></script>
                 <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
+                <script src="/assets/search-pending.js"></script>
+                <script src="/assets/glass-island.js?v=2" defer=true></script>
             </head>
             <body class="dash home">
                 <App />
@@ -9147,7 +9149,7 @@ fn GuidedLessonView(
             <header class="python-guided-header">
                 <div class="python-guided-header-copy">
                     <p class="course-learning-eyebrow">{format!("GUIDED LESSON · {}", module_title.to_uppercase())}</p>
-                    <h1 class="course-learning-lesson-heading python-guided-heading">{lesson.title}</h1>
+                    <h1 class="course-learning-lesson-heading python-guided-heading" tabindex="-1" autofocus=true>{lesson.title}</h1>
                     <p class="python-guided-subtitle">"One idea at a time. Read the explanation, complete the task, and unlock the next step. Your answers and code drafts stay in this browser."</p>
                 </div>
                 <div class="python-guided-header-progress">
@@ -11345,6 +11347,115 @@ async fn load_search_data(_user: &SessionUser) -> SearchData {
     SearchData::default()
 }
 
+#[cfg(feature = "ssr")]
+pub async fn search_api_handler(
+    req: axum::http::Request<axum::body::Body>,
+) -> axum::response::Response {
+    use base64::Engine;
+    fn json_response(status: axum::http::StatusCode, value: serde_json::Value) -> axum::response::Response {
+        axum::response::Response::builder()
+            .status(status)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(value.to_string()))
+            .expect("json response")
+    }
+    let user = (|| -> Option<SessionUser> {
+        let cookie = req.headers().get(axum::http::header::COOKIE)?.to_str().ok()?;
+        let (_name, raw) = session_json_from_cookie(cookie)?;
+        let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let token = session.get("access_token")?.as_str()?.to_string();
+        let segments: Vec<&str> = token.split('.').collect();
+        if segments.len() != 3 {
+            return None;
+        }
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(segments[1]).ok()?;
+        let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
+        let exp = claims.get("exp")?.as_i64()?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+        if exp <= now {
+            return None;
+        }
+        Some(SessionUser {
+            token,
+            sub: claims.get("sub")?.as_str()?.to_string(),
+            email: claims.get("email").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            name: claims.get("user_metadata").and_then(|m| m.get("full_name")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        })
+    })();
+    let Some(user) = user else {
+        return json_response(axum::http::StatusCode::UNAUTHORIZED, serde_json::json!({ "courses": [], "competitions": [] }));
+    };
+    let q = req.uri().query().unwrap_or_default()
+        .split('&')
+        .find_map(|pair| { let (k, v) = pair.split_once('=')?; if k == "q" { Some(percent_decode_str(v)) } else { None } })
+        .unwrap_or_default();
+    let tokens: Vec<String> = q.to_lowercase().split_whitespace().map(|t| t.to_string()).collect();
+    let matches = |fields: &[String]| -> bool {
+        if tokens.is_empty() { return false; }
+        let haystack = fields.join(" ").to_lowercase();
+        tokens.iter().all(|t| haystack.contains(t))
+    };
+    let rank_of = |title: &str| -> usize {
+        let t = title.to_lowercase();
+        let needle = q.trim().to_lowercase();
+        if !needle.is_empty() && t.starts_with(&needle) { 3 } else if !needle.is_empty() && t.contains(&needle) { 2 } else { 1 }
+    };
+    let data = load_search_data(&user).await;
+    // Empty query (a layer droplet was pressed): courses lists the student's
+    // enrolled courses, competitions lists current competitions.
+    let enrolled_ids: std::collections::HashSet<String> = if tokens.is_empty() {
+        load_catalogue_data(&user).await.enrollments.iter().map(|e| e.course_id.clone()).collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut courses: Vec<&Course> = data.courses.iter().filter(|c| {
+        if tokens.is_empty() {
+            enrolled_ids.contains(&c.id)
+        } else {
+            matches(&[
+                c.title.clone().unwrap_or_default(),
+                c.description.clone().unwrap_or_default(),
+                c.level.clone().unwrap_or_default(),
+                c.programming_language.clone().unwrap_or_default(),
+            ])
+        }
+    }).collect();
+    if !tokens.is_empty() {
+        courses.sort_by_key(|c| std::cmp::Reverse(rank_of(c.title.as_deref().unwrap_or(""))));
+    }
+    courses.truncate(6);
+    let mut comps: Vec<&CompetitionLite> = data.competitions.iter()
+        .filter(|c| tokens.is_empty() || matches(&[
+            c.title.clone(),
+            c.description.clone().unwrap_or_default(),
+            c.status.clone().unwrap_or_default(),
+        ]))
+        .collect();
+    if !tokens.is_empty() {
+        comps.sort_by_key(|c| std::cmp::Reverse(rank_of(&c.title)));
+    }
+    comps.truncate(6);
+    json_response(
+        axum::http::StatusCode::OK,
+        serde_json::json!({
+            "courses": courses.iter().map(|c| {
+                let title = c.title.clone().unwrap_or_default();
+                let meta = [c.level.clone().unwrap_or_default(), c.programming_language.clone().unwrap_or_default()]
+                    .into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{00B7} ");
+                serde_json::json!({
+                    "value": format!("/courses/{}", slugify_rust(&c.slug.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| title.clone()))),
+                    "label": title,
+                    "description": if meta.is_empty() { "Course".to_string() } else { meta },
+                })
+            }).collect::<Vec<_>>(),
+            "competitions": comps.iter().map(|c| serde_json::json!({
+                "value": format!("/competitions?q={}", pct_encode(&c.title)),
+                "label": c.title,
+                "description": match &c.status { Some(s) if !s.is_empty() => format!("Competition \u{00B7} {s}"), _ => "Competition".to_string() },
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
 #[component]
 fn SearchPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
@@ -12221,7 +12332,12 @@ fn install_client_effects() {
                 ke.prevent_default();
                 if let Some(input) = web_sys::window()
                     .and_then(|w| w.document())
-                    .and_then(|d| d.get_element_by_id("globalSearch"))
+                    .and_then(|d| {
+                        // Island GlassSearch has no id; fall back to its input.
+                        d.get_element_by_id("globalSearch").or_else(|| {
+                            d.query_selector(".global-search input").ok().flatten()
+                        })
+                    })
                 {
                     if let Ok(el) = input.dyn_into::<web_sys::HtmlElement>() {
                         let _ = el.focus();
@@ -12762,7 +12878,6 @@ fn LandingPage() -> impl IntoView {
             </div>
         </header>
         <main id="main-content" tabindex="-1">
-            <script src="/assets/glass-island.js?v=2" defer=true></script>
             <section class="hero" aria-labelledby="hero-title">
                 <div class="hero-atmosphere" aria-hidden="true">
                     <span class="hero-glow hero-glow-blue">
