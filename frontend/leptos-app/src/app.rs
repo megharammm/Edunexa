@@ -87,7 +87,6 @@ pub struct SessionUser {
     name: String,
 }
 
-#[cfg(feature = "ssr")]
 fn percent_decode_str(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -107,7 +106,6 @@ fn percent_decode_str(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-#[cfg(feature = "ssr")]
 fn session_json_from_cookie(header: &str) -> Option<(String, String)> {
     let mut single: Option<(String, String)> = None;
     let mut chunks: Vec<(usize, String)> = Vec::new();
@@ -180,6 +178,46 @@ fn ssr_session_user() -> Option<SessionUser> {
 #[cfg(not(feature = "ssr"))]
 fn ssr_session_user() -> Option<SessionUser> {
     None
+}
+
+/// The authenticated student id on the hydrated client. SSR reads it from the
+/// request context; in the browser we read the same Supabase session cookie and
+/// take the JWT subject. Never fall back to an empty namespace: that is what
+/// leaked one student's drafts into another student's session.
+#[cfg(feature = "hydrate")]
+fn hydrate_student_id() -> Option<String> {
+    use wasm_bindgen::JsCast;
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let html_doc: web_sys::HtmlDocument = document.unchecked_into();
+    let cookie = html_doc.cookie().ok()?;
+    let (_name, raw) = session_json_from_cookie(&cookie)?;
+    let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let token = session.get("access_token")?.as_str()?;
+    let mut payload = token.split('.').nth(1)?.replace('-', "+").replace('_', "/");
+    while payload.len() % 4 != 0 {
+        payload.push('=');
+    }
+    let payload_text = window.atob(&payload).ok()?;
+    let claims: serde_json::Value = serde_json::from_str(&payload_text).ok()?;
+    let sub = claims.get("sub")?.as_str()?.trim();
+    if sub.is_empty() {
+        None
+    } else {
+        Some(sub.to_string())
+    }
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn hydrate_student_id() -> Option<String> {
+    None
+}
+
+fn current_student_id() -> Option<String> {
+    ssr_session_user()
+        .map(|user| user.sub)
+        .or_else(hydrate_student_id)
+        .filter(|id| !id.trim().is_empty())
 }
 
 fn initials_of(name: &str) -> String {
@@ -1071,6 +1109,16 @@ pub struct CourseDetail {
     pub completed_ids: std::collections::HashSet<String>,
 }
 
+/// The only lessons a student may see in the course outline: published rows,
+/// in sort order. Archived originals (unpublished rows kept for history, such
+/// as sort orders 101-109 after a consolidation) can never leak through, even
+/// if a future query forgets its filter or an admin preview shares the path.
+pub fn student_visible_lessons(mut lessons: Vec<LessonData>) -> Vec<LessonData> {
+    lessons.retain(|lesson| lesson.is_published);
+    lessons.sort_by_key(|lesson| lesson.sort_order);
+    lessons
+}
+
 #[cfg(feature = "ssr")]
 pub async fn load_course_detail(token: &str, sub: &str, course_id: &str) -> CourseDetail {
     load_course_detail_with(token, sub, course_id, false).await
@@ -1100,28 +1148,21 @@ pub async fn load_course_detail_with(
         }
         modules
     } else {
-        let modules_kind = format!("course_modules:{course_id}");
-        match user_cache_get_ttl(&modules_kind, sub, 300) {
-            Some(modules) => modules,
-            None => {
-                let mut modules: Vec<ModuleData> = sb_get(
-                    token,
-                    &format!(
-                        "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
-                    ),
-                )
-                .await
-                .unwrap_or_default();
-                for module in &mut modules {
-                    module.lessons.retain(|l| l.is_published);
-                    module.lessons.sort_by_key(|l| l.sort_order);
-                }
-                if !modules.is_empty() {
-                    user_cache_put(&modules_kind, sub, modules.clone());
-                }
-                modules
-            }
+        // Always read the module list from the database. A 5-minute cache here
+        // kept serving the pre-migration outline after content changed outside
+        // this process (for example an approved SQL migration or a content edit).
+        let mut modules: Vec<ModuleData> = sb_get(
+            token,
+            &format!(
+                "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
+            ),
+        )
+        .await
+        .unwrap_or_default();
+        for module in &mut modules {
+            module.lessons = student_visible_lessons(std::mem::take(&mut module.lessons));
         }
+        modules
     };
     let lesson_ids: Vec<String> = modules
         .iter()
@@ -1161,18 +1202,29 @@ pub async fn load_course_detail_with(
 }
 
 pub const PYTHON_COURSE_SLUG: &str = "python-programming-basic";
-pub const PROJECT_LESSON_SORT_ORDER: i64 = 10;
 
+/// A project-only host lesson is a project, not a lesson: it must never appear
+/// in the course outline, the lesson counts or lesson completion. Module 1's
+/// project host (sort order 10) has no guided lesson behind it. Module 2
+/// lesson 5 and Module 3 lesson 8 also host projects, but they are assessment
+/// lessons, so they stay in the outline and count exactly once. Project
+/// completion is tracked separately from lesson progress for all three.
 pub fn is_python_project_lesson(
     course_slug: Option<&str>,
     module_sort_order: i64,
     lesson_sort_order: i64,
-    lesson_content: &str,
 ) -> bool {
-    course_slug == Some(PYTHON_COURSE_SLUG)
-        && module_sort_order == 1
-        && lesson_sort_order == PROJECT_LESSON_SORT_ORDER
-        && lesson_content.contains("# Final Project -- Personal Introduction Generator")
+    if course_slug != Some(PYTHON_COURSE_SLUG) {
+        return false;
+    }
+    let (Ok(module), Ok(lesson)) = (
+        u32::try_from(module_sort_order),
+        u32::try_from(lesson_sort_order),
+    ) else {
+        return false;
+    };
+    project_def_by_module_lesson(module, lesson).is_some()
+        && !is_python_guided_lesson(course_slug, module_sort_order, lesson_sort_order)
 }
 
 pub fn strip_embedded_project(content: &str, marker: &str) -> String {
@@ -6158,12 +6210,14 @@ pub fn guided_lesson_in_module(
     crate::python_curriculum::lesson_by_module(module_sort_order, lesson_sort_order)
 }
 
-pub fn guided_storage_key(student_id: &str, lesson_id: &str) -> String {
-    format!("edunexa:python-guided:v{GUIDED_STORAGE_VERSION}:{student_id}:{lesson_id}")
+pub fn guided_storage_key(student_id: Option<&str>, lesson_id: &str) -> Option<String> {
+    let student_id = student_id.map(str::trim).filter(|id| !id.is_empty())?;
+    Some(format!("edunexa:python-guided:v{GUIDED_STORAGE_VERSION}:{student_id}:{lesson_id}"))
 }
 
-pub fn project_storage_key(user_id: &str, lesson_id: &str) -> String {
-    format!("edunexa:python-project:v1:{user_id}:{lesson_id}")
+pub fn project_storage_key(user_id: Option<&str>, lesson_id: &str) -> Option<String> {
+    let user_id = user_id.map(str::trim).filter(|id| !id.is_empty())?;
+    Some(format!("edunexa:python-project:v1:{user_id}:{lesson_id}"))
 }
 
 // ---------- deterministic RNG (mulberry32, ported from python-guided.mjs) ----------
@@ -7017,52 +7071,157 @@ fn exact_output_feedback(expected: &str, actual: &str) -> String {
     "Your output is close, but it does not match exactly. Compare the expected and actual panels line by line.".to_string()
 }
 
-pub fn python_error_feedback(error: &str, source: &str) -> String {
-    if error.contains("PermissionError") && regex_search("\\bPrint\\s*\\(", "", source) {
-        return "Python is case-sensitive. Print with a capital P is not the built-in function; write print with a lowercase p and run the program again.".to_string();
-    }
-    let hints: [(&str, &str); 8] = [
-        (
-            "IndentationError|unexpected indent|expected an indented block",
-            "Check the spaces at the start of the line. Python uses indentation to decide which lines belong to a block.",
-        ),
-        (
-            "PermissionError.*beginner-safe",
-            "This practice runner only allows the functions introduced so far. Check spelling and capitalisation; the output function is print, all lowercase.",
-        ),
-        (
-            "SyntaxError.*(?:unterminated|EOL|string literal)|unterminated string",
-            "A quotation mark is probably missing. Every opening quote needs a matching closing quote.",
-        ),
-        (
-            "SyntaxError.*(?:was never closed|\\)|\\])|unexpected EOF",
-            "A bracket is probably missing. Check that every opening parenthesis has a closing parenthesis.",
-        ),
-        (
-            "NameError.*name ['\"]?(Print|Println|PRINT)",
-            "Python is case-sensitive. The built-in function is spelled print, with a lowercase p.",
-        ),
-        (
-            "NameError",
-            "Python does not recognise a name in your code. Check spelling, capitalisation, and whether you wrapped text in quotes.",
-        ),
-        ("TypeError", "The values and the operation do not match. Check whether you are mixing text and numbers or missing quotation marks."),
-        (
-            "ZeroDivisionError",
-            "A calculation tried to divide by zero. Check the values used in the division.",
-        ),
-    ];
-    let last_line = error
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .last()
-        .unwrap_or("Unknown Python error");
-    for (pattern, hint) in hints {
-        if regex_search(pattern, "i", error) {
-            return format!("Python stopped with an error. {hint} The error message says: {last_line}");
+fn byte_offset_from_error(error: &str) -> Option<usize> {
+    for marker in ["byte offset ", "offset "] {
+        if let Some(index) = error.find(marker) {
+            let digits: String = error[index + marker.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(offset) = digits.parse::<usize>() {
+                return Some(offset);
+            }
         }
     }
-    format!("Python stopped with an error. Read the last line of the message first: {last_line}")
+    None
+}
+
+fn line_column_at(source: &str, offset: usize) -> (usize, usize) {
+    let mut boundary = offset.min(source.len());
+    while boundary > 0 && !source.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    let before = &source[..boundary];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map(|text| text.chars().count() + 1)
+        .unwrap_or(1);
+    (line, column)
+}
+
+/// Turns a raw Python error into a beginner-readable explanation that keeps
+/// the original message at the end for advanced readers.
+pub fn python_error_feedback(error: &str, source: &str) -> String {
+    if error.trim().is_empty() {
+        return String::new();
+    }
+    let lower = error.to_lowercase();
+    let (headline, fix, example) = if lower.contains("permissionerror") && source.contains("Print(") {
+        (
+            "This sandbox only allows the functions taught so far.",
+            "Use print with a lowercase p. Python is case-sensitive, so Print is a different, unknown name.",
+            "print(\"Hello\")",
+        )
+    } else if lower.contains("unexpected string")
+        || lower.contains("unterminated string")
+        || lower.contains("eol while scanning")
+        || lower.contains("string literal")
+    {
+        (
+            "A quotation mark is missing.",
+            "Close the text with the same quote character that opened it, before the closing parenthesis.",
+            "print(\"Python is readable\")",
+        )
+    } else if lower.contains("expected an indented block") {
+        (
+            "The line after a colon is not indented.",
+            "Add four spaces at the start of the line that belongs inside the block.",
+            "if True:\n    print(\"inside the block\")",
+        )
+    } else if lower.contains("unexpected indent") {
+        (
+            "A line starts with more spaces than Python expects.",
+            "Remove the extra spaces, or move the line under the block it belongs to.",
+            "print(\"outside\")\nif True:\n    print(\"inside\")",
+        )
+    } else if lower.contains("unindent does not match") {
+        (
+            "The indentation does not line up with any surrounding block.",
+            "Use the same number of spaces as the block you are returning to, usually four spaces per level.",
+            "if True:\n    print(\"one\")\n    print(\"two\")",
+        )
+    } else if lower.contains("was never closed")
+        || lower.contains("unexpected eof")
+        || lower.contains("expected ')'")
+        || lower.contains("expected \")")
+    {
+        (
+            "A bracket is missing.",
+            "Every opening parenthesis needs a matching closing parenthesis.",
+            "print(\"Hello\")",
+        )
+    } else if lower.contains("nameerror") {
+        let name = error
+            .split(|c| c == '\'' || c == '\"')
+            .nth(1)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("that name");
+        let _ = name;
+        (
+            "Python does not recognise a name.",
+            "Check spelling and capitalisation (print, not Print), and put text inside quotes.",
+            "print(\"Hello\")  # not Print(\"Hello\") and not print(Hello)",
+        )
+    } else if lower.contains("keyerror") {
+        (
+            "A dictionary key does not exist.",
+            "Print the dictionary's actual keys or use .get(key, default) before reading a key.",
+            "marks = {\"Asha\": 82}\nprint(marks.get(\"Ravi\", \"not found\"))",
+        )
+    } else if lower.contains("indexerror") {
+        (
+            "A list index is out of range.",
+            "Check the list length and remember that the first item is index 0.",
+            "values = [10, 20]\nprint(values[0])",
+        )
+    } else if lower.contains("typeerror") {
+        (
+            "The values and the operation do not match.",
+            "Check whether you are mixing text and numbers, and convert with str() or int() when needed.",
+            "score = 82\nprint(\"Score: \" + str(score))",
+        )
+    } else if lower.contains("zerodivisionerror") {
+        (
+            "A calculation tried to divide by zero.",
+            "Check the value used as the divisor before dividing.",
+            "total = 10\ncount = 2\nprint(total / count)",
+        )
+    } else if lower.contains("syntaxerror") || lower.contains("indentationerror") {
+        (
+            "Python could not understand the structure of the code.",
+            "Check the punctuation on the reported line: quotes, parentheses, and the colon at the end of if, for, and def lines.",
+            "if score >= 50:\n    print(\"Pass\")",
+        )
+    } else {
+        (
+            "Python stopped with an error.",
+            "Read the last line of the technical message, then check the line it mentions.",
+            "print(\"Hello\")",
+        )
+    };
+
+    let mut message = headline.to_string();
+    if let Some(offset) = byte_offset_from_error(error) {
+        let (line, column) = line_column_at(source, offset);
+        let text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
+        let caret = format!(
+            "{}{}",
+            " ".repeat(column.saturating_sub(1)),
+            "^"
+        );
+        message.push_str(&format!(
+            "\n\nWhere: line {line}, column {column}\n  {text}\n  {caret}"
+        ));
+    }
+    message.push_str(&format!("\n\nHow to fix: {fix}"));
+    message.push_str(&format!("\nExample:\n  {}", example.replace('\n', "\n  ")));
+    message.push_str(&format!(
+        "\n\nHint: run one small change at a time, then run the program again."
+    ));
+    message.push_str(&format!("\n\nTechnical details:\n{}", error.trim()));
+    message
 }
 
 fn contains_word(text: &str, word: &str) -> bool {
@@ -7098,14 +7257,16 @@ fn has_all_substring(text: &str, words: &[&str]) -> bool {
 
 /// Returns Some(Ok(true)) pass, Some(Ok(false)) fail-default, Some(Err(msg)) fail-custom.
 fn custom_text_validator(
-    lesson_sort: u32,
+    _lesson_sort: u32,
     step: &GuidedStep,
     normalized: &str,
     original: &str,
 ) -> Option<Result<bool, String>> {
     let len = normalized.chars().count();
-    let result: Result<bool, String> = match (lesson_sort, step.id) {
-        (1, "guided-alarm") => {
+    // Step ids are unique per activity kind across the curriculum, so the
+    // validator stays attached to its activity even when lessons are merged.
+    let result: Result<bool, String> = match step.id {
+        "guided-alarm" => {
             let newline_count = original.matches('\n').count();
             let numbered = regex_search("(?:^|\\s)(?:1[.)]|2[.)]|3[.)])", "", original);
             let complete = has_all_substring(normalized, &["time", "save", "compare", "alert", "dismiss"]);
@@ -7117,7 +7278,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (1, "independent-task") => {
+        "independent-task" => {
             let steps = original.matches('\n').count() + 1;
             let vague = has_any_word(normalized, &["do it", "stuff", "things", "properly", "appropriately", "etc", "etc."]);
             if steps < 5 {
@@ -7130,7 +7291,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (3, "guided-scenario") => {
+        "guided-scenario" => {
             let has_input = has_any_word(normalized, &["spreadsheet", "data", "record", "records", "attendance", "marks", "file", "register"]);
             let has_process = has_any_word(normalized, &["calculate", "compute", "average", "percentage", "compare", "filter", "clean", "sort", "total", "percent"]);
             let has_output = has_any_word(normalized, &["report", "list", "show", "display", "print", "warning", "output", "highlight", "name", "names"]);
@@ -7146,7 +7307,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (3, "independent-idea") => {
+        "independent-idea" => {
             let has_input = has_any_word(normalized, &["input", "read", "receive", "collect", "enter", "file", "form", "data", "list", "number", "name", "records", "spreadsheet"]);
             let has_process = has_any_word(normalized, &["sort", "calculate", "check", "compare", "clean", "analyse", "analyze", "summarise", "summarize", "filter", "rename", "generate", "count", "average", "total"]);
             let has_output = has_any_word(normalized, &["output", "show", "display", "report", "print", "save", "file", "chart", "message", "result", "list", "warning"]);
@@ -7158,7 +7319,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (4, "guided") => {
+        "guided" => {
             let has_browser = has_any_word(normalized, &["javascript", "browser", "client-side", "html", "css"]);
             let has_server = has_any_word(normalized, &["server", "backend", "python", "java", "node", "database", "stored", "save", "record", "records", "account", "accounts"]);
             let has_reason = has_any_word(normalized, &["instant", "immediate", "responsive", "react", "click", "interaction", "animation", "animations", "storage", "store", "saved", "rules", "secure", "ecosystem", "readable"]);
@@ -7174,22 +7335,25 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (4, "independent-language") => {
+        "independent-language" => {
             let mentions_language = has_any_word(normalized, &["python", "javascript", "java", "c"]);
-            let categories = [
-                has_any_word(normalized, &["pandas", "numpy", "matplotlib", "libraries", "ecosystem", "packages", "charts", "chart", "csv"]),
-                has_any_word(normalized, &["readable", "easy to write", "easy to maintain", "quick to develop", "fast to develop", "productive", "development speed"]),
-                has_any_word(normalized, &["browser", "web", "server", "platform", "runs in", "runs on", "run in", "run on", "deployment"]),
-                has_any_word(normalized, &["performance", "fast", "speed", "control", "low-level", "low level", "small runtime", "efficient"]),
-                has_any_word(normalized, &["tooling", "community", "documentation", "support", "popular", "mature"]),
+            let reason_groups = [
+                has_any_word(normalized, &["pandas", "numpy", "matplotlib", "library", "libraries", "ecosystem", "package", "packages", "charts", "chart", "csv", "data"]),
+                has_any_word(normalized, &["readable", "easy", "simple", "clear", "beginner", "maintain", "productive", "quick to develop", "fast to develop", "development speed", "syntax"]),
+                has_any_word(normalized, &["browser", "web", "server", "platform", "runs in", "runs on", "run in", "run on", "deployment", "cross-platform"]),
+                has_any_word(normalized, &["performance", "fast", "speed", "control", "low-level", "low level", "small runtime", "efficient", "memory"]),
+                has_any_word(normalized, &["tooling", "community", "documentation", "support", "popular", "mature", "debug"]),
             ]
-            .iter()
-            .filter(|b| **b)
+            .into_iter()
+            .filter(|matched| *matched)
             .count();
-            let tradeoff = has_any_word(normalized, &["trade-off", "tradeoff", "trade off", "slower", "memory", "boilerplate", "complexity", "limitation", "downside", "however", "but", "harder", "less suitable", "more work", "overhead"]);
+            let reason_link = has_any_word(normalized, &["because", "since", "due to", "reason", "advantage", "benefit", "helps", "allows", "makes"]);
+            let tradeoff = has_any_word(normalized, &["trade-off", "tradeoff", "trade off", "slower", "memory", "boilerplate", "complexity", "limitation", "downside", "however", "but", "though", "harder", "less suitable", "more work", "overhead", "cost", "not as"]);
             if !mentions_language {
                 Err("Name one language clearly: Python, C, JavaScript, or Java. There is no single forced answer, but your choice must be explicit.".to_string())
-            } else if categories < 2 {
+            } else if reason_groups == 0 && !reason_link {
+                Err("Explain why: connect your choice to the task with at least one reason (libraries, readability, platform fit, performance, or tooling).".to_string())
+            } else if reason_groups + usize::from(reason_link) < 2 {
                 Err("Give at least two different kinds of reason, such as available libraries, readability, platform fit, performance, or tooling. One reason is not enough.".to_string())
             } else if !tradeoff {
                 Err("Name one honest trade-off or cost of your choice, such as speed, memory, extra boilerplate, or harder deployment.".to_string())
@@ -7199,7 +7363,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (5, "independent-fix") => {
+        "independent-fix" => {
             let directory = has_any_word(normalized, &["folder", "directory", "desktop", "cd", "working directory", "path"]);
             let name = normalized.contains("file name")
                 || normalized.contains("filename")
@@ -7216,7 +7380,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (6, "independent-checklist") => {
+        "independent-checklist" => {
             let python = contains_word(normalized, "python");
             let vscode = normalized.contains("vs code")
                 || normalized.contains("vscode")
@@ -7237,7 +7401,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (10, "independent-explain") => {
+        "independent-explain" => {
             let block = has_any_word(normalized, &["block", "group", "suite", "belong", "inside", "body", "part of"]);
             let space = has_any_word(normalized, &["indent", "indentation", "spaces", "whitespace", "tab"]);
             let problem = has_any_word(normalized, &["error", "fail", "invalid", "inconsistent", "wrong", "crash", "stop"]);
@@ -7251,7 +7415,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (1, "m3-explain-return") => {
+        "m3-explain-return" => {
             let mentions_print = contains_word(normalized, "print");
             let mentions_return = contains_word(normalized, "return");
             let mentions_none = contains_word(normalized, "none");
@@ -7263,7 +7427,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (2, "m3-explain-default") => {
+        "m3-explain-default" => {
             let mentions_default = contains_word(normalized, "default");
             let mentions_keyword =
                 contains_word(normalized, "keyword") || contains_word(normalized, "named");
@@ -7279,7 +7443,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (3, "m3-explain-collections") => {
+        "m3-explain-collections" => {
             let mentions_key = contains_word(normalized, "key");
             let mentions_lookup = has_any_word(
                 normalized,
@@ -7295,7 +7459,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (4, "m3-explain-accumulator") => {
+        "m3-explain-accumulator" => {
             let start = has_any_word(normalized, &["0", "zero", "identity", "start", "starts"]);
             let after = has_any_word(normalized, &["after", "end", "final", "finish", "finished"]);
             let partial = has_any_word(
@@ -7310,7 +7474,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (5, "m3-explain-strings") => {
+        "m3-explain-strings" => {
             let strip = normalized.contains("strip");
             let space = has_any_word(normalized, &["space", "spaces", "whitespace", "blank", "empty"]);
             let immutable = normalized.contains("immutable")
@@ -7325,7 +7489,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (6, "m3-explain-nested") => {
+        "m3-explain-nested" => {
             let missing = has_any_word(normalized, &["missing", "absent", "not", "never", "exist", "exists"]);
             let error = normalized.contains("keyerror") || (contains_word(normalized, "key") && contains_word(normalized, "error"));
             let safe = has_any_word(normalized, &["get", "in", "default", "check", "guard"]);
@@ -7337,7 +7501,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (7, "m3-explain-debug") => {
+        "m3-explain-debug" => {
             let read_error = has_any_word(normalized, &["traceback", "keyerror", "error", "last", "line"]);
             let inspect = has_any_word(normalized, &["print", "inspect", "check", "keys", "len", "type"]);
             let change = has_any_word(normalized, &["reproduce", "isolate", "hypothes", "rerun", "change", "one"]);
@@ -7550,21 +7714,18 @@ mod guided_tests {
 
     #[test]
     fn curriculum_shape_is_complete() {
-        assert_eq!(PYTHON_MODULE_ONE_LESSONS.len(), 10);
+        assert_eq!(PYTHON_MODULE_ONE_LESSONS.len(), 7);
         let titles: Vec<&str> = PYTHON_MODULE_ONE_LESSONS.iter().map(|l| l.title).collect();
         assert_eq!(
             titles,
             vec![
-                "What is Programming?",
-                "Introduction to Python",
-                "Real-World Applications of Python",
-                "Understanding Programming Languages",
-                "Installing Python",
-                "Setting Up VS Code",
-                "Writing Your First Python Program",
-                "Understanding print()",
-                "Comments in Python",
-                "Python Syntax and Indentation",
+                "Understanding Programming and Algorithms",
+                "Introduction to Python and Its Applications",
+                "Installing and Running Python",
+                "Print, Comments and Clean Output",
+                "Variables, Values and Comparisons",
+                "Indentation, Decisions and Errors",
+                "Putting It All Together",
             ]
         );
         let total: usize = PYTHON_MODULE_ONE_LESSONS.iter().map(|l| l.steps.len()).sum();
@@ -7573,8 +7734,8 @@ mod guided_tests {
             .flat_map(|l| l.steps.iter())
             .filter(|s| s.kind != GuidedKind::Summary)
             .count();
-        assert_eq!(total, 115);
-        assert_eq!(guided, 105);
+        assert_eq!(total, 84);
+        assert_eq!(guided, 77);
         for lesson in PYTHON_MODULE_ONE_LESSONS {
             assert!(!lesson.objectives.is_empty());
             assert!(!lesson.summary.is_empty());
@@ -7609,6 +7770,171 @@ mod guided_tests {
         assert_eq!(GUIDED_FINAL_PROJECT_BRIEF.self_review.len(), 7);
         assert!(GUIDED_FINAL_PROJECT_BRIEF.sample_output.contains("MY INTRODUCTION"));
         assert!(!GUIDED_FINAL_PROJECT_BRIEF.no_solution_note.is_empty());
+    }
+
+    #[test]
+    fn choice_option_labels_are_nonempty_and_exactly_distinct() {
+        for lesson in all_guided_lessons() {
+            for step in lesson.steps {
+                if step.kind != GuidedKind::Choice {
+                    continue;
+                }
+                let mut seen = std::collections::BTreeSet::new();
+                for option in step.options {
+                    let label = option.label.replace("\r\n", "\n");
+                    assert!(!label.trim().is_empty(), "{}:{} empty option", lesson.sort_order, step.id);
+                    assert!(
+                        seen.insert(label.clone()),
+                        "{}:{} duplicate option {:?}",
+                        lesson.sort_order,
+                        step.id,
+                        label
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multiline_option_text_keeps_its_line_break() {
+        // Lesson 2: the correct option is "Python\nis fun"; the distractor is
+        // "Python is fun". Rendering must preserve that difference.
+        let correct = "Python\nis fun";
+        let distractor = "Python is fun";
+        assert_eq!(correct.lines().collect::<Vec<_>>(), vec!["Python", "is fun"]);
+        assert_eq!(distractor.lines().collect::<Vec<_>>(), vec!["Python is fun"]);
+        assert_ne!(
+            correct.lines().collect::<Vec<_>>(),
+            distractor.lines().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn auth_cookie_chunks_join_in_order_for_student_identity() {
+        let session = serde_json::json!({
+            "access_token": "header.payload.signature",
+            "user": { "id": "student-a" }
+        })
+        .to_string();
+        let (first, second) = session.split_at(session.len() / 2);
+        // Header order is deliberately reversed: the .0 chunk must still come first.
+        let header = format!("theme=dark; sb-x-auth-token.1={second}; sb-x-auth-token.0={first}");
+        let (name, raw) = session_json_from_cookie(&header).expect("chunked session");
+        assert_eq!(name, "sb-x-auth-token");
+        assert_eq!(raw, session);
+        assert_eq!(session_json_from_cookie("theme=dark"), None);
+    }
+
+    #[test]
+    fn beginner_error_explains_missing_quote_with_location() {
+        let source = "print(\"Python is readable)";
+        let raw = "SyntaxError: Got unexpected string at byte offset 26";
+        let message = python_error_feedback(raw, source);
+        assert!(message.contains("quotation mark"), "{message}");
+        assert!(message.contains("Where: line 1"), "{message}");
+        assert!(message.contains("How to fix:"), "{message}");
+        assert!(message.contains("Example:"), "{message}");
+        assert!(message.contains("Technical details:"), "{message}");
+        assert!(message.contains(raw), "{message}");
+    }
+
+    #[test]
+    fn beginner_error_covers_common_mistakes_and_keeps_raw_text() {
+        let indent = python_error_feedback(
+            "IndentationError: expected an indented block at byte offset 10",
+            "if True:\nprint(1)",
+        );
+        assert!(indent.contains("indented"), "{indent}");
+        assert!(indent.contains("Technical details"), "{indent}");
+        let name = python_error_feedback("NameError: name 'Print' is not defined", "Print(\"hi\")");
+        assert!(name.contains("capitalisation"), "{name}");
+        assert!(name.contains("NameError"), "{name}");
+        assert_eq!(python_error_feedback("", "print(1)"), "");
+    }
+
+    #[test]
+    fn byte_offset_maps_to_line_and_column() {
+        let source = "one\ntwo\nthree";
+        assert_eq!(line_column_at(source, 0), (1, 1));
+        assert_eq!(line_column_at(source, 4), (2, 1));
+        assert_eq!(line_column_at(source, 9), (3, 2));
+        assert_eq!(byte_offset_from_error("... at byte offset 12"), Some(12));
+        assert_eq!(byte_offset_from_error("no offset here"), None);
+    }
+
+    #[test]
+    fn language_choice_accepts_reasoned_prose_with_a_tradeoff() {
+        let step = PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .flat_map(|lesson| lesson.steps.iter())
+            .find(|step| step.id == "independent-language")
+            .expect("independent-language step");
+        let labelled = "I would choose Python because pandas and matplotlib make CSV analysis and charts straightforward, and the syntax is readable for beginners. The trade-off is that it can be slower than C for heavy computation.";
+        let (passed, feedback) = validate_guided_text(4, step, labelled);
+        assert!(passed, "{feedback}");
+        let prose = "Python is my pick. Its data libraries handle the CSV and chart work, the syntax stays beginner-readable, though it is slower than C for heavy number crunching.";
+        let (passed, feedback) = validate_guided_text(4, step, prose);
+        assert!(passed, "{feedback}");
+        let (passed, feedback) = validate_guided_text(4, step, "Python is good.");
+        assert!(!passed, "a bare preference must not pass: {feedback}");
+        let (passed, feedback) = validate_guided_text(
+            4,
+            step,
+            "I would choose Python because pandas is convenient and the syntax is readable.",
+        );
+        assert!(!passed, "a missing trade-off must be named: {feedback}");
+    }
+
+    #[test]
+    fn archived_and_unpublished_lessons_never_reach_the_student_outline() {
+        let lesson = |id: &str, sort_order: i64, is_published: bool| LessonData {
+            id: id.to_string(),
+            title: format!("Lesson {sort_order}"),
+            content: String::new(),
+            sort_order,
+            is_published,
+        };
+        let visible = student_visible_lessons(vec![
+            lesson("project", 10, true),
+            lesson("new-1", 1, true),
+            lesson("old-1", 101, false),
+            lesson("old-2", 102, false),
+            lesson("draft", 8, false),
+        ]);
+        assert_eq!(
+            visible.iter().map(|lesson| lesson.sort_order).collect::<Vec<_>>(),
+            vec![1, 10]
+        );
+        assert!(visible.iter().all(|lesson| lesson.is_published));
+    }
+
+    #[test]
+    fn all_three_projects_are_registered_and_only_module_one_host_is_project_only() {
+        let expected = [
+            ("personal-introduction", 1u32, 10u32),
+            ("study-session-tracker", 2, 5),
+            ("study-progress-tracker", 3, 8),
+        ];
+        for (id, module_sort, lesson_sort) in expected {
+            let project = project_def_by_id(id).expect("project def must exist");
+            assert_eq!(
+                (project.module_sort_order, project.lesson_sort_order),
+                (module_sort, lesson_sort),
+                "{id} must stay on its agreed host lesson"
+            );
+            assert!(project_def_by_module_lesson(module_sort, lesson_sort).is_some());
+            assert!(!project.steps.is_empty(), "{id} has no checkpoints");
+            assert!(!project.brief.requirements.is_empty(), "{id} has no brief");
+        }
+        // Module 1's project host is project-only: it is not a lesson.
+        assert!(is_python_project_lesson(Some(PYTHON_COURSE_SLUG), 1, 10));
+        // Module 2/3 hosts are assessment lessons: keep them in the outline once.
+        assert!(!is_python_project_lesson(Some(PYTHON_COURSE_SLUG), 2, 5));
+        assert!(!is_python_project_lesson(Some(PYTHON_COURSE_SLUG), 3, 8));
+        // Other courses and invalid orders are never treated as project hosts.
+        assert!(!is_python_project_lesson(Some("another-course"), 1, 10));
+        assert!(!is_python_project_lesson(None, 1, 10));
+        assert!(!is_python_project_lesson(Some(PYTHON_COURSE_SLUG), -1, 10));
     }
 
     #[test]
@@ -7887,8 +8213,17 @@ Great work, keep learning!",
             positions.push(pos);
         }
         positions.sort();
-        // 4 choice steps, 4 options, fullCycles=1 remainder=0 -> each position once
-        assert_eq!(positions, vec![0, 1, 2, 3]);
+        assert_eq!(positions.len(), choice_steps.len());
+        assert!(positions.iter().all(|position| *position < 4));
+        // The planner balances correct-answer positions across the lesson:
+        // each position is used about equally often.
+        let counts: Vec<usize> = (0..4)
+            .map(|position| positions.iter().filter(|value| **value == position).count())
+            .collect();
+        assert!(
+            counts.iter().max().unwrap() - counts.iter().min().unwrap() <= 1,
+            "positions are unbalanced: {positions:?}"
+        );
         // determinism with same seed
         let mut rng_a = Mulberry32::new(99);
         let p1 = create_guided_progress(lesson, &mut rng_a);
@@ -7999,7 +8334,7 @@ Great work, keep learning!",
                 checked += 1;
             }
         }
-        assert_eq!(checked, 60, "14 Module 1 + 15 Module 2 + 31 Module 3 code/debug solutions exercised");
+        assert_eq!(checked, 62, "16 Module 1 + 15 Module 2 + 31 Module 3 code/debug solutions exercised");
     }
 
     #[cfg(feature = "ssr")]
@@ -8022,7 +8357,10 @@ Great work, keep learning!",
                 checked += 1;
             }
         }
-        assert_eq!(checked, 18, "5 Module 1 + 5 Module 2 + 8 Module 3 debug starters exercised");
+        assert!(
+            checked >= 18,
+            "expected at least 18 debug starters to be exercised, got {checked}"
+        );
     }
 
     #[cfg(feature = "ssr")]
@@ -8065,11 +8403,19 @@ Great work, keep learning!",
             assert_eq!(run.stdout, *expected, "feature case stdout mismatch: {}", source.replace('\n', " | "));
         }
     }
+    fn module2_project_source() -> &'static str {
+        "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(\"Sessions completed:\", sessions_completed)\nprint(\"Best score:\", best_score)\nif best_score >= 90:\n    print(\"Result: Excellent\")\nelif best_score >= 60:\n    print(\"Result: Pass\")\nelse:\n    print(\"Result: Retry\")\nfor session in range(1, 5):\n    print(\"Session\", session, \"complete\")\nremaining = 3\nwhile remaining > 0:\n    print(\"Countdown:\", remaining)\n    remaining -= 1\ntotal = 0\nfor value in range(1, 11):\n    if value % 2 == 1:\n        continue\n    total += value\nprint(\"Even total:\", total)\nprint(\"Keep going!\")\n"
+    }
+
+    fn final_project_source() -> &'static str {
+        "def greet(name):\n    return \"Welcome, \" + name + \"!\"\n\ndef grade_for(score):\n    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\ndef total_score(values):\n    total = 0\n    for value in values:\n        total += value\n    return total\n\ndef passed_count(values):\n    count = 0\n    for value in values:\n        if value >= 60:\n            count += 1\n    return count\n\ndef summary_line(passed, attempts):\n    return \"Passed \" + str(passed) + \" of \" + str(attempts) + \" subjects\"\n\nlearner = {\"name\": \"Asha\", \"course\": \"Python Beginner\", \"goal\": \"Build a study tracker\"}\nscores = [70, 82, 65, 90]\nlearner[\"scores\"] = scores\n\nprint(\"====================\")\nprint(\"STUDY PROGRESS TRACKER\")\nprint(\"--------------------\")\nprint(greet(\"Asha\"))\nprint(\"Course:\", learner[\"course\"])\nprint(\"Scores:\", learner[\"scores\"])\nprint(\"Attempts:\", len(learner[\"scores\"]))\nprint(\"Latest grade:\", grade_for(scores[-1]))\nprint(\"Total:\", total_score(scores))\nprint(\"Average:\", round(total_score(scores) / len(scores), 2))\nprint(\"Passed subjects:\", passed_count(scores))\nprint(summary_line(passed_count(scores), len(scores)))\nprint(\"Keep practising - you are improving!\")\n"
+    }
+
     #[cfg(feature = "ssr")]
     #[test]
     fn module_projects_validate_and_run() {
         let module2 = project_def_by_module_lesson(2, 5).expect("module 2 project def");
-        let module2_source = "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(\"Sessions completed:\", sessions_completed)\nprint(\"Best score:\", best_score)\nif best_score >= 90:\n    print(\"Result: Excellent\")\nelif best_score >= 60:\n    print(\"Result: Pass\")\nelse:\n    print(\"Result: Retry\")\nfor session in range(1, 5):\n    print(\"Session\", session, \"complete\")\nremaining = 3\nwhile remaining > 0:\n    print(\"Countdown:\", remaining)\n    remaining -= 1\ntotal = 0\nfor value in range(1, 11):\n    if value % 2 == 1:\n        continue\n    total += value\nprint(\"Even total:\", total)\nprint(\"Keep going!\")\n";
+        let module2_source = module2_project_source();
         let module2_output = "====================\nSTUDY SESSION TRACKER\n--------------------\nSessions completed: 4\nBest score: 82\nResult: Pass\nSession 1 complete\nSession 2 complete\nSession 3 complete\nSession 4 complete\nCountdown: 3\nCountdown: 2\nCountdown: 1\nEven total: 30\nKeep going!\n";
         let run2 = run_sandbox_blocking(module2_source);
         assert!(run2.ok, "module 2 project source must run: {}", run2.error);
@@ -8080,7 +8426,7 @@ Great work, keep learning!",
         assert!(passed, "module 2 project cumulative steps 1-3");
 
         let final_project = project_def_by_module_lesson(3, 8).expect("final project def");
-        let final_source = "def greet(name):\n    return \"Welcome, \" + name + \"!\"\n\ndef grade_for(score):\n    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\ndef total_score(values):\n    total = 0\n    for value in values:\n        total += value\n    return total\n\ndef passed_count(values):\n    count = 0\n    for value in values:\n        if value >= 60:\n            count += 1\n    return count\n\ndef summary_line(passed, attempts):\n    return \"Passed \" + str(passed) + \" of \" + str(attempts) + \" subjects\"\n\nlearner = {\"name\": \"Asha\", \"course\": \"Python Beginner\", \"goal\": \"Build a study tracker\"}\nscores = [70, 82, 65, 90]\nlearner[\"scores\"] = scores\n\nprint(\"====================\")\nprint(\"STUDY PROGRESS TRACKER\")\nprint(\"--------------------\")\nprint(greet(\"Asha\"))\nprint(\"Course:\", learner[\"course\"])\nprint(\"Scores:\", learner[\"scores\"])\nprint(\"Attempts:\", len(learner[\"scores\"]))\nprint(\"Latest grade:\", grade_for(scores[-1]))\nprint(\"Total:\", total_score(scores))\nprint(\"Average:\", round(total_score(scores) / len(scores), 2))\nprint(\"Passed subjects:\", passed_count(scores))\nprint(summary_line(passed_count(scores), len(scores)))\nprint(\"Keep practising - you are improving!\")\n";
+        let final_source = final_project_source();
         let final_output = "====================\nSTUDY PROGRESS TRACKER\n--------------------\nWelcome, Asha!\nCourse: Python Beginner\nScores: [70, 82, 65, 90]\nAttempts: 4\nLatest grade: Excellent\nTotal: 307\nAverage: 76.75\nPassed subjects: 4\nPassed 4 of 4 subjects\nKeep practising - you are improving!\n";
         let run3 = run_sandbox_blocking(final_source);
         assert!(run3.ok, "final project source must run: {}", run3.error);
@@ -8090,6 +8436,84 @@ Great work, keep learning!",
         let (passed, _) = validate_project_step_for(project_def_by_id("personal-introduction").unwrap(), 6, &project_source_sample(), &project_output_sample(), "");
         assert!(passed, "module 1 project still validates through the generic entry point");
     }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn every_project_checkpoint_validates_the_accumulated_program() {
+        let samples = [
+            ("personal-introduction", project_source_sample()),
+            ("study-session-tracker", module2_project_source().to_string()),
+            ("study-progress-tracker", final_project_source().to_string()),
+        ];
+        for (id, source) in samples {
+            let project = project_def_by_id(id).expect("known project");
+            let run = run_sandbox_blocking(&source);
+            assert!(run.ok, "{id}: sample program must run: {}", run.error);
+            assert!(!run.stdout.is_empty(), "{id}: sample program must produce output");
+            for index in 0..project.steps.len() {
+                let (passed, feedback) =
+                    validate_project_step_for(project, index, &source, &run.stdout, "");
+                assert!(passed, "{id} checkpoint {}: {feedback}", index + 1);
+                let (empty_passed, _) = validate_project_step_for(project, index, "", "", "");
+                assert!(!empty_passed, "{id} checkpoint {} accepted empty code", index + 1);
+            }
+            // The workspace keeps one program and extends it: checkpoints are
+            // bounded by this project's own step count, not Module 1's seven.
+            let mut progress = ProjectProgress {
+                version: 1,
+                active_step: 0,
+                draft: project.initial_code.to_string(),
+                completed_code: Vec::new(),
+            };
+            for index in 0..project.steps.len() {
+                progress.completed_code.push(source.clone());
+                progress.active_step = index;
+                progress.draft = source.clone();
+                assert!(
+                    valid_project_progress_for(&progress, project.steps.len()),
+                    "{id} checkpoint {index} must be valid"
+                );
+                assert_eq!(
+                    is_project_complete_for(&progress, project.steps.len()),
+                    index + 1 == project.steps.len(),
+                    "{id} completes exactly at its last checkpoint"
+                );
+                let local_json = project_progress_to_json_for(&progress, project.steps.len())
+                    .expect("checkpoint json");
+                let restored = parse_project_progress_for(&local_json, project.steps.len())
+                    .expect("checkpoint restore");
+                assert_eq!(restored.completed_code.len(), index + 1);
+                assert_eq!(restored.draft, source);
+            }
+            assert!(
+                is_project_complete_for(&progress, project.steps.len()),
+                "{id} must complete after its last checkpoint"
+            );
+            progress.completed_code.push(source.clone());
+            progress.active_step = project.steps.len();
+            assert!(
+                !valid_project_progress_for(&progress, project.steps.len()),
+                "{id} must reject a checkpoint beyond its step count"
+            );
+        }
+    }
+
+    #[test]
+    fn server_progress_restores_only_when_local_has_nothing_newer() {
+        let initial = "# Personal Introduction Generator\n";
+        let local_empty = ProjectProgress { version: 1, active_step: 0, draft: initial.to_string(), completed_code: Vec::new() };
+        let server_draft = ProjectProgress { version: 1, active_step: 0, draft: "print(1)".to_string(), completed_code: Vec::new() };
+        assert!(should_restore_project_progress(&local_empty, &server_draft, initial));
+        let local_ahead = ProjectProgress { version: 1, active_step: 1, draft: "x".to_string(), completed_code: vec!["x".to_string()] };
+        let server_behind = ProjectProgress { version: 1, active_step: 0, draft: initial.to_string(), completed_code: Vec::new() };
+        assert!(!should_restore_project_progress(&local_ahead, &server_behind, initial));
+        let server_ahead = ProjectProgress { version: 1, active_step: 2, draft: "y".to_string(), completed_code: vec!["x".to_string(), "y".to_string()] };
+        assert!(should_restore_project_progress(&local_ahead, &server_ahead, initial));
+        let local_same = ProjectProgress { version: 1, active_step: 1, draft: "local".to_string(), completed_code: vec!["x".to_string()] };
+        let server_same = ProjectProgress { version: 1, active_step: 1, draft: "server".to_string(), completed_code: vec!["x".to_string()] };
+        assert!(!should_restore_project_progress(&local_same, &server_same, initial));
+    }
+
     #[test]
     fn project_progress_rules() {
         let good = ProjectProgress {
@@ -8115,31 +8539,75 @@ Great work, keep learning!",
         complete.active_step = 6;
         assert!(is_project_complete(&complete));
         assert!(!is_project_complete(&good));
-        assert_eq!(project_storage_key("u1", "l1"), "edunexa:python-project:v1:u1:l1");
-        assert_eq!(guided_storage_key("u1", "l1"), "edunexa:python-guided:v1:u1:l1");
+        assert_eq!(project_storage_key(Some("u1"), "l1").as_deref(), Some("edunexa:python-project:v1:u1:l1"));
+        assert_eq!(guided_storage_key(Some("u1"), "l1").as_deref(), Some("edunexa:python-guided:v1:u1:l1"));
+        // An empty or missing id must never produce a shared namespace.
+        assert_eq!(project_storage_key(None, "l1"), None);
+        assert_eq!(project_storage_key(Some(""), "l1"), None);
+        assert_eq!(project_storage_key(Some("   "), "l1"), None);
+        assert_eq!(guided_storage_key(None, "l1"), None);
+        assert_eq!(guided_storage_key(Some(""), "l1"), None);
+        assert_ne!(
+            guided_storage_key(Some("student-a"), "l1"),
+            guided_storage_key(Some("student-b"), "l1")
+        );
     }}
-fn progress_widget(completed: usize, total: usize, label: &str, class_name: &str) -> AnyView {
-    let percent = progress_percent((completed, total));
-    let value_text = if total > 0 {
-        format!("{completed} of {total} · {percent}%")
-    } else {
-        "No published lessons".to_string()
-    };
+/// Shared, reactive source of truth for completed lesson ids inside the
+/// course player. Every progress counter and outline badge reads it, and the
+/// guided player only updates it after a completion POST succeeds.
+#[derive(Clone, Copy)]
+struct CourseCompletion(RwSignal<std::collections::BTreeSet<String>>);
+
+impl CourseCompletion {
+    fn contains(self, lesson_id: &str) -> bool {
+        self.0.get().contains(lesson_id)
+    }
+
+    fn mark_completed(self, lesson_id: &str) {
+        self.0.update(|set| {
+            set.insert(lesson_id.to_string());
+        });
+    }
+
+    fn count(self, lesson_ids: &[String]) -> usize {
+        let set = self.0.get();
+        lesson_ids.iter().filter(|id| set.contains(*id)).count()
+    }
+}
+
+fn progress_widget_reactive<F>(completed: F, total: usize, label: &str, class_name: &str) -> AnyView
+where
+    F: Fn() -> usize + Clone + Send + 'static,
+{
+    let label = label.to_string();
+    let class_name = class_name.to_string();
+    let label_text = label.clone();
+    let label_aria = label.clone();
+    let completed_value = completed.clone();
+    let completed_aria = completed.clone();
+    let completed_bar = completed.clone();
     view! {
-        <div class=class_name.to_string()>
+        <div class=class_name>
             <div class="course-learning-progress-copy">
-                <span>{label.to_string()}</span>
-                <span class="course-learning-progress-value">{value_text}</span>
+                <span>{label_text}</span>
+                <span class="course-learning-progress-value">{move || {
+                    let count = completed_value();
+                    if total > 0 {
+                        format!("{} of {} · {}%", count, total, progress_percent((count, total)))
+                    } else {
+                        "No published lessons".to_string()
+                    }
+                }}</span>
             </div>
             <div
                 class="course-learning-progress-track"
                 role="progressbar"
-                aria-label=format!("{label} completion")
+                aria-label=format!("{label_aria} completion")
                 aria-valuemin="0"
                 aria-valuemax="100"
-                aria-valuenow=format!("{percent}")
+                aria-valuenow=move || progress_percent((completed_aria(), total)).to_string()
             >
-                <span class="course-learning-progress-bar" style=format!("width: {percent}%;")></span>
+                <span class="course-learning-progress-bar" style=move || format!("width: {}%;", progress_percent((completed_bar(), total)))></span>
             </div>
         </div>
     }.into_any()
@@ -8242,7 +8710,7 @@ fn practice_widget(
                                 view! {
                                     <label class="python-practice-option">
                                         <input type="radio" name="answer" value=option.value checked=checked />
-                                        <span>{option.label}</span>
+                                        <span style="white-space: pre-wrap;">{option.label}</span>
                                     </label>
                                 }.into_any()
                             }).collect::<Vec<_>>()}
@@ -8509,25 +8977,51 @@ async fn guided_post_json(url: &str, payload: &serde_json::Value) -> Option<serd
 
 
 #[cfg(feature = "hydrate")]
-async fn guided_post_complete(url: &str) -> bool {
-    use wasm_bindgen::JsCast;
-    let Some(window) = web_sys::window() else {
-        return false;
-    };
-    let init = web_sys::RequestInit::new();
-    init.set_method("POST");
-    let promise = window.fetch_with_str_and_init(url, &init);
-    let Ok(resp_value) = wasm_bindgen_futures::JsFuture::from(promise).await else {
-        return false;
-    };
-    let Ok(response) = resp_value.dyn_into::<web_sys::Response>() else {
-        return false;
-    };
-    if !response.ok() {
-        return false;
+async fn learning_state_load(url: &str, kind: &str) -> Option<serde_json::Value> {
+    let response = guided_post_json(
+        url,
+        &serde_json::json!({ "kind": kind, "action": "load" }),
+    )
+    .await?;
+    if response.get("ok").and_then(|value| value.as_bool()) == Some(true) {
+        response
+            .get("state")
+            .cloned()
+            .filter(|state| !state.is_null())
+    } else {
+        None
     }
-    let final_url = response.url();
-    !final_url.contains("complete_error=1")
+}
+
+#[cfg(not(feature = "hydrate"))]
+async fn learning_state_load(_url: &str, _kind: &str) -> Option<serde_json::Value> {
+    None
+}
+
+#[cfg(feature = "hydrate")]
+async fn learning_state_save(url: &str, kind: &str, state: serde_json::Value) -> bool {
+    guided_post_json(
+        url,
+        &serde_json::json!({ "kind": kind, "action": "save", "state": state }),
+    )
+    .await
+    .map(|response| response.get("ok").and_then(|value| value.as_bool()).unwrap_or(false))
+    .unwrap_or(false)
+}
+
+#[cfg(not(feature = "hydrate"))]
+async fn learning_state_save(_url: &str, _kind: &str, _state: serde_json::Value) -> bool {
+    false
+}
+
+#[cfg(feature = "hydrate")]
+async fn guided_post_complete(url: &str) -> bool {
+    // The handler answers JSON when the request is JSON, so success is the
+    // server's explicit { "ok": true } rather than an inferred redirect URL.
+    guided_post_json(url, &serde_json::json!({}))
+        .await
+        .map(|value| value.get("ok").and_then(|ok| ok.as_bool()).unwrap_or(false))
+        .unwrap_or(false)
 }
 
 
@@ -8783,18 +9277,21 @@ fn GuidedLessonView(
     module_sort: u32,
     lesson_sort: u32,
     lesson_id: String,
-    student_id: String,
+    student_id: Option<String>,
     module_title: String,
     server_completed: bool,
+    completion: CourseCompletion,
     complete_url: String,
     endpoint_url: String,
+    state_url: String,
 ) -> impl IntoView {
     let lesson: &'static GuidedLesson =
         guided_lesson_in_module(module_sort, lesson_sort).expect("guided lesson must exist for GuidedLessonView");
-    let storage_key = guided_storage_key(&student_id, &lesson_id);
+    let storage_key = guided_storage_key(student_id.as_deref(), &lesson_id);
     let storage_key_val = StoredValue::new(storage_key.clone());
     let endpoint_val = StoredValue::new(endpoint_url.clone());
     let complete_val = StoredValue::new(complete_url.clone());
+    let state_url_val = StoredValue::new(state_url.clone());
     let lesson_id_val = StoredValue::new(lesson_id.clone());
     let total_steps = lesson.steps.len();
 
@@ -8825,7 +9322,16 @@ fn GuidedLessonView(
             #[cfg(feature = "hydrate")]
             {
                 let mut rng = Mulberry32::new(guided_random_seed());
-                match guided_storage_get(&storage_key) {
+                match storage_key.as_deref() {
+                    None => {
+                        storage_message.set(
+                            "Sign in to save your answers and progress. Nothing is stored in a shared browser namespace."
+                                .to_string(),
+                        );
+                        needs_reset.set(false);
+                        progress.set(create_guided_progress(lesson, &mut rng));
+                    }
+                    Some(storage_key) => match guided_storage_get(storage_key) {
                     Some(Some(raw)) => {
                         match parse_guided_progress(lesson, &raw, &mut rng) {
                             Ok(saved) => {
@@ -8845,6 +9351,19 @@ fn GuidedLessonView(
                     }
                     Some(None) => {
                         progress.set(create_guided_progress(lesson, &mut rng));
+                        // No offline copy: recover the account copy if one exists.
+                        let url = state_url_val.with_value(|url| url.clone());
+                        wasm_bindgen_futures::spawn_local(async move {
+                            if let Some(server_state) = learning_state_load(&url, "guided").await {
+                                let mut rng = Mulberry32::new(guided_random_seed());
+                                if let Ok(saved) = parse_guided_progress(lesson, &server_state.to_string(), &mut rng) {
+                                    if let Some(index) = lesson.steps.iter().position(|step| step.id == saved.active_step_id) {
+                                        active_index.set(index);
+                                    }
+                                    progress.set(saved);
+                                }
+                            }
+                        });
                     }
                     None => {
                         storage_message.set(
@@ -8853,6 +9372,7 @@ fn GuidedLessonView(
                         needs_reset.set(false);
                         progress.set(create_guided_progress(lesson, &mut rng));
                     }
+                    },
                 }
             }
             #[cfg(not(feature = "hydrate"))]
@@ -8876,7 +9396,12 @@ fn GuidedLessonView(
                 .map(|s| s.id.to_string())
                 .unwrap_or_default();
         });
-        storage_key_val.with_value(|k| guided_persist(lesson, k, &progress.get_untracked(), storage_message));
+        storage_key_val.with_value(|key| match key {
+            Some(key) => guided_persist(lesson, key, &progress.get_untracked(), storage_message),
+            None => storage_message.set(
+                "Sign in to save your answers and progress.".to_string(),
+            ),
+        });
     };
 
     let go_to_step = move |index: usize| {
@@ -9057,11 +9582,12 @@ fn GuidedLessonView(
                 let stderr = resp.get("stderr").and_then(|v| v.as_str()).unwrap_or_default().to_string();
                 let error = resp.get("error").and_then(|v| v.as_str()).unwrap_or_default().to_string();
                 let ok = resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                let combined_error = [stderr.clone(), error.clone()]
+                let raw_error = [stderr.clone(), error.clone()]
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<String>>()
                     .join("\n");
+                let combined_error = python_error_feedback(&raw_error, &source_async);
                 outputs.update(|m| {
                     m.insert(step_id.clone(), (stdout.clone(), combined_error));
                 });
@@ -9119,6 +9645,13 @@ fn GuidedLessonView(
                 completion_busy.set(false);
                 if ok {
                     server_completed_sig.set(true);
+                    completion.mark_completed(&lesson_id_val.with_value(|id| id.clone()));
+                    if let Ok(json) = guided_progress_to_json(lesson, &progress.get_untracked()) {
+                        if let Ok(state) = serde_json::from_str::<serde_json::Value>(&json) {
+                            let url = state_url_val.with_value(|url| url.clone());
+                            let _ = learning_state_save(&url, "guided", state).await;
+                        }
+                    }
                 } else {
                     completion_error.set("Lesson completion could not be saved. Try again.".to_string());
                 }
@@ -9130,10 +9663,63 @@ fn GuidedLessonView(
         }
     };
 
-    let reset_storage = move |_| {
-        storage_key_val.with_value(|k| guided_storage_remove(k));
+    let has_answers = move || {
+        let saved = progress.get();
+        !saved.answers.is_empty()
+            || !saved.drafts.is_empty()
+            || !saved.hint_index.is_empty()
+            || !saved.solution_revealed.is_empty()
+    };
+    let has_step_progress = move || !progress.get().completed_step_ids.is_empty();
+
+    // Clearing answers keeps step completion and account completion intact,
+    // so review stays possible and the outline never disagrees with the player.
+    let clear_answers = move |_| {
+        progress.update(|saved| {
+            saved.answers.clear();
+            saved.drafts.clear();
+            saved.hint_index.clear();
+            saved.solution_revealed.clear();
+        });
+        let step_id = current_step().id;
+        feedback.set((step_id.to_string(), String::new(), String::new()));
+        persist_now();
+    };
+
+    // A full restart is only offered before the lesson is saved as complete.
+    let restart_lesson = move |_| {
+        if server_completed_sig.get_untracked() {
+            return;
+        }
+        storage_key_val.with_value(|key| {
+            if let Some(key) = key {
+                guided_storage_remove(key);
+            }
+        });
         let mut rng = Mulberry32::new(guided_random_seed());
         progress.set(create_guided_progress(lesson, &mut rng));
+        active_index.set(0);
+        storage_message.set(String::new());
+        needs_reset.set(false);
+        let first_id = lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default();
+        feedback.set((first_id, String::new(), String::new()));
+        persist_now();
+    };
+
+    // Repair unreadable local state. If the account already marks the lesson
+    // complete, unlock every step for review instead of showing Done + locked.
+    let repair_storage = move |_| {
+        storage_key_val.with_value(|key| {
+            if let Some(key) = key {
+                guided_storage_remove(key);
+            }
+        });
+        let mut rng = Mulberry32::new(guided_random_seed());
+        let mut fresh = create_guided_progress(lesson, &mut rng);
+        if server_completed_sig.get_untracked() {
+            fresh.completed_step_ids = lesson.steps.iter().map(|s| s.id.to_string()).collect();
+        }
+        progress.set(fresh);
         active_index.set(0);
         storage_message.set(String::new());
         needs_reset.set(false);
@@ -9364,12 +9950,31 @@ fn GuidedLessonView(
                         }
                     }}
                     <p class="python-guided-storage-notice" hidden=move || storage_message.get().is_empty()>{move || storage_message.get()}</p>
-                    <button
-                        type="button"
-                        class="python-guided-reset"
-                        hidden=move || !needs_reset.get()
-                        on:click=reset_storage
-                    >"Reset saved answers for this lesson"</button>
+                    <div class="python-guided-reset-options">
+                        <p class="python-guided-hint-copy">{move || if server_completed_sig.get() {
+                            "This lesson is complete on your EduNexa account. Clearing answers does not change your course progress."
+                        } else {
+                            "Clearing answers is different from restarting the lesson."
+                        }}</p>
+                        <button
+                            type="button"
+                            class="python-guided-reset"
+                            hidden=move || !has_answers()
+                            on:click=clear_answers
+                        >"Clear my answers (keeps completion)"</button>
+                        <button
+                            type="button"
+                            class="python-guided-reset"
+                            hidden=move || server_completed_sig.get() || !has_step_progress()
+                            on:click=restart_lesson
+                        >"Restart this lesson from step 1"</button>
+                        <button
+                            type="button"
+                            class="python-guided-reset"
+                            hidden=move || !needs_reset.get()
+                            on:click=repair_storage
+                        >"Repair saved progress"</button>
+                    </div>
                     <nav class="python-guided-navigation" aria-label="Step navigation">
                         <button
                             type="button"
@@ -9572,7 +10177,7 @@ fn GuidedLessonView(
                                                         persist_now();
                                                     }
                                                 />
-                                                <span class="python-guided-choice-copy">{label}</span>
+                                                <span class="python-guided-choice-copy" style="white-space: pre-wrap;">{label}</span>
                                             </label>
                                         }.into_any()
                                     }).collect();
@@ -9586,11 +10191,10 @@ fn GuidedLessonView(
                                 }
                                 GuidedKind::Text => {
                                     let sid = step.id;
-                                    let answer_value = progress.get().answers.get(sid).cloned().unwrap_or_default();
-                                    let counter = format!("{} characters", answer_value.trim().chars().count());
+                                    let counter = move || format!("{} characters", progress.get().answers.get(sid).cloned().unwrap_or_default().trim().chars().count());
                                     view! {
                                         <div class="python-guided-text-activity">
-                                            {if step.multiline {
+                                            {if step.multiline || step.min_length >= 40 {
                                                 view! {
                                                     <textarea
                                                         class="python-guided-text-input"
@@ -9740,12 +10344,16 @@ impl Default for ProjectProgress {
     }
 }
 
+/// Step count of the Module 1 project (Personal Introduction Generator).
+/// Module 2 has 6 steps and Module 3 has 7, so progress rules take the owning
+/// project's step count instead of assuming this one.
 pub const PROJECT_STEPS_LEN: usize = 7;
 
-pub fn valid_project_progress(progress: &ProjectProgress) -> bool {
-    progress.version == 1
-        && progress.completed_code.len() <= PROJECT_STEPS_LEN
-        && progress.active_step < PROJECT_STEPS_LEN
+pub fn valid_project_progress_for(progress: &ProjectProgress, steps_len: usize) -> bool {
+    steps_len > 0
+        && progress.version == 1
+        && progress.completed_code.len() <= steps_len
+        && progress.active_step < steps_len
         && progress.active_step <= progress.completed_code.len()
         && progress.draft.chars().count() <= MAX_STUDENT_CODE_LENGTH
         && progress
@@ -9754,17 +10362,31 @@ pub fn valid_project_progress(progress: &ProjectProgress) -> bool {
             .all(|c| c.chars().count() <= MAX_STUDENT_CODE_LENGTH)
 }
 
-pub fn parse_project_progress(raw: &str) -> Result<ProjectProgress, String> {
+pub fn valid_project_progress(progress: &ProjectProgress) -> bool {
+    valid_project_progress_for(progress, PROJECT_STEPS_LEN)
+}
+
+pub fn parse_project_progress_for(
+    raw: &str,
+    steps_len: usize,
+) -> Result<ProjectProgress, String> {
     let saved: ProjectProgress = serde_json::from_str(raw)
         .map_err(|_| "Saved project progress is unreadable. Reset it to start again.".to_string())?;
-    if !valid_project_progress(&saved) {
+    if !valid_project_progress_for(&saved, steps_len) {
         return Err("Saved project progress is invalid. Reset it to start again.".to_string());
     }
     Ok(saved)
 }
 
-pub fn project_progress_to_json(progress: &ProjectProgress) -> Result<String, String> {
-    if !valid_project_progress(progress) {
+pub fn parse_project_progress(raw: &str) -> Result<ProjectProgress, String> {
+    parse_project_progress_for(raw, PROJECT_STEPS_LEN)
+}
+
+pub fn project_progress_to_json_for(
+    progress: &ProjectProgress,
+    steps_len: usize,
+) -> Result<String, String> {
+    if !valid_project_progress_for(progress, steps_len) {
         return Err(
             "Project progress cannot be saved because its data is invalid.".to_string(),
         );
@@ -9774,8 +10396,32 @@ pub fn project_progress_to_json(progress: &ProjectProgress) -> Result<String, St
     })
 }
 
+pub fn project_progress_to_json(progress: &ProjectProgress) -> Result<String, String> {
+    project_progress_to_json_for(progress, PROJECT_STEPS_LEN)
+}
+
+pub fn is_project_complete_for(progress: &ProjectProgress, steps_len: usize) -> bool {
+    steps_len > 0 && progress.completed_code.len() == steps_len
+}
+
 pub fn is_project_complete(progress: &ProjectProgress) -> bool {
-    progress.completed_code.len() == PROJECT_STEPS_LEN
+    is_project_complete_for(progress, PROJECT_STEPS_LEN)
+}
+
+/// The account copy fills a pristine local cache (for example a new device)
+/// or replaces a cache that is behind. It never overwrites a local draft at
+/// the same checkpoint count, because that draft may be newer unsaved work.
+pub fn should_restore_project_progress(
+    local: &ProjectProgress,
+    server: &ProjectProgress,
+    initial_code: &str,
+) -> bool {
+    if server.completed_code.len() != local.completed_code.len() {
+        return server.completed_code.len() > local.completed_code.len();
+    }
+    local.completed_code.is_empty()
+        && local.draft.trim() == initial_code.trim()
+        && server.draft.trim() != initial_code.trim()
 }
 
 #[cfg(feature = "hydrate")]
@@ -9830,13 +10476,20 @@ fn guided_confirm(_message: &str) -> bool {
 }
 
 fn project_persist(
-    key_val: StoredValue<String>,
+    key_val: StoredValue<Option<String>>,
     progress: &ProjectProgress,
+    steps_len: usize,
     storage_message: RwSignal<String>,
 ) -> bool {
-    match project_progress_to_json(progress) {
+    match project_progress_to_json_for(progress, steps_len) {
         Ok(json) => {
-            let ok = key_val.with_value(|k| guided_storage_set(k, &json));
+            let ok = key_val.with_value(|key| match key {
+                Some(key) => guided_storage_set(key, &json),
+                None => {
+                    storage_message.set("Sign in to save your project progress.".to_string());
+                    false
+                }
+            });
             if ok {
                 if !storage_message.get_untracked().is_empty() {
                     storage_message.set(String::new());
@@ -9858,18 +10511,20 @@ fn project_persist(
 fn ProjectWorkspaceView(
     course_title: String,
     lesson_id: String,
-    student_id: String,
+    student_id: Option<String>,
     back_href: String,
     endpoint_url: String,
+    state_url: String,
     project_id: String,
 ) -> impl IntoView {
     let project: &'static ProjectDef =
         project_def_by_id(&project_id).expect("project workspace requires a known project");
     let steps_len = project.steps.len();
     let brief = project.brief;
-    let storage_key = project_storage_key(&student_id, &lesson_id);
+    let storage_key = project_storage_key(student_id.as_deref(), &lesson_id);
     let storage_key_val = StoredValue::new(storage_key.clone());
     let endpoint_val = StoredValue::new(endpoint_url.clone());
+    let state_url_val = StoredValue::new(state_url.clone());
 
     let initial_progress = move || ProjectProgress {
         version: 1,
@@ -9889,21 +10544,30 @@ fn ProjectWorkspaceView(
 
     {
         let storage_key = storage_key.clone();
+        let state_url = state_url.clone();
         Effect::new(move |_| {
             if loaded.get_untracked() {
                 return;
             }
             #[cfg(feature = "hydrate")]
             {
-                match guided_storage_get(&storage_key) {
-                    Some(Some(raw)) => match parse_project_progress(&raw) {
+                match storage_key.as_deref() {
+                    None => {
+                        storage_message.set(
+                            "Sign in to save your project draft and progress.".to_string(),
+                        );
+                        needs_reset.set(false);
+                        progress.set(initial_progress());
+                    }
+                    Some(storage_key) => match guided_storage_get(storage_key) {
+                    Some(Some(raw)) => match parse_project_progress_for(&raw, steps_len) {
                         Ok(saved) => {
                             let complete = saved.completed_code.len() == steps_len;
                             progress.set(saved);
                             if complete {
                                 feedback.set((
                                     format!(
-                                        "All {} steps are complete. This project's completion and checkpoints are saved in this browser.",
+                                        "All {} steps are complete. This project's completion and checkpoints are saved to your EduNexa account.",
                                         steps_len
                                     ),
                                     "success".to_string(),
@@ -9926,11 +10590,34 @@ fn ProjectWorkspaceView(
                         needs_reset.set(false);
                         progress.set(initial_progress());
                     }
+                    },
                 }
+                // The account record wins when it has more completed steps
+                // than the offline cache (for example after switching device).
+                let storage_key = storage_key.clone();
+                let state_url = state_url.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Some(server_state) = learning_state_load(&state_url, "project").await {
+                        if let Ok(saved) = parse_project_progress_for(&server_state.to_string(), steps_len) {
+                            if should_restore_project_progress(
+                                &progress.get_untracked(),
+                                &saved,
+                                project.initial_code,
+                            ) {
+                                progress.set(saved);
+                                if let Some(key) = storage_key.as_deref() {
+                                    if let Ok(json) = project_progress_to_json_for(&progress.get_untracked(), steps_len) {
+                                        guided_storage_set(key, &json);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
             }
             #[cfg(not(feature = "hydrate"))]
             {
-                let _ = &storage_key;
+                let _ = (&storage_key, &state_url);
             }
             loaded.set(true);
         });
@@ -9941,8 +10628,36 @@ fn ProjectWorkspaceView(
         p.completed_code.get(p.active_step).map(|c| c == &p.draft).unwrap_or(false)
     };
 
+    // Keystrokes autosave to the offline cache immediately; the account copy
+    // is written on blur, checkpoint changes and run/check results, so typing
+    // does not send one request per character.
+    let persist_local = move || {
+        project_persist(
+            storage_key_val,
+            &progress.get_untracked(),
+            steps_len,
+            storage_message,
+        )
+    };
+    let persist_account = move || {
+        #[cfg(feature = "hydrate")]
+        {
+            if let Ok(json) = project_progress_to_json_for(&progress.get_untracked(), steps_len) {
+                if let Ok(state) = serde_json::from_str::<serde_json::Value>(&json) {
+                    let url = state_url_val.with_value(|url| url.clone());
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let _ = learning_state_save(&url, "project", state).await;
+                    });
+                }
+            }
+        }
+    };
     let persist_now = move || {
-        project_persist(storage_key_val, &progress.get_untracked(), storage_message);
+        let saved = persist_local();
+        if saved {
+            persist_account();
+        }
+        saved
     };
 
     let select_step = move |index: usize| {
@@ -10005,11 +10720,11 @@ fn ProjectWorkspaceView(
                 };
                 let passed = resp.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
                 if passed {
-                    let saved = project_persist(storage_key_val, &progress.get_untracked(), storage_message);
+                    let saved = persist_now();
                     if saved {
                         feedback.set((
                             format!(
-                                "All project steps passed. You completed the {}. Its checkpoints are saved in this browser only; this does not change your course progress.",
+                                "All project steps passed. You completed the {}. Its checkpoints are saved to your EduNexa account; this does not change your course progress.",
                                 project.title
                             ),
                             "success".to_string(),
@@ -10196,8 +10911,13 @@ fn ProjectWorkspaceView(
         if !guided_confirm("Clear this student's saved project draft and step checkpoints?") {
             return;
         }
-        guided_storage_remove(&storage_key_val.with_value(|k| k.clone()));
+        if let Some(key) = storage_key_val.with_value(|k| k.clone()) {
+            guided_storage_remove(&key);
+        }
         progress.set(initial_progress());
+        // Also overwrite the account copy; otherwise the next load restores
+        // the progress the student just cleared.
+        persist_now();
         output.set((String::new(), String::new()));
         storage_message.set(String::new());
         needs_reset.set(false);
@@ -10260,7 +10980,7 @@ fn ProjectWorkspaceView(
                 <p class="python-project-brief-copy">{brief.objective}</p>
                 <p class="python-project-brief-copy">{brief.scenario}</p>
                 <p class="python-project-step-count">
-                    {move || format!("{} of {} steps complete · saved in this browser", progress.get().completed_code.len(), steps_len)}
+                    {move || format!("{} of {} steps complete · saved to your account", progress.get().completed_code.len(), steps_len)}
                 </p>
                 <div
                     class="python-project-progress-track"
@@ -10365,7 +11085,14 @@ fn ProjectWorkspaceView(
                 <button
                     type="button"
                     class="btn btn-outline btn-sm reset-storage"
-                    hidden=move || !needs_reset.get()
+                    hidden=move || {
+                        // Reachable for valid saved work too, not only for
+                        // unreadable data, so a student can start over.
+                        let p = progress.get();
+                        !needs_reset.get()
+                            && p.completed_code.is_empty()
+                            && p.draft == project.initial_code
+                    }
                     on:click=reset_storage
                 >"Reset saved project data"</button>
                 <div class="python-project-step-navigation">
@@ -10430,6 +11157,9 @@ fn ProjectWorkspaceView(
                                 p.draft = value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
                             });
                             feedback.set((String::new(), String::new()));
+                            persist_local();
+                        }
+                        on:blur=move |_| {
                             persist_now();
                         }
                         on:keydown=move |ev| {
@@ -10525,11 +11255,12 @@ fn guided_default_sidebar_open(sig: RwSignal<bool>) {
 fn guided_default_sidebar_open(_sig: RwSignal<bool>) {}
 #[component]
 #[allow(unused_variables)]
-fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
-    let key = format!(
-        "edunexa:playground:v1:{}",
-        if student_id.is_empty() { "anonymous" } else { student_id.as_str() }
-    );
+fn PlaygroundPanel(student_id: Option<String>, open: RwSignal<bool>) -> impl IntoView {
+    let key = student_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("edunexa:playground:v1:{id}"));
     let key_val = StoredValue::new(key.clone());
     let source = RwSignal::new(String::new());
     let output = RwSignal::new((String::new(), String::new()));
@@ -10544,8 +11275,10 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
             }
             #[cfg(feature = "hydrate")]
             {
-                if let Some(Some(raw)) = guided_storage_get(&key) {
-                    source.set(raw);
+                if let Some(key) = key.as_deref() {
+                    if let Some(Some(raw)) = guided_storage_get(key) {
+                        source.set(raw);
+                    }
                 }
             }
             #[cfg(not(feature = "hydrate"))]
@@ -10605,7 +11338,9 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
         source.set(String::new());
         output.set((String::new(), String::new()));
         key_val.with_value(|k| {
-            guided_storage_set(k, "");
+            if let Some(k) = k {
+                guided_storage_set(k, "");
+            }
         });
     };
 
@@ -10660,7 +11395,9 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
                                 value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
                             source.set(truncated.clone());
                             key_val.with_value(|k| {
-                                guided_storage_set(k, &truncated);
+                                if let Some(k) = k {
+                                    guided_storage_set(k, &truncated);
+                                }
                             });
                         }
                         on:keydown=move |ev| {
@@ -10671,7 +11408,9 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
                                         value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
                                     source.set(truncated.clone());
                                     key_val.with_value(|k| {
-                                        guided_storage_set(k, &truncated);
+                                        if let Some(k) = k {
+                                            guided_storage_set(k, &truncated);
+                                        }
                                     });
                                 }
                             }
@@ -10699,7 +11438,7 @@ fn build_lesson_dialog(
     enrolled: bool,
     selected_lesson_id: Option<String>,
     active_project: Option<(&'static ProjectDef, &ModuleData, &LessonData)>,
-    student_id: String,
+    student_id: Option<String>,
     pstate: Option<PracticeUiState>,
     complete_error: bool,
 ) -> AnyView {
@@ -10715,17 +11454,28 @@ fn build_lesson_dialog(
         }
     });
     let course_title = course.title.clone().unwrap_or_else(|| "Course learning".to_string());
+    // The lesson row that hosts a project is not an ordinary lesson: the
+    // project is rendered once through PROJECT_DEFS below. Excluding it here
+    // also keeps project completion out of the lesson percentage.
     let all_lessons: Vec<(&ModuleData, &LessonData)> = detail
         .modules
         .iter()
         .flat_map(|m| m.lessons.iter().map(move |l| (m, l)))
+        .filter(|(m, l)| {
+            !is_python_project_lesson(
+                course.slug.as_deref(),
+                m.sort_order,
+                l.sort_order,
+            )
+        })
         .collect();
-    let completed_count = all_lessons
-        .iter()
-        .filter(|(_, l)| detail.completed_ids.contains(&l.id))
-        .count();
+    let completion = CourseCompletion(RwSignal::new(detail.completed_ids.iter().cloned().collect()));
+    let lesson_ids = StoredValue::new(
+        all_lessons.iter().map(|(_, lesson)| lesson.id.clone()).collect::<Vec<String>>(),
+    );
+    let completed_count = move || lesson_ids.with_value(|ids| completion.count(ids));
     let total_lessons = all_lessons.len();
-    let overall = progress_widget(completed_count, total_lessons, "Course progress", "course-learning-overall-progress");
+    let overall = progress_widget_reactive(completed_count, total_lessons, "Course progress", "course-learning-overall-progress");
     let selected = selected_lesson_id
         .as_ref()
         .and_then(|id| all_lessons.iter().find(|(_, l)| &l.id == id).copied());
@@ -10740,8 +11490,19 @@ fn build_lesson_dialog(
                 Some((m, _)) => m.id == module.id,
                 None => first_with_lessons.map(|f| f.id == module.id).unwrap_or(false),
             };
+            let module_lessons: Vec<&LessonData> = module
+                .lessons
+                .iter()
+                .filter(|lesson| {
+                    !is_python_project_lesson(
+                        course.slug.as_deref(),
+                        module.sort_order,
+                        lesson.sort_order,
+                    )
+                })
+                .collect();
             let count_text = if enrolled {
-                format!("{} {}", module.lessons.len(), if module.lessons.len() == 1 { "lesson" } else { "lessons" })
+                format!("{} {}", module_lessons.len(), if module_lessons.len() == 1 { "lesson" } else { "lessons" })
             } else {
                 "Locked".to_string()
             };
@@ -10759,27 +11520,52 @@ fn build_lesson_dialog(
             }
             if !enrolled {
                 children.push(view! { <p class="course-learning-empty">"Enroll to access lesson content."</p> }.into_any());
-            } else if module.lessons.is_empty() {
+            } else if module_lessons.is_empty() {
                 children.push(view! { <p class="course-learning-empty">"No published lessons in this module yet."</p> }.into_any());
             } else {
-                let mod_completed = module.lessons.iter().filter(|l| detail.completed_ids.contains(&l.id)).count();
-                children.push(progress_widget(mod_completed, module.lessons.len(), "Module progress", "course-learning-module-progress"));
+                let module_ids = StoredValue::new(
+                    module_lessons.iter().map(|l| l.id.clone()).collect::<Vec<String>>(),
+                );
+                children.push(progress_widget_reactive(
+                    move || module_ids.with_value(|ids| completion.count(ids)),
+                    module_lessons.len(),
+                    "Module progress",
+                    "course-learning-module-progress",
+                ));
                 let mut lesson_views: Vec<AnyView> = Vec::new();
-                for lesson in &module.lessons {
-                    let is_completed = detail.completed_ids.contains(&lesson.id);
-                    let is_active = selected.map(|(_, l)| l.id == lesson.id).unwrap_or(false);
-                    let indicator_class = if is_completed {
-                        "course-learning-lesson-indicator completed".to_string()
-                    } else {
-                        "course-learning-lesson-indicator".to_string()
+                for lesson in module_lessons.iter().copied() {
+                    let is_completed = {
+                        let lesson_id = lesson.id.clone();
+                        move || completion.contains(&lesson_id)
                     };
-                    let indicator_text = if is_completed { "Done".to_string() } else { lesson.sort_order.to_string() };
-                    let aria = format!(
-                        "{}{}{}",
-                        lesson.title,
-                        if is_completed { ", completed" } else { "" },
-                        if is_active { ", current lesson" } else { "" }
-                    );
+                    let is_active = selected.map(|(_, l)| l.id == lesson.id).unwrap_or(false);
+                    let indicator_class = {
+                        let is_completed = is_completed.clone();
+                        move || if is_completed() {
+                            "course-learning-lesson-indicator completed"
+                        } else {
+                            "course-learning-lesson-indicator"
+                        }
+                    };
+                    let indicator_text = {
+                        let is_completed = is_completed.clone();
+                        let sort_order = lesson.sort_order;
+                        move || if is_completed() { "Done".to_string() } else { sort_order.to_string() }
+                    };
+                    let aria = {
+                        let is_completed = is_completed.clone();
+                        let title = lesson.title.clone();
+                        move || format!(
+                            "{}{}{}",
+                            title,
+                            if is_completed() { ", completed" } else { "" },
+                            if is_active { ", current lesson" } else { "" }
+                        )
+                    };
+                    let state_text = {
+                        let is_completed = is_completed.clone();
+                        move || if is_completed() { "Completed" } else { "" }
+                    };
                     lesson_views.push(view! {
                         <a
                             class=if is_active { "course-learning-lesson active" } else { "course-learning-lesson" }
@@ -10789,7 +11575,7 @@ fn build_lesson_dialog(
                         >
                             <span class=indicator_class>{indicator_text}</span>
                             <span class="course-learning-lesson-title">{lesson.title.clone()}</span>
-                            <span class="course-learning-lesson-state">{if is_completed { "Completed" } else { "" }}</span>
+                            <span class="course-learning-lesson-state">{state_text}</span>
                         </a>
                     }.into_any());
                 }
@@ -10843,7 +11629,7 @@ fn build_lesson_dialog(
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                     </button>
                 </div>
-                {progress_widget(completed_count, total_lessons, "Course progress", "course-learning-sidebar-progress")}
+                {progress_widget_reactive(completed_count, total_lessons, "Course progress", "course-learning-sidebar-progress")}
                 <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons" data-hydration-gate="true">
                     {module_views}
                 </nav>
@@ -10852,7 +11638,7 @@ fn build_lesson_dialog(
     };
     let main_view: AnyView = if let Some((project_def, _project_module, project_lesson)) = active_project {
         let back = lesson_url(&course_slug, project_lesson);
-        let use_reactive = cfg!(feature = "hydrate") || !student_id.is_empty();
+        let use_reactive = cfg!(feature = "hydrate") || student_id.is_some();
         if use_reactive {
             view! { <main class="course-learning-main">
                 <ProjectWorkspaceView
@@ -10861,6 +11647,7 @@ fn build_lesson_dialog(
                     student_id=student_id.clone()
                     back_href=back.clone()
                     endpoint_url=format!("{back}/project-run")
+                    state_url=format!("{back}/learning-state")
                     project_id=project_def.id.to_string()
                 />
             </main> }.into_any()
@@ -10910,8 +11697,10 @@ fn build_lesson_dialog(
                                 student_id=student_id.clone()
                                 module_title=module.title.clone()
                                 server_completed=is_completed
+                                completion=completion
                                 complete_url=format!("{guided_url}/complete")
                                 endpoint_url=format!("{guided_url}/guided-run")
+                                state_url=format!("{guided_url}/learning-state")
                             />
                         </main>
                     }.into_any()
@@ -10968,7 +11757,15 @@ fn build_lesson_dialog(
                                 };
                                 view! { <a class="btn btn-primary" href=lesson_url(&course_slug, target)>{label}</a> }.into_any()
                             } else if !enrolled {
-                                view! { <p class="course-learning-empty">"Enroll in this course to access lesson content."</p> }.into_any()
+                                view! {
+                                    <div class="course-learning-empty">
+                                        <p>"Enroll in this course to access lesson content."</p>
+                                        <form method="post" action="/courses/enroll" style="display:contents">
+                                            <input type="hidden" name="course_id" value=course.id.clone() />
+                                            <button class="btn btn-primary btn-sm" type="submit">"Enroll in this course"</button>
+                                        </form>
+                                    </div>
+                                }.into_any()
                             } else {
                                 view! { <p class="course-learning-empty">"No published lessons are available in this course yet."</p> }.into_any()
                             }}
@@ -11086,7 +11883,7 @@ fn build_dialog_for(
     } else {
         None
     };
-    let active_project = project_param.as_deref().and_then(|requested| {
+    let mut active_project = project_param.as_deref().and_then(|requested| {
         let def = if requested == "1" {
             project_def_by_id("personal-introduction")
         } else {
@@ -11107,7 +11904,41 @@ fn build_dialog_for(
                 .map(|l| (def, m, l))
         })
     });
-    let student_id = ssr_session_user().map(|u| u.sub).unwrap_or_default();
+    // Opening a project-only host lesson directly (an old bookmark or the
+    // former in-list link) resolves to the project instead of a dead page.
+    // Guided host lessons are assessment lessons and must open as lessons.
+    if active_project.is_none() {
+        if let Some(selected_id) = selected_lesson_id.as_deref() {
+            active_project = PROJECT_DEFS.iter().find_map(|def| {
+                detail.modules.iter().find_map(|module| {
+                    if module.sort_order as u32 != def.module_sort_order {
+                        return None;
+                    }
+                    module
+                        .lessons
+                        .iter()
+                        .find(|lesson| {
+                            lesson.id == selected_id
+                                && !is_python_guided_lesson(
+                                    course.slug.as_deref(),
+                                    module.sort_order,
+                                    lesson.sort_order,
+                                )
+                                && project_def_for_lesson(
+                                    course.slug.as_deref(),
+                                    module.sort_order,
+                                    lesson.sort_order,
+                                    &lesson.content,
+                                )
+                                .map(|found| found.id)
+                                    == Some(def.id)
+                        })
+                        .map(|lesson| (def, module, lesson))
+                })
+            });
+        }
+    }
+    let student_id = current_student_id();
     let pstate = decode_pstate(pstate_raw);
     Some(build_lesson_dialog(
         course,

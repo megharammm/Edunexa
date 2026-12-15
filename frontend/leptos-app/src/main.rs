@@ -19,6 +19,28 @@ fn slugify_main(value: &str) -> String {
     out
 }
 
+/// Old lesson slugs map to the current lessons so bookmarks and shared
+/// links keep working. New slugs return None and load normally.
+#[cfg(feature = "ssr")]
+fn legacy_lesson_redirect(slug: &str) -> Option<&'static str> {
+    match slug {
+        // Module 2/3 assessment lessons were renamed when projects moved to
+        // their own cards. Ids, order and completion records are unchanged.
+        "module-2-assessment-and-project" => Some("module-2-assessment"),
+        "assessment-and-study-progress-tracker" => Some("module-3-assessment"),
+        "what-is-programming" => Some("understanding-programming-and-algorithms"),
+        "introduction-to-python" | "real-world-applications-of-python" | "understanding-programming-languages" => {
+            Some("introduction-to-python-and-its-applications")
+        }
+        "installing-python" | "setting-up-vs-code" | "writing-your-first-python-program" => {
+            Some("installing-and-running-python")
+        }
+        "understanding-print" | "comments-in-python" => Some("print-comments-and-clean-output"),
+        "python-syntax-and-indentation" => Some("indentation-decisions-and-errors"),
+        _ => None,
+    }
+}
+
 #[cfg(feature = "ssr")]
 fn json_response(
     status: axum::http::StatusCode,
@@ -29,6 +51,21 @@ fn json_response(
         .header(axum::http::header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(value.to_string()))
         .expect("json response")
+}
+
+/// Every cookie name that can hold the Supabase session: the unchunked
+/// base cookie plus each chunk (".0", ".1", ...). Supabase splits large
+/// session cookies, so clearing only the base name leaves the session alive.
+#[cfg(feature = "ssr")]
+fn auth_cookie_names(cookie_header: &str) -> Vec<String> {
+    let mut names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for part in cookie_header.split(';') {
+        let name = part.trim().split('=').next().unwrap_or("");
+        if name.ends_with("-auth-token") || name.contains("-auth-token.") {
+            names.insert(name.to_string());
+        }
+    }
+    names.into_iter().collect()
 }
 
 #[cfg(feature = "ssr")]
@@ -212,7 +249,12 @@ mod guided_lesson {
                     .and_then(Value::as_i64)
                     .and_then(|value| u32::try_from(value).ok())
                     .ok_or(GuidedLessonError::NotFound)?;
-                if edunexa::app::guided_lesson_in_module(module_sort, sort_order).is_none() {
+                // A project host may not be a guided lesson (Module 1's
+                // project sits on lesson 10). The project-run endpoint needs
+                // to resolve it; guided-run validates the kind again later.
+                if edunexa::app::guided_lesson_in_module(module_sort, sort_order).is_none()
+                    && edunexa::app::project_def_by_module_lesson(module_sort, sort_order).is_none()
+                {
                     return Err(GuidedLessonError::NotFound);
                 }
                 return Ok((module_sort, sort_order));
@@ -454,7 +496,8 @@ mod guided_lesson {
                         "passed": false,
                         "failed_step": failed_step,
                         "feedback": format!(
-                            "All seven project steps need a saved checkpoint before the project can be completed. This request had {} checkpoint(s).",
+                            "All {} project steps need a saved checkpoint before the project can be completed. This request had {} checkpoint(s).",
+                            project.steps.len(),
                             completed.len()
                         ),
                     }),
@@ -660,6 +703,44 @@ mod guided_lesson {
         }
 
         #[test]
+        fn resolves_project_host_lesson_that_is_not_guided() {
+            let modules = json!([{
+                "sort_order": 1,
+                "lessons": [{
+                    "id": "project-lesson",
+                    "title": "Module 1 Project: Personal Introduction Generator",
+                    "sort_order": 10,
+                    "is_published": true
+                }]
+            }]);
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "module-1-project-personal-introduction-generator",
+                fake_fetch(course_payload(), enrollment_payload("active"), modules),
+            ));
+            assert_eq!(result, Ok((1, 10)));
+        }
+
+        #[test]
+        fn rejects_lesson_that_is_neither_guided_nor_project() {
+            let modules = json!([{
+                "sort_order": 1,
+                "lessons": [{
+                    "id": "draft-lesson",
+                    "title": "Unrelated Draft Lesson",
+                    "sort_order": 9,
+                    "is_published": true
+                }]
+            }]);
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "unrelated-draft-lesson",
+                fake_fetch(course_payload(), enrollment_payload("active"), modules),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
+        }
+
+        #[test]
         fn resolves_lesson_for_completed_enrollment() {
             let result = run(resolve_with(
                 "python-programming-basic",
@@ -827,6 +908,50 @@ mod guided_lesson {
         }
 
         #[test]
+        fn legacy_lesson_urls_redirect_to_current_lessons() {
+            assert_eq!(
+                crate::legacy_lesson_redirect("what-is-programming"),
+                Some("understanding-programming-and-algorithms")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("real-world-applications-of-python"),
+                Some("introduction-to-python-and-its-applications")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("comments-in-python"),
+                Some("print-comments-and-clean-output")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("module-2-assessment-and-project"),
+                Some("module-2-assessment")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("assessment-and-study-progress-tracker"),
+                Some("module-3-assessment")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("putting-it-all-together"),
+                None
+            );
+        }
+
+        #[test]
+        fn logout_clears_every_chunked_auth_cookie() {
+            let header = "theme=dark; sb-yloagrmcpgpaxeohinzh-auth-token.0=abc; sb-yloagrmcpgpaxeohinzh-auth-token.1=def; sb-yloagrmcpgpaxeohinzh-auth-loggedout=1";
+            let names = crate::auth_cookie_names(header);
+            assert_eq!(
+                names,
+                vec![
+                    "sb-yloagrmcpgpaxeohinzh-auth-token.0".to_string(),
+                    "sb-yloagrmcpgpaxeohinzh-auth-token.1".to_string(),
+                ]
+            );
+            let single = crate::auth_cookie_names("sb-yloagrmcpgpaxeohinzh-auth-token=xyz");
+            assert_eq!(single, vec!["sb-yloagrmcpgpaxeohinzh-auth-token".to_string()]);
+            assert!(crate::auth_cookie_names("theme=dark").is_empty());
+        }
+
+        #[test]
         fn guided_endpoint_requires_a_session() {
             let response = run(guided_run_with_session(
                 post("{}"),
@@ -939,7 +1064,7 @@ mod guided_lesson {
             let body = run(response_json(response));
             assert_eq!(body["passed"], Value::Bool(false));
             let feedback = body["feedback"].as_str().unwrap_or_default();
-            assert!(feedback.contains("seven"), "{feedback}");
+            assert!(feedback.contains("7 project steps"), "{feedback}");
             assert_eq!(body["failed_step"], Value::from(1));
         }
 
@@ -1094,12 +1219,20 @@ async fn main() {
     ) -> axum::response::Response {
         use axum::response::IntoResponse;
         let headers_clone = req.headers().clone();
+        let cookie_header = headers_clone
+            .get(axum::http::header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         let body_bytes = axum::body::to_bytes(req.into_body(), 65536).await.unwrap_or_default();
         let logout_form = parse_form(&String::from_utf8_lossy(&body_bytes));
         let scope_global = logout_form.get("scope").map(|v| v == "global").unwrap_or(false);
-        let mut clear_cookie = "sb-yloagrmcpgpaxeohinzh-auth-token=; path=/; max-age=0; SameSite=Lax".to_string();
+        let mut clear_cookies = auth_cookie_names(&cookie_header);
+        clear_cookies.push("sb-yloagrmcpgpaxeohinzh-auth-token".to_string());
         if let Some((token, _sub, cookie_name)) = session_from_headers(&headers_clone) {
-            clear_cookie = format!("{cookie_name}=; path=/; max-age=0; SameSite=Lax");
+            if !clear_cookies.contains(&cookie_name) {
+                clear_cookies.push(cookie_name);
+            }
             let logout_url = if scope_global {
                 format!("{SUPABASE_URL}/auth/v1/logout?scope=global")
             } else {
@@ -1115,9 +1248,16 @@ async fn main() {
         let mut response = axum::response::Response::builder()
             .status(axum::http::StatusCode::SEE_OTHER)
             .header(axum::http::header::LOCATION, "/login")
-            .header(axum::http::header::SET_COOKIE, &clear_cookie)
             .body(axum::body::Body::empty())
             .expect("valid logout response");
+        for name in clear_cookies {
+            let cookie = format!("{name}=; path=/; max-age=0; SameSite=Lax");
+            if let Ok(value) = cookie.parse() {
+                response
+                    .headers_mut()
+                    .append(axum::http::header::SET_COOKIE, value);
+            }
+        }
         response.headers_mut().append(
             axum::http::header::SET_COOKIE,
             "sb-yloagrmcpgpaxeohinzh-auth-loggedout=1; path=/; max-age=1800; SameSite=Lax"
@@ -1227,6 +1367,9 @@ async fn main() {
             };
             if let Some(lessons) = module.get("lessons").and_then(|v| v.as_array()) {
                 for lesson in lessons {
+                    if lesson.get("is_published").and_then(|v| v.as_bool()) != Some(true) {
+                        continue;
+                    }
                     let title = lesson.get("title").and_then(|v| v.as_str()).unwrap_or("");
                     if slugify_main(title) == lesson_slug {
                         let lesson_id = lesson.get("id")?.as_str()?.to_string();
@@ -1270,7 +1413,13 @@ async fn main() {
             .get(axum::http::header::ACCEPT)
             .and_then(|v| v.to_str().ok())
             .map(|v| v.contains("application/json"))
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || req
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.contains("application/json"))
+                .unwrap_or(false);
         let lesson_url = format!("/courses/{course_slug}/{lesson_slug}");
         let Some((token, sub, _)) = session_from_headers(req.headers()) else {
             return redirect_to("/login");
@@ -1318,6 +1467,131 @@ async fn main() {
                     redirect_to(&format!("{lesson_url}?complete_error=1"))
                 }
             }
+        }
+    }
+
+    /// Account-scoped learning state (project drafts/checkpoints and guided
+    /// step state). The browser's localStorage is only an offline cache.
+    /// All Supabase calls use the student's own JWT, so RLS still decides access;
+    /// this handler never uses a service-role key.
+    async fn learning_state_handler(
+        req: axum::http::Request<axum::body::Body>,
+        course_slug: &str,
+        lesson_slug: &str,
+    ) -> axum::response::Response {
+        let unauthorized = serde_json::json!({
+            "ok": false,
+            "error": "Sign in to save your learning progress."
+        });
+        let Some((token, sub, _)) = session_from_headers(req.headers()) else {
+            return json_response(axum::http::StatusCode::UNAUTHORIZED, &unauthorized);
+        };
+        let Some((_course_id, lesson_id, _module_sort, _lesson_sort)) =
+            resolve_lesson(&token, course_slug, lesson_slug).await
+        else {
+            return json_response(
+                axum::http::StatusCode::NOT_FOUND,
+                &serde_json::json!({ "ok": false, "error": "Lesson not found." }),
+            );
+        };
+        let bytes = axum::body::to_bytes(req.into_body(), 400_000)
+            .await
+            .unwrap_or_default();
+        let payload: serde_json::Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) => {
+                return json_response(
+                    axum::http::StatusCode::BAD_REQUEST,
+                    &serde_json::json!({ "ok": false, "error": "Invalid request." }),
+                )
+            }
+        };
+        let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        if !matches!(kind, "guided" | "project") {
+            return json_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "ok": false, "error": "Unknown learning state kind." }),
+            );
+        }
+        let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("load");
+        let client = reqwest::Client::new();
+        if action == "load" {
+            let url = format!(
+                "{SUPABASE_URL}/rest/v1/learning_state?select=state&student_id=eq.{sub}&lesson_id=eq.{lesson_id}&kind=eq.{kind}"
+            );
+            let result = client
+                .get(url)
+                .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                .bearer_auth(&token)
+                .send()
+                .await;
+            return match result {
+                Ok(resp) if resp.status().is_success() => {
+                    let rows: serde_json::Value =
+                        resp.json().await.unwrap_or_else(|_| serde_json::json!([]));
+                    let state = rows
+                        .get(0)
+                        .and_then(|row| row.get("state"))
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null);
+                    json_response(
+                        axum::http::StatusCode::OK,
+                        &serde_json::json!({ "ok": true, "state": state }),
+                    )
+                }
+                _ => json_response(
+                    axum::http::StatusCode::BAD_GATEWAY,
+                    &serde_json::json!({ "ok": false, "error": "Could not load saved progress." }),
+                ),
+            };
+        }
+        if action != "save" {
+            return json_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "ok": false, "error": "Unknown learning state action." }),
+            );
+        }
+        let state = payload
+            .get("state")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        if !state.is_object() {
+            return json_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "ok": false, "error": "Learning state must be an object." }),
+            );
+        }
+        if state.to_string().len() > 200_000 {
+            return json_response(
+                axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                &serde_json::json!({ "ok": false, "error": "Learning state is too large." }),
+            );
+        }
+        let result = client
+            .post(format!(
+                "{SUPABASE_URL}/rest/v1/learning_state?on_conflict=student_id,lesson_id,kind"
+            ))
+            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .bearer_auth(&token)
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&serde_json::json!({
+                "student_id": sub,
+                "lesson_id": lesson_id,
+                "kind": kind,
+                "state": state,
+                "updated_at": iso_now(),
+            }))
+            .send()
+            .await;
+        match result {
+            Ok(resp) if resp.status().is_success() => json_response(
+                axum::http::StatusCode::OK,
+                &serde_json::json!({ "ok": true }),
+            ),
+            _ => json_response(
+                axum::http::StatusCode::BAD_GATEWAY,
+                &serde_json::json!({ "ok": false, "error": "Could not save progress." }),
+            ),
         }
     }
 
@@ -2677,6 +2951,19 @@ async fn main() {
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("no-cache"),
             );
+        } else if response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.starts_with("text/html"))
+            .unwrap_or(false)
+        {
+            // Pages are rendered per student and per database state. Reusing a
+            // cached document could show a previous outline or curriculum.
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
         }
         response.into_response()
     }
@@ -2701,6 +2988,11 @@ async fn main() {
                 if matches!(rest.len(), 1 | 2) && rest.iter().all(|s| is_slug(s)) =>
             {
                 Some(format!("/courses/{}", rest.join("/")))
+            }
+            ["courses", "python-programming-basic", slug] => {
+                legacy_lesson_redirect(slug).map(|target| {
+                    format!("/courses/python-programming-basic/{target}")
+                })
             }
             _ => None,
         };
@@ -2771,6 +3063,9 @@ async fn main() {
                 }
                 ["courses", c, l, "project-run"] => {
                     return project_run_handler(req, c, l).await;
+                }
+                ["courses", c, l, "learning-state"] => {
+                    return learning_state_handler(req, c, l).await;
                 }
                 ["playground", "run"] => {
                     return playground_run_handler(req).await;

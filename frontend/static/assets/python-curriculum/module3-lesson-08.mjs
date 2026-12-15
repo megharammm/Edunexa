@@ -3,7 +3,7 @@ import { choice, code, debug, read, summary } from "./helpers.mjs";
 export const lesson = {
   moduleSortOrder: 3,
   sortOrder: 8,
-  title: "Assessment and Study Progress Tracker",
+  title: "Module 3 Assessment",
   minutes: 34,
   objectives: [
     "Combine functions, lists and dictionaries in one program without mixing up their roles.",

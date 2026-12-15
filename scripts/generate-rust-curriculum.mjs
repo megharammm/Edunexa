@@ -138,9 +138,9 @@ const beginnerLessons = [
 const allSteps = beginnerLessons.flatMap((l) => l.steps);
 const guidedSteps = allSteps.filter((s) => s.kind !== "summary");
 const moduleOneSteps = PYTHON_MODULE_ONE_LESSONS.flatMap((l) => l.steps);
-if (PYTHON_MODULE_ONE_LESSONS.length !== 10) throw new Error("expected 10 Module 1 lessons");
-if (moduleOneSteps.length !== 115) {
-  throw new Error("expected 115 Module 1 steps, got " + moduleOneSteps.length);
+if (PYTHON_MODULE_ONE_LESSONS.length !== 7) throw new Error("expected 7 Module 1 lessons");
+if (moduleOneSteps.length !== 84) {
+  throw new Error("expected 84 Module 1 steps, got " + moduleOneSteps.length);
 }
 for (const [name, lessons, expectedLessons, expectedSteps] of [
   ["Module 2", PYTHON_MODULE_TWO_LESSONS, 5, 48],
