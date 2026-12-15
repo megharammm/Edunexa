@@ -14905,7 +14905,8 @@ fn CompetitionsPage() -> impl IntoView {
             <Sidebar active="competitions" />
             <div class="main">
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/competitions" search_value=q.clone() />
-                <main class="content">
+                <main class="content competition-content">
+                    <div class="competition-toolbar">
                     <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
                         {["all", "live", "upcoming", "past"].iter().map(|f| {
                             let label = match *f {
@@ -14931,19 +14932,21 @@ fn CompetitionsPage() -> impl IntoView {
                             }.into_any()
                         }).collect::<Vec<_>>()}
                     </div>
-                    <form class="field" method="get" action="/competitions">
+                    <form class="competition-controls" method="get" action="/competitions">
                         <input type="hidden" name="tab" value=tab.clone() />
                         <div class="topbar-tools">
                             <div class="control comp-search">
                                 <input id="compSearch" name="q" type="search" placeholder="Search competitions..." aria-label="Search competitions" value=q.clone() />
                             </div>
                             <select id="compSort" class="select" name="sort" aria-label="Sort competitions">
-                                <option value="default" selected=sort == "default">"Sort: Recent"</option>
+                                <option value="default" selected=sort == "default">"Sort: Upcoming first"</option>
+                                <option value="newest" selected=sort == "newest">"Recently added"</option>
                                 <option value="points" selected=sort == "points">"Points available"</option>
                                 <option value="participants" selected=sort == "participants">"Participants"</option>
                             </select>
                         </div>
                     </form>
+                    </div>
                     
                     <Suspense fallback=|| view! {
                         <p class="empty-state" id="compLoading" role="status">"Loading competitions..."</p>
@@ -14970,8 +14973,11 @@ fn CompetitionsPage() -> impl IntoView {
                                 match data_opt {
                                     None => view! {
                                         <p class="empty-state" id="compLoading" role="status">"Competitions could not be loaded."</p>
-                                        <h2 class="sr-only">"Competitions"</h2>
-                                        <div class="comp-grid" id="compGrid"></div>
+                                        <section class="competition-error" role="alert">
+                                            <p class="eyebrow">"COMPETITION HUB"</p>
+                                            <h2>"We couldn’t load competitions"</h2>
+                                            <p class="body-sm">"Competition data is temporarily unavailable. Please refresh to try again."</p>
+                                        </section>
                                         <p class="empty-state" id="compEmpty" hidden=true>"No competitions match your filters."</p>
                                         <section class="panel board-panel">
                                             <div class="panel-head">
@@ -14991,22 +14997,37 @@ fn CompetitionsPage() -> impl IntoView {
                                         #[cfg(not(feature = "ssr"))]
                                         let now = 0;
                                         let query_lower = q.trim().to_lowercase();
-                                        let mut visible: Vec<&CompetitionRow> = d
+                                        let mut all_visible: Vec<&CompetitionRow> = d
                                             .competitions
                                             .iter()
                                             .filter(|c| {
-                                                let status_match = tab == "all"
-                                                    || (tab == "past" && c.status == "completed")
-                                                    || c.status == tab;
                                                 let text = format!("{} {}", c.title, c.description.clone().unwrap_or_default()).to_lowercase();
-                                                status_match && (query_lower.is_empty() || text.contains(&query_lower))
+                                                query_lower.is_empty() || text.contains(&query_lower)
                                             })
                                             .collect();
                                         match sort.as_str() {
-                                            "points" => visible.sort_by(|a, b| b.points_available.cmp(&a.points_available)),
-                                            "participants" => visible.sort_by(|a, b| b.registered_count.cmp(&a.registered_count)),
-                                            _ => visible.sort_by_key(|c| epoch_of(&c.start_at)),
+                                            "points" => all_visible.sort_by(|a, b| b.points_available.cmp(&a.points_available)),
+                                            "participants" => all_visible.sort_by(|a, b| b.registered_count.cmp(&a.registered_count)),
+                                            "newest" => all_visible.sort_by_key(|c| std::cmp::Reverse(epoch_of(&c.start_at))),
+                                            _ => all_visible.sort_by_key(|c| {
+                                                let phase = match c.status.as_str() { "live" => 0, "upcoming" => 1, _ => 2 };
+                                                (phase, epoch_of(&c.start_at))
+                                            }),
                                         }
+                                        let visible: Vec<&CompetitionRow> = all_visible.iter().copied().filter(|c| {
+                                            tab == "all" || (tab == "past" && c.status == "completed") || c.status == tab
+                                        }).collect();
+                                        let featured = if tab == "all" {
+                                            visible.iter().find(|c| c.status == "live")
+                                                .or_else(|| visible.iter().find(|c| c.status == "upcoming"))
+                                                .copied()
+                                        } else { None };
+                                        let live: Vec<&CompetitionRow> = visible.iter().copied()
+                                            .filter(|c| c.status == "live" && featured.map(|f| f.id != c.id).unwrap_or(true)).collect();
+                                        let upcoming: Vec<&CompetitionRow> = visible.iter().copied()
+                                            .filter(|c| c.status == "upcoming" && featured.map(|f| f.id != c.id).unwrap_or(true)).collect();
+                                        let past: Vec<&CompetitionRow> = visible.iter().copied()
+                                            .filter(|c| c.status == "completed").collect();
                                         let board: Vec<&LeaderboardRow> = d
                                             .leaderboard
                                             .iter()
@@ -15014,30 +15035,56 @@ fn CompetitionsPage() -> impl IntoView {
                                             .collect();
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
-                                            <h2 class="sr-only">"Competitions"</h2>
-                                            <div class="comp-grid" id="compGrid">
-                                                {visible.iter().map(|comp| {
+                                            <div class="competition-layout">
+                                            <div class="competition-feed">
+                                                <header class="competition-intro">
+                                                    <p class="eyebrow">"THE ARENA"</p>
+                                                    <h2>"Choose your next challenge."</h2>
+                                                    <p class="body-sm">"Take on timed competitions, earn points, and see how you rank."</p>
+                                                </header>
+                                                <div class="competition-stats" aria-label="Competition overview">
+                                                    <div class="competition-stat"><span>"Available challenges"</span><strong>{d.competitions.iter().filter(|c| c.status != "completed").count()}</strong></div>
+                                                    <div class="competition-stat"><span>"Live now"</span><strong class="stat-live">{d.competitions.iter().filter(|c| c.status == "live").count()}</strong></div>
+                                                    <div class="competition-stat"><span>"Your entries"</span><strong>{d.competitions.iter().filter(|c| c.is_registered).count()}</strong></div>
+                                                </div>
+                                                {if let Some(comp) = featured {
                                                     let attempt = d.attempts.iter().find(|a| a.competition_id == comp.id);
-                                                    competition_card(comp, attempt, now).into_any()
-                                                }).collect::<Vec<_>>()}
+                                                    let featured_label = if comp.status == "live" { "LIVE RIGHT NOW" } else { "UP NEXT" };
+                                                    let featured_time = if comp.status == "live" {
+                                                        format!("Ends {}", fmt_datetime_med(comp.end_at.as_deref().unwrap_or("")))
+                                                    } else {
+                                                        format!("Starts {}", fmt_datetime_med(&comp.start_at))
+                                                    };
+                                                    view! {
+                                                        <section class="featured-competition" aria-labelledby="featured-title">
+                                                            <div class="featured-copy">
+                                                                <p class="eyebrow"><span class="featured-pulse"></span>{featured_label}</p>
+                                                                <h2 id="featured-title">{comp.title.clone()}</h2>
+                                                                <p class="featured-description">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
+                                                                <div class="featured-meta"><span>{featured_time}</span><span>{format!("{} points", indian_grouped(comp.points_available))}</span><span>{format!("{} registered", indian_grouped(comp.registered_count))}</span></div>
+                                                                <div class="featured-actions">{competition_action(comp, attempt, now)}</div>
+                                                            </div>
+                                                            <div class="featured-art" aria-hidden="true"><span class="featured-orbit orbit-one"></span><span class="featured-orbit orbit-two"></span><span class="featured-mark">"EN"</span></div>
+                                                        </section>
+                                                    }.into_any()
+                                                } else { view! { <span></span> }.into_any() }}
+                                                {if !live.is_empty() {
+                                                    view! { <section class="competition-section"><div class="section-heading"><div><p class="eyebrow">"HAPPENING NOW"</p><h2>"Live competitions"</h2></div><span class="section-count">{live.len()}</span></div><div class="comp-grid">{live.iter().map(|c| competition_card(c, d.attempts.iter().find(|a| a.competition_id == c.id), now)).collect::<Vec<_>>()}</div></section> }.into_any()
+                                                } else { view! { <span></span> }.into_any() }}
+                                                {if !upcoming.is_empty() {
+                                                    view! { <section class="competition-section"><div class="section-heading"><div><p class="eyebrow">"PLAN AHEAD"</p><h2>"Upcoming competitions"</h2></div><span class="section-count">{upcoming.len()}</span></div><div class="comp-grid">{upcoming.iter().map(|c| competition_card(c, d.attempts.iter().find(|a| a.competition_id == c.id), now)).collect::<Vec<_>>()}</div></section> }.into_any()
+                                                } else { view! { <span></span> }.into_any() }}
+                                                {if !past.is_empty() {
+                                                    view! { <section class="competition-section"><div class="section-heading"><div><p class="eyebrow">"THE ARCHIVE"</p><h2>"Past competitions"</h2></div><span class="section-count">{past.len()}</span></div><div class="comp-grid">{past.iter().map(|c| competition_card(c, d.attempts.iter().find(|a| a.competition_id == c.id), now)).collect::<Vec<_>>()}</div></section> }.into_any()
+                                                } else { view! { <span></span> }.into_any() }}
+                                                {if visible.is_empty() {
+                                                    view! { <p class="empty-state" id="compEmpty">{if d.competitions.is_empty() { "No competitions are scheduled yet. Check back soon." } else { "No competitions match your filters." }}</p> }.into_any()
+                                                } else { view! { <span></span> }.into_any() }}
                                             </div>
-                                            {if visible.is_empty() {
-                                                view! {
-                                                    <p class="empty-state" id="compEmpty">
-                                                        {if d.competitions.is_empty() {
-                                                            "No competitions are scheduled yet. Check back soon."
-                                                        } else {
-                                                            "No competitions match your filters."
-                                                        }}
-                                                    </p>
-                                                }.into_any()
-                                            } else {
-                                                view! { <p class="empty-state" id="compEmpty" hidden=true>"No competitions match your filters."</p> }.into_any()
-                                            }}
-                                            <section class="panel board-panel">
+                                            <aside class="competition-rail"><section class="panel board-panel">
                                                 <div class="panel-head">
                                                     <h2>"Leaderboard"</h2>
-                                                    <span class="caption" id="leaderboardStatus">"Current competition standings"</span>
+                                                    <span class="caption" id="leaderboardStatus">"All competitions"</span>
                                                 </div>
                                                 <table class="board-table">
                                                     <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
@@ -15045,7 +15092,7 @@ fn CompetitionsPage() -> impl IntoView {
                                                         {board.iter().map(|row| {
                                                             view! {
                                                                 <tr class=if row.is_you { Some("me") } else { None }>
-                                                                    <td>{row.rank.to_string()}</td>
+                                                                    <td><span class="rank-pill">{format!("{:02}", row.rank)}</span></td>
                                                                     <td>{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</td>
                                                                     <td>{indian_grouped(row.total_points.round() as i64)}</td>
                                                                 </tr>
@@ -15060,6 +15107,8 @@ fn CompetitionsPage() -> impl IntoView {
                                                     }}
                                                 </p>
                                             </section>
+                                            <section class="rail-note"><p class="eyebrow">"READY TO COMPETE?"</p><p>"Register for an upcoming event to secure your spot."</p></section></aside>
+                                            </div>
                                         }.into_any()
                                     }
                                 }
@@ -15075,6 +15124,31 @@ fn CompetitionsPage() -> impl IntoView {
     }
 }
 
+fn competition_action(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64) -> AnyView {
+    let is_live = comp.status == "live"
+        && epoch_of(&comp.start_at) <= now
+        && comp.end_at.as_deref().map(|e| epoch_of(e) > now).unwrap_or(false);
+    let registration_open = comp.status == "upcoming"
+        && comp.registration_deadline.as_deref().map(|d| epoch_of(d) >= now).unwrap_or(false)
+        && epoch_of(&comp.start_at) > now;
+    if attempt.is_some() {
+        view! { <a class="btn btn-outline btn-sm" href=format!("/competitions/{}/result", comp.id)>"View result"</a> }.into_any()
+    } else if is_live && comp.is_registered {
+        view! { <a class="btn btn-primary btn-sm" href=format!("/competitions/{}/exam", comp.id)>"Start exam"</a> }.into_any()
+    } else if comp.status == "upcoming" && comp.is_registered {
+        view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Registered"</button> }.into_any()
+    } else if registration_open {
+        view! {
+            <form method="post" action="/competitions/register" style="display:contents">
+                <input type="hidden" name="competition_id" value=comp.id.clone() />
+                <button class="btn btn-primary btn-sm" type="submit">"Register"</button>
+            </form>
+        }.into_any()
+    } else {
+        view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Unavailable"</button> }.into_any()
+    }
+}
+
 fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64) -> AnyView {
     let (status_class, status_label) = match comp.status.as_str() {
         "live" => ("status status-live", "Live now"),
@@ -15086,49 +15160,16 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
         "live" => format!("Ends {}", fmt_datetime_med(comp.end_at.as_deref().unwrap_or(""))),
         _ => format!("Ended {}", fmt_datetime_med(comp.end_at.as_deref().unwrap_or(""))),
     };
-    let is_live = comp.status == "live"
-        && epoch_of(&comp.start_at) <= now
-        && comp.end_at.as_deref().map(|e| epoch_of(e) > now).unwrap_or(false);
-    let registration_open = comp.status == "upcoming"
-        && comp
-            .registration_deadline
-            .as_deref()
-            .map(|d| epoch_of(d) >= now)
-            .unwrap_or(false)
-        && epoch_of(&comp.start_at) > now;
     view! {
         <article class="comp-card" data-competition-id=comp.id.clone() data-status=comp.status.clone() data-points=format!("{}", comp.points_available) data-participants=format!("{}", comp.registered_count) data-title=comp.title.clone()>
-            <div class="comp-top">
-                <span class=status_class>{status_label}</span>
-                <span class="comp-prize">{format!("{} points", indian_grouped(comp.points_available))}</span>
-            </div>
+            <div class="comp-card-head"><span class=status_class>{status_label}</span><span class="comp-prize">{format!("{} pts", indian_grouped(comp.points_available))}</span></div>
             <h3 class="comp-title">{comp.title.clone()}</h3>
             <p class="comp-meta">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
-            <p class="comp-time">{time_text}</p>
+            <div class="comp-facts"><span><b>{time_text}</b></span><span>{format!("{} registered", indian_grouped(comp.registered_count))}</span></div>
             {if comp.status == "upcoming" {
-                view! { <p class="comp-time">{format!("Registration closes {}", fmt_datetime_med(comp.registration_deadline.as_deref().unwrap_or("")))}</p> }.into_any()
-            } else {
-                view! { <span></span> }.into_any()
-            }}
-            <div class="comp-foot">
-                <span class="caption">{format!("{} registered", indian_grouped(comp.registered_count))}</span>
-                {if attempt.is_some() {
-                    view! { <a class="btn btn-outline btn-sm" href=format!("/competitions/{}/result", comp.id)>"View result"</a> }.into_any()
-                } else if is_live && comp.is_registered {
-                    view! { <a class="btn btn-primary btn-sm" href=format!("/competitions/{}/exam", comp.id)>"Start exam"</a> }.into_any()
-                } else if comp.status == "upcoming" && comp.is_registered {
-                    view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Registered"</button> }.into_any()
-                } else if registration_open {
-                    view! {
-                        <form method="post" action="/competitions/register" style="display:contents">
-                            <input type="hidden" name="competition_id" value=comp.id.clone() />
-                            <button class="btn btn-primary btn-sm" type="submit">"Register"</button>
-                        </form>
-                    }.into_any()
-                } else {
-                    view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Unavailable"</button> }.into_any()
-                }}
-            </div>
+                view! { <p class="comp-deadline">{format!("Registration closes {}", fmt_datetime_med(comp.registration_deadline.as_deref().unwrap_or("")))}</p> }.into_any()
+            } else { view! { <span></span> }.into_any() }}
+            <div class="comp-foot"><span class="caption">{if comp.is_registered { "Your entry" } else { "Open challenge" }}</span>{competition_action(comp, attempt, now)}</div>
         </article>
     }.into_any()
 }
@@ -15170,13 +15211,18 @@ fn ExamPage() -> impl IntoView {
             <div class="main">
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/search" search_value=String::new() />
                 <main class="content">
-                    <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
+                    <a class="back-link" href="/competitions"><span aria-hidden="true">"←"</span> "All competitions"</a>
                     <Suspense fallback=|| view! { <p class="body-sm">"Loading exam questions…"</p> }>
                         {move || {
                             data.get().map(|(title, questions)| {
                                 let heading = title.clone().unwrap_or_else(|| "Competition".to_string());
                                 view! {
-                                    <h2 class="heading-sm" style="margin-top: var(--space-16);">{heading}</h2>
+                                    <header class="exam-header">
+                                        <p class="eyebrow">"COMPETITION EXAM"</p>
+                                        <h2>{heading}</h2>
+                                        <p class="body-sm">"Select one answer for each question, then submit your attempt for scoring."</p>
+                                        <div class="exam-summary"><span>{format!("{} questions", questions.len())}</span><span>"One attempt"</span><span>"Scored on submission"</span></div>
+                                    </header>
                                     {if err_flag {
                                         view! { <p class="empty-state" role="alert">"The exam could not be submitted."</p> }.into_any()
                                     } else {
@@ -15186,11 +15232,11 @@ fn ExamPage() -> impl IntoView {
                                         view! { <p class="empty-state">"No questions are available for this competition yet."</p> }.into_any()
                                     } else {
                                         view! {
-                                            <form method="post" action=format!("/competitions/{}/submit", competition_id)>
+                                            <form class="exam-form" method="post" action=format!("/competitions/{}/submit", competition_id)>
                                                 {questions.iter().enumerate().map(|(qi, q)| {
                                                     view! {
                                                         <div class="exam-question">
-                                                            <p class="caption">{format!("Question {} of {}", qi + 1, questions.len())}</p>
+                                                            <div class="question-top"><span class="question-number">{format!("{:02}", qi + 1)}</span><span class="caption">{format!("Question {} of {}", qi + 1, questions.len())}</span></div>
                                                             <h3 class="heading-sm">{q.question_text.clone()}</h3>
                                                             <div class="exam-options">
                                                                 {q.options.iter().map(|option| {
@@ -15210,7 +15256,7 @@ fn ExamPage() -> impl IntoView {
                                                         </div>
                                                     }.into_any()
                                                 }).collect::<Vec<_>>()}
-                                                <button class="btn btn-primary btn-sm" type="submit">"Submit exam"</button>
+                                                <div class="exam-submit-row"><p class="caption">"Review your selections before submitting. Your score is recorded once."</p><button class="btn btn-primary" type="submit">"Submit attempt"</button></div>
                                             </form>
                                         }.into_any()
                                     }}
@@ -15265,19 +15311,21 @@ fn ResultPage() -> impl IntoView {
             <div class="main">
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/search" search_value=String::new() />
                 <main class="content">
-                    <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
+                    <a class="back-link" href="/competitions"><span aria-hidden="true">"←"</span> "All competitions"</a>
                     <Suspense fallback=|| view! { <p class="body-sm">"Loading result…"</p> }>
                         {move || {
                             data.get().map(|found| {
                                 match found {
                                     Some((title, attempt)) => view! {
-                                        <section class="exam-result" style="margin-top: var(--space-16);">
-                                            <h3 class="heading-sm">"Competition result"</h3>
-                                            {title.map(|t| view! { <p class="body-sm">{t}</p> }.into_any()).unwrap_or_else(|| view! { <span></span> }.into_any())}
-                                            <p class="body-sm">{format!("Score: {}", indian_grouped(attempt.score.unwrap_or(0.0).round() as i64))}</p>
-                                            <p class="body-sm">{format!("Correct answers: {} of {}", attempt.correct_answers, attempt.total_questions)}</p>
-                                            <p class="body-sm">{format!("Points earned: {}", indian_grouped(attempt.points_awarded.round() as i64))}</p>
-                                            <p class="caption">{format!("Submitted {}", fmt_datetime_med(&attempt.submitted_at))}</p>
+                                        <section class="result-page">
+                                            <div class="result-heading"><p class="eyebrow">"ATTEMPT RECORDED"</p><h2>"Competition result"</h2>{title.map(|t| view! { <p class="body-sm">{t}</p> }.into_any()).unwrap_or_else(|| view! { <span></span> }.into_any())}</div>
+                                            <div class="result-score"><span>"YOUR SCORE"</span><strong>{indian_grouped(attempt.score.unwrap_or(0.0).round() as i64)}</strong><small>{format!("{} points earned", indian_grouped(attempt.points_awarded.round() as i64))}</small></div>
+                                            <div class="result-metrics">
+                                                <article><span>"Correct answers"</span><strong>{format!("{} / {}", attempt.correct_answers, attempt.total_questions)}</strong></article>
+                                                <article><span>"Points awarded"</span><strong>{indian_grouped(attempt.points_awarded.round() as i64)}</strong></article>
+                                                <article><span>"Submitted"</span><strong>{fmt_datetime_med(&attempt.submitted_at)}</strong></article>
+                                            </div>
+                                            <a class="btn btn-primary" href="/competitions">"Back to competitions"</a>
                                         </section>
                                     }.into_any(),
                                     None => view! { <p class="empty-state" style="margin-top: var(--space-16);">"No result yet for this competition."</p> }.into_any(),
