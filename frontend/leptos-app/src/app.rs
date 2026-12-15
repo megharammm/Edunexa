@@ -431,6 +431,7 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
     #[derive(serde::Deserialize)]
     struct LessonByCourse {
         id: String,
+        sort_order: Option<i64>,
         course_modules: Option<serde_json::Value>,
     }
     let enrollments_path = format!(
@@ -463,7 +464,7 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
         let lessons: Vec<LessonByCourse> = sb_get(
             &user.token,
             &format!(
-                "/rest/v1/lessons?select=id,course_modules!inner(course_id)&is_published=eq.true&course_modules.course_id=in.({})",
+                "/rest/v1/lessons?select=id,sort_order,course_modules!inner(course_id,sort_order)&is_published=eq.true&course_modules.course_id=in.({})",
                 ids
             ),
         )
@@ -471,23 +472,39 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
         .unwrap_or_default();
         let mut by_course: std::collections::HashMap<String, Vec<String>> =
             std::collections::HashMap::new();
+        // Project host rows are projects, not lessons: the course page
+        // excludes them from its count, so the dashboard must too, or the
+        // same course shows two different totals. Sort orders identify the
+        // host row through is_python_project_lesson (Module 1 sort order 10).
+        let slug_by_course: std::collections::HashMap<String, Option<String>> = courses
+            .iter()
+            .map(|course| (course.id.clone(), course.slug.clone()))
+            .collect();
         for lesson in lessons {
-            let cid = match &lesson.course_modules {
-                Some(v) => v
-                    .get("course_id")
-                    .and_then(|c| c.as_str())
-                    .map(|s| s.to_string())
-                    .or_else(|| {
+            let module_field = |key: &str| -> Option<serde_json::Value> {
+                match &lesson.course_modules {
+                    Some(v) => v.get(key).cloned().or_else(|| {
                         v.as_array()
                             .and_then(|a| a.first())
-                            .and_then(|o| o.get("course_id"))
-                            .and_then(|c| c.as_str())
-                            .map(|s| s.to_string())
+                            .and_then(|o| o.get(key))
+                            .cloned()
                     }),
-                None => None,
+                    None => None,
+                }
             };
+            let cid = module_field("course_id")
+                .and_then(|c| c.as_str().map(|s| s.to_string()));
+            let module_sort = module_field("sort_order").and_then(|c| c.as_i64());
             if let Some(cid) = cid {
-                by_course.entry(cid).or_default().push(lesson.id);
+                let slug = slug_by_course.get(&cid).cloned().flatten();
+                let is_project_host = is_python_project_lesson(
+                    slug.as_deref(),
+                    module_sort.unwrap_or(-1),
+                    lesson.sort_order.unwrap_or(-1),
+                );
+                if !is_project_host {
+                    by_course.entry(cid).or_default().push(lesson.id);
+                }
             }
         }
         for enrollment in &enrollments {
@@ -1574,10 +1591,28 @@ fn highlight_python_html(source: &str) -> String {
 
 fn md_code_block(source: &str, language: &str, copy_counter: &mut usize) -> AnyView {
     let lang_lower = language.to_lowercase();
-    if matches!(lang_lower.as_str(), "text" | "output" | "console") {
+    // Fence semantics are explicit in the curriculum source: only `output`
+    // may be labelled "Expected output". Everything else keeps its own
+    // honest label and never gets a copy button.
+    let panel_label: Option<&str> = match lang_lower.as_str() {
+        "output" => Some("Expected output"),
+        "example-output" | "text" | "console" => Some("Example output"),
+        "pseudocode" => Some("Pseudocode"),
+        "diagram" => Some("Diagram"),
+        "terminal" => Some("Terminal"),
+        "error" => Some("Error message"),
+        "example" => Some("Example"),
+        _ => None,
+    };
+    if let Some(label) = panel_label {
+        let class = if lang_lower == "error" {
+            "lesson-output lesson-output-error"
+        } else {
+            "lesson-output"
+        };
         return view! {
-            <div class="lesson-output">
-                <span class="lesson-output-label">"Expected output"</span>
+            <div class=class>
+                <span class="lesson-output-label">{label}</span>
                 <pre><code>{source.to_string()}</code></pre>
             </div>
         }.into_any();
@@ -1597,10 +1632,21 @@ fn md_code_block(source: &str, language: &str, copy_counter: &mut usize) -> AnyV
             </div>
         }.into_any()
     } else {
+        let display_language = match lang_lower.as_str() {
+            "shell" | "bash" | "sh" => "Shell".to_string(),
+            "powershell" | "ps" => "PowerShell".to_string(),
+            _ => {
+                if language.is_empty() {
+                    "Code".to_string()
+                } else {
+                    language.to_string()
+                }
+            }
+        };
         view! {
             <div class="lesson-code-block">
                 <div class="lesson-code-toolbar">
-                    <span class="lesson-code-language">{if language.is_empty() { "Code".to_string() } else { language.to_string() }}</span>
+                    <span class="lesson-code-language">{display_language}</span>
                     <button class="lesson-copy-button" type="button" aria-label=label>"Copy code"</button>
                     <span class="lesson-copy-status" role="status" aria-live="polite"></span>
                 </div>
@@ -2495,7 +2541,7 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
         module_sort_order: 1,
         lesson_sort_order: 10,
         title: "Personal Introduction Generator",
-        sidebar_label: "FINAL PROJECT",
+        sidebar_label: "MODULE 1 PROJECT",
         filename: "personal_introduction.py",
         initial_code: "# Personal Introduction Generator\n",
         marker: "# Final Project -- Personal Introduction Generator",
@@ -2507,7 +2553,7 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
         module_sort_order: 2,
         lesson_sort_order: 5,
         title: "Study Session Tracker",
-        sidebar_label: "MODULE PROJECT",
+        sidebar_label: "MODULE 2 PROJECT",
         filename: "study_session_tracker.py",
         initial_code: "# Study Session Tracker\n",
         marker: "# Module 2 Project -- Study Session Tracker",
@@ -3053,6 +3099,13 @@ const PERMISSION_NODE_MSG: &str =
 #[cfg(feature = "ssr")]
 const MAX_SANDBOX_STEPS: usize = 200_000;
 #[cfg(feature = "ssr")]
+const MAX_SANDBOX_OUTPUT_CHARS: usize = 4_000;
+#[cfg(feature = "ssr")]
+const MAX_SANDBOX_OUTPUT_LINES: usize = 200;
+#[cfg(feature = "ssr")]
+const OUTPUT_LIMIT_ERROR: &str =
+    "RuntimeError: TooMuchOutput: this program printed too much output and was stopped.";
+#[cfg(feature = "ssr")]
 const MAX_COLLECTION_ITEMS: usize = 100_000;
 #[cfg(feature = "ssr")]
 const MAX_CALL_DEPTH: usize = 100;
@@ -3265,6 +3318,7 @@ struct Interp {
     funcs: Vec<std::collections::HashMap<String, UserFunction>>,
     out: String,
     out_chars: usize,
+    out_lines: usize,
     truncated: bool,
     steps: usize,
     call_depth: usize,
@@ -3278,27 +3332,54 @@ impl Interp {
             funcs: vec![std::collections::HashMap::new()],
             out: String::new(),
             out_chars: 0,
+            out_lines: 0,
             truncated: false,
             steps: 0,
             call_depth: 0,
         }
     }
 
-    fn write_out(&mut self, text: &str) {
-        let remaining = MAX_STUDENT_CODE_LENGTH.saturating_sub(self.out_chars);
-        if remaining > 0 {
-            let chunk: String = text.chars().take(remaining).collect();
+    // Output is capped *during* execution: once a print() would pass the
+    // limit, the run aborts immediately instead of producing unbounded
+    // output and truncating it afterwards.
+    fn write_out(&mut self, text: &str) -> Result<(), String> {
+        let text_chars = text.chars().count();
+        let text_lines = text.matches('\n').count();
+        if self.out_chars + text_chars > MAX_SANDBOX_OUTPUT_CHARS
+            || self.out_lines + text_lines > MAX_SANDBOX_OUTPUT_LINES
+        {
+            let remaining_chars = MAX_SANDBOX_OUTPUT_CHARS.saturating_sub(self.out_chars);
+            let remaining_lines = MAX_SANDBOX_OUTPUT_LINES.saturating_sub(self.out_lines);
+            let mut chunk: String = text.chars().take(remaining_chars).collect();
+            if chunk.matches('\n').count() > remaining_lines {
+                let mut seen = 0usize;
+                let mut cut = chunk.len();
+                for (index, ch) in chunk.char_indices() {
+                    if ch == '\n' {
+                        seen += 1;
+                        if seen >= remaining_lines {
+                            cut = index + 1;
+                            break;
+                        }
+                    }
+                }
+                chunk.truncate(cut);
+            }
             self.out_chars += chunk.chars().count();
+            self.out_lines += chunk.matches('\n').count();
             self.out.push_str(&chunk);
-        }
-        if text.chars().count() > remaining {
             self.truncated = true;
+            return Err(OUTPUT_LIMIT_ERROR.to_string());
         }
+        self.out_chars += text_chars;
+        self.out_lines += text_lines;
+        self.out.push_str(text);
+        Ok(())
     }
 
     fn out_text(&self) -> String {
         if self.truncated {
-            format!("{}\n[Output truncated]", self.out)
+            format!("{}\n[Output stopped here: too much output]", self.out.trim_end_matches('\n'))
         } else {
             self.out.clone()
         }
@@ -3308,7 +3389,7 @@ impl Interp {
         self.steps += 1;
         if self.steps > MAX_SANDBOX_STEPS {
             return Err(
-                "RuntimeError: This program ran for too long. Check that loops change their condition correctly so they finish."
+                "RuntimeError: This program ran for too long without finishing. Check that loops change their condition correctly so they finish."
                     .to_string(),
             );
         }
@@ -4286,7 +4367,7 @@ impl Interp {
                 }
                 let parts: Vec<String> = args.iter().map(py_to_str).collect();
                 let line = format!("{}{}", parts.join(&sep), end);
-                self.write_out(&line);
+                self.write_out(&line)?;
                 Ok(PyVal::None)
             }
             "str" => {
@@ -7058,17 +7139,34 @@ fn first_difference(expected: &str, actual: &str) -> Option<(usize, String, Stri
 
 fn exact_output_feedback(expected: &str, actual: &str) -> String {
     if actual.trim().is_empty() {
-        return "The console is empty. Your code ran, but it did not print anything. Add a print() statement and run it again.".to_string();
+        return "What happened: your code ran, but nothing was printed.\nWhy: the console only shows what print() sends to it, and no print() ran.\nHow to fix: add a print() statement that shows the expected result, then run the code again.\nExample: print(\"Your answer here\")".to_string();
     }
     if actual.to_lowercase() == expected.to_lowercase() && actual != expected {
-        return "The words are right, but the capitalisation is different. Python output is case-sensitive, so Hello and hello are not the same.".to_string();
+        return "What happened: the words are right, but the capitalisation is different.\nWhy: Python output is case-sensitive, so Hello and hello are not the same.\nHow to fix: match the expected capital letters exactly in your print() text.".to_string();
     }
+    let expected_lines: Vec<&str> = expected.lines().collect();
+    let actual_lines: Vec<&str> = actual.lines().collect();
     if let Some((line, e, a)) = first_difference(expected, actual) {
+        if a == "(no line)" {
+            return format!(
+                "What happened: your output stopped early after {} line{}; the expected output has {} lines.\nWhy: a print() for line {line} never ran, or a loop or branch stopped before it.\nWhere: line {line} should show \"{e}\" but the console shows nothing there.\nHow to fix: check that every expected line has its own print(), and that no condition or break skips the last ones.",
+                actual_lines.len(),
+                if actual_lines.len() == 1 { "" } else { "s" },
+                expected_lines.len()
+            );
+        }
+        if e == "(no line)" {
+            return format!(
+                "What happened: your output has extra line{} beyond the expected {}.\nWhy: something printed after the expected output should have ended, often a print() inside a loop that also runs for the final value.\nWhere: line {line} shows \"{a}\" but nothing is expected there.\nHow to fix: move that print() outside the loop, or stop the loop or branch so the extra line is never printed.",
+                if actual_lines.len() == expected_lines.len() + 1 { "" } else { "s" },
+                expected_lines.len()
+            );
+        }
         return format!(
-            "Your output differs at line {line}. Expected \"{e}\" but the console shows \"{a}\". Check spelling, spaces, punctuation, and the order of your print() statements."
+            "What happened: your output differs at line {line}.\nWhy: Python prints exactly the text and order your statements produce, so one different word, space or order changes that line.\nWhere: line {line} should be \"{e}\" but the console shows \"{a}\".\nHow to fix: compare the two lines word by word - spelling, spaces, punctuation and capital letters - then check the print() that makes this line.",
         );
     }
-    "Your output is close, but it does not match exactly. Compare the expected and actual panels line by line.".to_string()
+    "What happened: your output is close, but it does not match exactly.\nWhy: Python compares the whole output text, including trailing spaces on a line.\nHow to fix: compare the expected and actual panels line by line, including spaces at the ends of lines.".to_string()
 }
 
 fn byte_offset_from_error(error: &str) -> Option<usize> {
@@ -7101,126 +7199,608 @@ fn line_column_at(source: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// Turns a raw Python error into a beginner-readable explanation that keeps
-/// the original message at the end for advanced readers.
+/// Extracts the first quoted value from an error message such as
+/// `KeyError: 'name'` or `NameError: name 'Print' is not defined`.
+fn error_quoted_value(error: &str) -> Option<String> {
+    let chars: Vec<char> = error.chars().collect();
+    let start = chars.iter().position(|c| *c == '\'' || *c == '"')?;
+    let quote = chars[start];
+    let rest = &chars[start + 1..];
+    let end = rest.iter().position(|c| *c == quote)?;
+    let value: String = rest[..end].iter().collect();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn quoted_repr(value: &str) -> String {
+    if value.contains('"') && !value.contains('\'') {
+        format!("'{value}'")
+    } else {
+        format!("\"{value}\"")
+    }
+}
+
+fn line_containing(source: &str, needle: &str) -> Option<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(needle))
+        .map(|(index, line)| (index + 1, line.trim().to_string()))
+}
+
+fn last_line_containing(source: &str, needle: &str) -> Option<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(needle))
+        .last()
+        .map(|(index, line)| (index + 1, line.trim().to_string()))
+}
+
+fn identifier_before(text: &str, marker: char) -> Option<String> {
+    let idx = text.find(marker)?;
+    let before = text[..idx].trim_end();
+    let ident: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    if ident.is_empty() || ident.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        None
+    } else {
+        Some(ident)
+    }
+}
+
+fn indent_width(line: &str) -> usize {
+    let mut width = 0usize;
+    for ch in line.chars() {
+        match ch {
+            ' ' => width += 1,
+            '\t' => width += 4,
+            _ => break,
+        }
+    }
+    width
+}
+
+fn list_literal_len(source: &str, var: &str) -> Option<usize> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let prefix = format!("{var} =");
+        if let Some(rest) = trimmed.strip_prefix(&prefix) {
+            let rest = rest.trim();
+            if !rest.starts_with('[') {
+                continue;
+            }
+            let end = rest.rfind(']')?;
+            let inner = &rest[1..end];
+            if inner.trim().is_empty() {
+                return Some(0);
+            }
+            let mut depth = 0i32;
+            let mut commas = 0usize;
+            let mut quote: Option<char> = None;
+            let mut escaped = false;
+            for ch in inner.chars() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' {
+                    escaped = true;
+                    continue;
+                }
+                if let Some(q) = quote {
+                    if ch == q {
+                        quote = None;
+                    }
+                    continue;
+                }
+                match ch {
+                    '\'' | '"' => quote = Some(ch),
+                    '[' | '{' | '(' => depth += 1,
+                    ']' | '}' | ')' => depth -= 1,
+                    ',' if depth == 0 => commas += 1,
+                    _ => {}
+                }
+            }
+            return Some(commas + 1);
+        }
+    }
+    None
+}
+
+/// Finds a subscript read such as `values[2]`, preferring lines inside print().
+fn subscript_info(source: &str) -> Option<(String, String, usize, String)> {
+    for prefer_print in [true, false] {
+        for (index, line) in source.lines().enumerate() {
+            if prefer_print && !line.contains("print(") {
+                continue;
+            }
+            let Some(open) = line.find('[') else {
+                continue;
+            };
+            let Some(close_rel) = line[open..].find(']') else {
+                continue;
+            };
+            let inside = line[open + 1..open + close_rel].trim();
+            if inside.is_empty() || inside.contains(':') || inside.contains(',') || inside.contains('=') {
+                continue;
+            }
+            if let Some(var) = identifier_before(line, '[') {
+                return Some((var, inside.to_string(), index + 1, line.trim().to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// Locates the while-loop update line for the tested variable, if present.
+fn loop_update_info(source: &str) -> Option<(usize, String, String, bool)> {
+    let lines: Vec<&str> = source.lines().collect();
+    let while_idx = lines.iter().position(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with("while ") || trimmed.starts_with("while\t")
+    })?;
+    let while_line = lines[while_idx];
+    let condition = while_line.trim_start().strip_prefix("while")?.trim();
+    let var: String = condition
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if var.is_empty() {
+        return None;
+    }
+    let while_indent = indent_width(while_line);
+    for (index, line) in lines.iter().enumerate().skip(while_idx + 1) {
+        let trimmed = line.trim();
+        let is_update = trimmed.starts_with(&format!("{var} +="))
+            || trimmed.starts_with(&format!("{var} -="))
+            || trimmed.starts_with(&format!("{var} ="))
+            || trimmed.starts_with(&format!("{var} *="))
+            || trimmed.starts_with(&format!("{var} %="));
+        if is_update {
+            return Some((
+                index + 1,
+                trimmed.to_string(),
+                while_line.trim().to_string(),
+                indent_width(line) <= while_indent,
+            ));
+        }
+    }
+    None
+}
+
+fn range_call_args(line: &str) -> Option<Vec<String>> {
+    let start = line.find("range(")? + 6;
+    let rest = &line[start..];
+    let end = rest.find(')')?;
+    Some(
+        rest[..end]
+            .split(',')
+            .map(|arg| arg.trim().to_string())
+            .collect(),
+    )
+}
+
+fn for_loop_var(source: &str) -> Option<String> {
+    for line in source.lines() {
+        if let Some(rest) = line.trim().strip_prefix("for ") {
+            let var: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !var.is_empty() {
+                return Some(var);
+            }
+        }
+    }
+    None
+}
+
+/// Turns a raw Python error into a beginner-readable explanation in four
+/// parts: what happened, why, where, and how to fix it, with an example
+/// built from the student's own code where possible. The raw error itself
+/// is shown separately in the console, so it is not repeated here.
 pub fn python_error_feedback(error: &str, source: &str) -> String {
     if error.trim().is_empty() {
         return String::new();
     }
     let lower = error.to_lowercase();
-    let (headline, fix, example) = if lower.contains("permissionerror") && source.contains("Print(") {
-        (
-            "This sandbox only allows the functions taught so far.",
-            "Use print with a lowercase p. Python is case-sensitive, so Print is a different, unknown name.",
-            "print(\"Hello\")",
-        )
-    } else if lower.contains("unexpected string")
-        || lower.contains("unterminated string")
-        || lower.contains("eol while scanning")
-        || lower.contains("string literal")
-    {
-        (
-            "A quotation mark is missing.",
-            "Close the text with the same quote character that opened it, before the closing parenthesis.",
-            "print(\"Python is readable\")",
-        )
-    } else if lower.contains("expected an indented block") {
-        (
-            "The line after a colon is not indented.",
-            "Add four spaces at the start of the line that belongs inside the block.",
-            "if True:\n    print(\"inside the block\")",
-        )
-    } else if lower.contains("unexpected indent") {
-        (
-            "A line starts with more spaces than Python expects.",
-            "Remove the extra spaces, or move the line under the block it belongs to.",
-            "print(\"outside\")\nif True:\n    print(\"inside\")",
-        )
-    } else if lower.contains("unindent does not match") {
-        (
-            "The indentation does not line up with any surrounding block.",
-            "Use the same number of spaces as the block you are returning to, usually four spaces per level.",
-            "if True:\n    print(\"one\")\n    print(\"two\")",
-        )
-    } else if lower.contains("was never closed")
-        || lower.contains("unexpected eof")
-        || lower.contains("expected ')'")
-        || lower.contains("expected \")")
-    {
-        (
-            "A bracket is missing.",
-            "Every opening parenthesis needs a matching closing parenthesis.",
-            "print(\"Hello\")",
-        )
-    } else if lower.contains("nameerror") {
-        let name = error
-            .split(|c| c == '\'' || c == '\"')
-            .nth(1)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("that name");
-        let _ = name;
-        (
-            "Python does not recognise a name.",
-            "Check spelling and capitalisation (print, not Print), and put text inside quotes.",
-            "print(\"Hello\")  # not Print(\"Hello\") and not print(Hello)",
-        )
-    } else if lower.contains("keyerror") {
-        (
-            "A dictionary key does not exist.",
-            "Print the dictionary's actual keys or use .get(key, default) before reading a key.",
-            "marks = {\"Asha\": 82}\nprint(marks.get(\"Ravi\", \"not found\"))",
-        )
-    } else if lower.contains("indexerror") {
-        (
-            "A list index is out of range.",
-            "Check the list length and remember that the first item is index 0.",
-            "values = [10, 20]\nprint(values[0])",
-        )
-    } else if lower.contains("typeerror") {
-        (
-            "The values and the operation do not match.",
-            "Check whether you are mixing text and numbers, and convert with str() or int() when needed.",
-            "score = 82\nprint(\"Score: \" + str(score))",
-        )
-    } else if lower.contains("zerodivisionerror") {
-        (
-            "A calculation tried to divide by zero.",
-            "Check the value used as the divisor before dividing.",
-            "total = 10\ncount = 2\nprint(total / count)",
-        )
-    } else if lower.contains("syntaxerror") || lower.contains("indentationerror") {
-        (
-            "Python could not understand the structure of the code.",
-            "Check the punctuation on the reported line: quotes, parentheses, and the colon at the end of if, for, and def lines.",
-            "if score >= 50:\n    print(\"Pass\")",
-        )
-    } else {
-        (
-            "Python stopped with an error.",
-            "Read the last line of the technical message, then check the line it mentions.",
-            "print(\"Hello\")",
-        )
-    };
+    let (headline, why, fix, example, hint): (String, String, String, String, Option<(usize, String)>) =
+        if lower.contains("permissionerror") && source.contains("Print(") {
+            (
+                "This sandbox only allows the functions taught so far.".to_string(),
+                "Python is case-sensitive, so Print with a capital P is a different name from the built-in print. The sandbox does not know a function called Print.".to_string(),
+                "Use print with a lowercase p.".to_string(),
+                "print(\"Hello\")".to_string(),
+                line_containing(source, "Print("),
+            )
+        } else if lower.contains("toomuchoutput") || lower.contains("too much output") {
+            let print_line = last_line_containing(source, "print(");
+            let var = for_loop_var(source).or_else(|| {
+                loop_update_info(source).and_then(|(_, _, _, _)| {
+                    let while_line = line_containing(source, "while")?;
+                    let condition = while_line.1.strip_prefix("while")?.trim();
+                    let name: String = condition
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if name.is_empty() {
+                        None
+                    } else {
+                        Some(name)
+                    }
+                })
+            });
+            let example = match &var {
+                Some(name) => format!(
+                    "total = 0\nfor {name} in range(1, 5):\n    total += {name}\nprint(total)  # outside the loop: runs once when the loop finishes"
+                ),
+                None => "total = 0\nfor value in range(1, 5):\n    total += value\nprint(total)  # outside the loop: runs once".to_string(),
+            };
+            (
+                "The program printed too much output, so it was stopped.".to_string(),
+                "A loop kept repeating and its print() ran on every pass, flooding the console with line after line. This is different from a program that runs too long silently: here the endless printing is the problem, so the run was stopped at the output limit.".to_string(),
+                "Make the loop finish (update the tested value, or use break), or move the final print() outside the loop so it runs once. Check the indentation of the print() line.".to_string(),
+                example,
+                print_line,
+            )
+        } else if lower.contains("ran for too long") {
+            let update = loop_update_info(source);
+            let while_line = line_containing(source, "while");
+            let (why, fix, example, hint) = match &update {
+                Some((line_no, update_text, while_text, true)) => (
+                    "The line that changes the loop condition sits outside the indented block, so it never runs while the loop repeats. The condition stays True on every pass, so the loop repeats forever.".to_string(),
+                    "Indent the update line so it sits inside the block, at the same level as the other lines that run on every pass.".to_string(),
+                    format!("{while_text}\n    ...\n    {update_text}  # indented: runs on every pass, so the condition can become False"),
+                    Some((*line_no, update_text.clone())),
+                ),
+                Some((_, update_text, while_text, false)) => (
+                    "The loop keeps repeating because its condition never becomes False: the tested value does not move toward the stopping condition on every pass. A continue can also skip the update and freeze the condition.".to_string(),
+                    "Make sure the tested value moves toward False on every pass, and that no continue skips the update line.".to_string(),
+                    format!("{while_text}\n    ...\n    {update_text}  # runs on every pass, including after continue"),
+                    while_line.clone(),
+                ),
+                None => (
+                    "Nothing inside the loop changes the value tested in the while condition, so the condition stays True forever.".to_string(),
+                    "Add an update line inside the block that changes the tested value on every pass.".to_string(),
+                    "count = 0\nwhile count < 3:\n    print(count)\n    count += 1  # update inside the block: the loop can finish".to_string(),
+                    while_line.clone(),
+                ),
+            };
+            (
+                "The program did not finish, so it was stopped (timeout).".to_string(),
+                why,
+                fix,
+                example,
+                hint,
+            )
+        } else if lower.contains("unexpected string")
+            || lower.contains("unterminated string")
+            || lower.contains("eol while scanning")
+            || lower.contains("string literal")
+        {
+            (
+                "A quotation mark is missing.".to_string(),
+                "Python reads text between a matching pair of quotes. When the closing quote is missing, Python keeps reading to the end of the line looking for it and then stops.".to_string(),
+                "Close the text with the same quote character that opened it, before the closing parenthesis.".to_string(),
+                "print(\"Python is readable\")".to_string(),
+                None,
+            )
+        } else if lower.contains("expected an indented block") {
+            (
+                "The line after a colon is not indented.".to_string(),
+                "In Python the indentation is what shows which lines belong to a block. A heading such as if or for must be followed by an indented block.".to_string(),
+                "Add four spaces at the start of the line that belongs inside the block.".to_string(),
+                "if True:\n    print(\"inside the block\")".to_string(),
+                None,
+            )
+        } else if lower.contains("unexpected indent") {
+            (
+                "A line starts with more spaces than Python expects.".to_string(),
+                "Extra indentation makes Python think the line starts a new block where none is allowed.".to_string(),
+                "Remove the extra spaces, or move the line under the block it belongs to.".to_string(),
+                "print(\"outside\")\nif True:\n    print(\"inside\")".to_string(),
+                None,
+            )
+        } else if lower.contains("unindent does not match") {
+            (
+                "The indentation does not line up with any surrounding block.".to_string(),
+                "Python matches each line to one block level by its number of spaces. This line matches no level that is currently open.".to_string(),
+                "Use the same number of spaces as the block you are returning to, usually four spaces per level.".to_string(),
+                "if True:\n    print(\"one\")\n    print(\"two\")".to_string(),
+                None,
+            )
+        } else if lower.contains("was never closed")
+            || lower.contains("unexpected eof")
+            || lower.contains("expected ')'")
+            || lower.contains("expected \")")
+        {
+            (
+                "A bracket is missing.".to_string(),
+                "Every opening parenthesis or bracket needs a matching closing one. Python reached the end of the code still waiting for the closer.".to_string(),
+                "Count the opening and closing parentheses on the reported line and add the missing closer.".to_string(),
+                "print(\"Hello\")".to_string(),
+                None,
+            )
+        } else if lower.contains("nameerror") {
+            let name = error_quoted_value(error).unwrap_or_else(|| "that name".to_string());
+            if name == "Print" {
+                (
+                    "Python does not recognise the name 'Print'.".to_string(),
+                    "print is a built-in function with a lowercase p. Python is case-sensitive, so Print is simply an unknown name.".to_string(),
+                    "Use print with a lowercase p.".to_string(),
+                    "print(\"Hello\")  # not Print(\"Hello\")".to_string(),
+                    line_containing(source, "Print"),
+                )
+            } else {
+                let repr = quoted_repr(&name);
+                (
+                    format!("Python does not recognise the name {repr}."),
+                    "A name must be assigned before it is used, or be a built-in such as print. Text values also need quotes: a bare word is treated as a name, not as text.".to_string(),
+                    format!("Check the spelling of {repr}. If it is your own variable, assign it before this line. If it is text you want to display, put it inside quotes."),
+                    format!("print({repr})  # {name} as text, inside quotes"),
+                    line_containing(source, &name),
+                )
+            }
+        } else if lower.contains("keyerror") {
+            let key_value = error_quoted_value(error);
+            let key_repr = key_value
+                .as_deref()
+                .map(quoted_repr)
+                .unwrap_or_else(|| "\"that key\"".to_string());
+            let subscript_line = line_containing(source, &format!("[{key_repr}]"))
+                .or_else(|| key_value.as_deref().and_then(|key| line_containing(source, key)));
+            let var = subscript_line
+                .as_ref()
+                .and_then(|(_, line)| identifier_before(line, '['));
+            let (fix, example) = match &var {
+                Some(var) => {
+                    let assignment = line_containing(source, &format!("{var} ="))
+                        .map(|(_, line)| format!("{line}\n"))
+                        .unwrap_or_default();
+                    (
+                        format!("Use {var}.get({key_repr}, \"not found\") when the key may be missing, or check `if {key_repr} in {var}` first. To see which keys exist, run print({var}.keys())."),
+                        format!("{assignment}print({var}.get({key_repr}, \"not found\"))"),
+                    )
+                }
+                None => (
+                    format!("Use the_dictionary.get({key_repr}, \"not found\") when the key may be missing, or check `if {key_repr} in the_dictionary` first. To see which keys exist, print the dictionary."),
+                    format!("data = {{\"name\": \"Asha\"}}\nprint(data.get({key_repr}, \"not found\"))"),
+                ),
+            };
+            let fix = fix.replace("the_dictionary", "the dictionary");
+            (
+                format!("Python could not find the key {key_repr} in the dictionary."),
+                "The dictionary has no entry stored under that key. Reading it with [key] asks Python for a value that was never stored, so Python stops with KeyError instead of inventing one.".to_string(),
+                fix,
+                example,
+                subscript_line,
+            )
+        } else if lower.contains("indexerror") {
+            if lower.contains("pop from empty") {
+                let var = line_containing(source, ".pop(")
+                    .and_then(|(_, line)| identifier_before(&line, '.'))
+                    .unwrap_or_else(|| "the list".to_string());
+                (
+                    format!("Python tried to remove an item from the empty list {var}."),
+                    format!("{var} has no items left to remove, so pop() has nothing to return."),
+                    format!("Check `if {var}:` before calling pop(), or only pop as many times as the list has items."),
+                    format!("if {var}:\n    print({var}.pop())"),
+                    line_containing(source, ".pop("),
+                )
+            } else {
+                let info = subscript_info(source);
+                let (var, index_text, hint) = match &info {
+                    Some((var, index, line_no, line)) => {
+                        (var.clone(), index.clone(), Some((*line_no, line.clone())))
+                    }
+                    None => ("the list".to_string(), "that index".to_string(), None),
+                };
+                let len_opt = if var == "the list" {
+                    None
+                } else {
+                    list_literal_len(source, &var)
+                };
+                let (why, fix, example) = match (len_opt, &var) {
+                    (Some(len), var) if index_text.parse::<i64>().is_ok() => {
+                        let last = (len as i64 - 1).max(0);
+                        let assignment = line_containing(source, &format!("{var} ="))
+                            .map(|(_, line)| format!("{line}\n"))
+                            .unwrap_or_default();
+                        (
+                            format!("{var} has {len} item{}, so the valid indexes are 0 to {last}. Index {index_text} is outside that range, and negative indexes count back from the end.", if len == 1 { "" } else { "s" }),
+                            format!("Use an index between 0 and {last} for this list, or check the index with len({var}) before reading."),
+                            format!("{assignment}print({var}[{last}])  # the last valid index"),
+                        )
+                    }
+                    (Some(len), var) => {
+                        let assignment = line_containing(source, &format!("{var} ="))
+                            .map(|(_, line)| format!("{line}\n"))
+                            .unwrap_or_default();
+                        (
+                            format!("{var} has {len} item{}, so valid indexes run from 0 to {}. The index used here points outside that range.", if len == 1 { "" } else { "s" }, (len as i64 - 1).max(0)),
+                            format!("Check the index against len({var}) before reading, for example `if {index_text} < len({var}):`."),
+                            format!("{assignment}print({var}[len({var}) - 1])  # the last item, always in range"),
+                        )
+                    }
+                    (None, var) if var != "the list" => (
+                        format!("Valid indexes for {var} run from 0 to len({var}) - 1, and negative indexes count back from the end. The index used here is outside that range."),
+                        format!("Check the index against len({var}) before reading, or use {var}[len({var}) - 1] for the last item."),
+                        format!("print({var}[len({var}) - 1])  # the last item, always in range"),
+                    ),
+                    _ => (
+                        "Valid indexes run from 0 to one less than the number of items. The index used here points outside the list.".to_string(),
+                        "Check the list length with len() and keep the index between 0 and len(list) - 1.".to_string(),
+                        "values = [10, 20]\nprint(values[0])  # first item; the last is values[len(values) - 1]".to_string(),
+                    ),
+                };
+                (
+                    "The index is outside the list.".to_string(),
+                    why,
+                    fix,
+                    example,
+                    hint,
+                )
+            }
+        } else if lower.contains("valueerror") && lower.contains("range() arg 3 must not be zero") {
+            let range_line = line_containing(source, "range(");
+            let args = range_line
+                .as_ref()
+                .and_then(|(_, line)| range_call_args(line));
+            let fixed_call = match &args {
+                Some(args) if args.len() >= 2 => format!("range({}, {}, 1)", args[0], args[1]),
+                _ => "range(1, 5, 1)".to_string(),
+            };
+            (
+                "range() was given a step of 0.".to_string(),
+                "The third argument of range() is the step: the sequence starts at the first value and adds the step on every pass. A step of 0 would produce the same value forever, so Python refuses it.".to_string(),
+                format!("Use a non-zero step instead, such as {fixed_call}. Step 1 counts up by ones; step -1 counts down."),
+                format!("for value in {fixed_call}:\n    print(value)"),
+                range_line,
+            )
+        } else if lower.contains("valueerror") && lower.contains("slice step cannot be zero") {
+            (
+                "A slice step of 0 is not allowed.".to_string(),
+                "In a slice such as values[start:stop:step], the step says how far to move after each item. A step of 0 would never move anywhere.".to_string(),
+                "Use step 1, or leave the last part out: values[start:stop].".to_string(),
+                "values = [10, 20, 30]\nprint(values[0:3:1])".to_string(),
+                line_containing(source, "::"),
+            )
+        } else if lower.contains("valueerror")
+            && (lower.contains("invalid literal for int") || lower.contains("could not convert string to float"))
+        {
+            let value = error_quoted_value(error);
+            let value_repr = value
+                .as_deref()
+                .map(quoted_repr)
+                .unwrap_or_else(|| "\"that text\"".to_string());
+            (
+                format!("Python could not turn {value_repr} into a number."),
+                "int() and float() can only convert text that holds a number: digits, an optional sign, and (for float) one decimal point. Letters or symbols in the text stop the conversion.".to_string(),
+                "Check that the text really holds a number before converting. For whole numbers, value.isdigit() tests this safely.".to_string(),
+                "value = \"42\"\nprint(int(value))  # digits only: converts cleanly".to_string(),
+                line_containing(source, "int(").or_else(|| line_containing(source, "float(")),
+            )
+        } else if lower.contains("valueerror") && lower.contains("not in list") {
+            let value = error_quoted_value(error);
+            let value_repr = value
+                .as_deref()
+                .map(quoted_repr)
+                .unwrap_or_else(|| "\"that value\"".to_string());
+            let remove_line = line_containing(source, ".remove(");
+            let var = remove_line
+                .as_ref()
+                .and_then(|(_, line)| identifier_before(line, '.'))
+                .unwrap_or_else(|| "the list".to_string());
+            (
+                format!("The list does not contain {value_repr} to remove."),
+                format!("remove() deletes the first item that equals the given value and raises ValueError when no item matches, because there is nothing to delete."),
+                format!("Check first with `if {value_repr} in {var}:`, and only then call {var}.remove({value_repr})."),
+                format!("if {value_repr} in {var}:\n    {var}.remove({value_repr})"),
+                remove_line,
+            )
+        } else if lower.contains("valueerror") {
+            (
+                "Python was given a value it cannot use that way.".to_string(),
+                "The value itself may be fine for other operations, but this operation needs a different kind of value, or a value inside a valid range.".to_string(),
+                "Check the value on the reported line: what kind of value is it, and is it inside the range this operation allows?".to_string(),
+                "value = \"42\"\nprint(int(value))  # a number held as text, converted safely".to_string(),
+                None,
+            )
+        } else if lower.contains("typeerror") && lower.contains("does not support item assignment") {
+            (
+                "Strings cannot be changed one character at a time.".to_string(),
+                "Text in Python is fixed once created: name[0] = \"a\" tries to rewrite a character inside the existing string, which Python does not allow.".to_string(),
+                "Build a new string instead, for example by joining the replacement character with name[1:], then assign it back to the same name.".to_string(),
+                "name = \"Asha\"\nname = \"a\" + name[1:]\nprint(name)  # asha".to_string(),
+                line_containing(source, "] ="),
+            )
+        } else if lower.contains("typeerror") {
+            (
+                "The values and the operation do not match.".to_string(),
+                "Each operation needs particular kinds of values: numbers for arithmetic, text for joining, and so on. This operation received a value of the wrong kind.".to_string(),
+                "Check whether you are mixing text and numbers, and convert with str() or int() when needed.".to_string(),
+                "score = 82\nprint(\"Score: \" + str(score))".to_string(),
+                None,
+            )
+        } else if lower.contains("zerodivisionerror") {
+            (
+                "A calculation tried to divide by zero.".to_string(),
+                "Division by zero has no meaningful answer, so Python stops instead of guessing one.".to_string(),
+                "Check the value used as the divisor before dividing, and guard it if it can be zero.".to_string(),
+                "total = 10\ncount = 2\nprint(total / count)".to_string(),
+                None,
+            )
+        } else if lower.contains("syntaxerror") || lower.contains("indentationerror") {
+            (
+                "Python could not understand the structure of the code.".to_string(),
+                "The parser reads punctuation and indentation before any line runs. Something on the reported line breaks that structure, so no line runs at all.".to_string(),
+                "Check the punctuation on the reported line: quotes, parentheses, and the colon at the end of if, for, and def lines.".to_string(),
+                "if score >= 50:\n    print(\"Pass\")".to_string(),
+                None,
+            )
+        } else {
+            (
+                "Python stopped with an error.".to_string(),
+                "Something on the reported line does not match what that operation allows.".to_string(),
+                "Read the line named under Where, check spelling and the values it uses, fix one thing, and run again.".to_string(),
+                "print(\"Hello\")".to_string(),
+                None,
+            )
+        };
 
-    let mut message = headline.to_string();
+    let mut where_info: Option<(usize, String, Option<usize>)> =
+        hint.map(|(line, text)| (line, text, None));
     if let Some(offset) = byte_offset_from_error(error) {
-        let (line, column) = line_column_at(source, offset);
-        let text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
-        let caret = format!(
-            "{}{}",
-            " ".repeat(column.saturating_sub(1)),
-            "^"
-        );
-        message.push_str(&format!(
-            "\n\nWhere: line {line}, column {column}\n  {text}\n  {caret}"
-        ));
+        // An EOF error points past the last character. Trim trailing
+        // whitespace first so the location lands on the last real line
+        // instead of an empty line after the code.
+        let effective = source.trim_end();
+        let clamped = offset.min(effective.len());
+        let (mut line, column) = line_column_at(effective, clamped);
+        let mut text = effective.lines().nth(line.saturating_sub(1)).unwrap_or("").to_string();
+        let mut where_column = Some(column);
+        if text.trim().is_empty() {
+            if let Some((last_line, last_text)) = effective
+                .lines()
+                .enumerate()
+                .filter(|(_, candidate)| !candidate.trim().is_empty())
+                .last()
+                .map(|(index, candidate)| (index + 1, candidate.to_string()))
+            {
+                line = last_line;
+                text = last_text;
+                where_column = None;
+            }
+        }
+        where_info = Some((line, text, where_column));
     }
-    message.push_str(&format!("\n\nHow to fix: {fix}"));
-    message.push_str(&format!("\nExample:\n  {}", example.replace('\n', "\n  ")));
+
+    let mut message = format!("What happened: {headline}\nWhy: {why}");
+    if let Some((line, text, column)) = where_info {
+        message.push_str(&format!(
+            "\nWhere: line {line}{}\n  {text}",
+            column
+                .map(|value| format!(", column {value}"))
+                .unwrap_or_default()
+        ));
+        if let Some(value) = column {
+            message.push_str(&format!("\n  {}{}", " ".repeat(value.saturating_sub(1)), "^"));
+        }
+    }
     message.push_str(&format!(
-        "\n\nHint: run one small change at a time, then run the program again."
+        "\nHow to fix: {fix}\nExample:\n  {}",
+        example.replace('\n', "\n  ")
     ));
-    message.push_str(&format!("\n\nTechnical details:\n{}", error.trim()));
     message
 }
 
@@ -7530,9 +8110,21 @@ fn require_meaningful_comments(source: &str, minimum: usize) -> Option<(bool, St
     Some((false, feedback))
 }
 
+fn with_correct_prefix(message: &str) -> String {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return "Correct.".to_string();
+    }
+    if trimmed.to_lowercase().starts_with("correct") {
+        trimmed.to_string()
+    } else {
+        format!("Correct. {trimmed}")
+    }
+}
+
 pub fn validate_guided_choice(step: &GuidedStep, answer: &str) -> (bool, String) {
     if answer == step.correct {
-        return (true, step.explanation.to_string());
+        return (true, with_correct_prefix(step.explanation));
     }
     if let Some(option) = step.options.iter().find(|o| o.value == answer) {
         if !option.feedback.is_empty() {
@@ -7561,7 +8153,7 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
     if step.custom_validator {
         if let Some(outcome) = custom_text_validator(lesson_sort, step, &normalized, answer) {
             return match outcome {
-                Ok(true) => (true, step.explanation.to_string()),
+                Ok(true) => (true, with_correct_prefix(step.explanation)),
                 Ok(false) => {
                     let feedback = if step.wrong_feedback.is_empty() {
                         "That answer does not include the idea this task is checking. Re-read the prompt and try again."
@@ -7576,7 +8168,7 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
     }
     let accepted: Vec<String> = step.accepted.iter().map(|a| normalize_guided_answer(a)).collect();
     if accepted.iter().any(|a| a == &normalized) {
-        return (true, step.explanation.to_string());
+        return (true, with_correct_prefix(step.explanation));
     }
     let feedback = if step.wrong_feedback.is_empty() {
         "That answer does not match yet. Compare it with the wording used in the lesson, then try again."
@@ -7678,7 +8270,7 @@ pub fn validate_guided_code(
             ),
         );
     }
-    (true, step.explanation.to_string())
+    (true, with_correct_prefix(step.explanation))
 }
 
 pub fn validate_guided_activity(
@@ -7734,8 +8326,8 @@ mod guided_tests {
             .flat_map(|l| l.steps.iter())
             .filter(|s| s.kind != GuidedKind::Summary)
             .count();
-        assert_eq!(total, 84);
-        assert_eq!(guided, 77);
+        assert_eq!(total, 88);
+        assert_eq!(guided, 81);
         for lesson in PYTHON_MODULE_ONE_LESSONS {
             assert!(!lesson.objectives.is_empty());
             assert!(!lesson.summary.is_empty());
@@ -7747,6 +8339,15 @@ mod guided_tests {
                     assert!(step.options.iter().all(|o| !o.feedback.is_empty()));
                 }
             }
+        }
+        for step in PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .flat_map(|lesson| lesson.steps.iter())
+            .filter(|step| step.kind == GuidedKind::Code || step.kind == GuidedKind::Debug)
+        {
+            assert!(!step.support_simpler.is_empty(), "{} has no simpler explanation", step.id);
+            assert!(!step.support_example.is_empty(), "{} has no second example", step.id);
+            assert!(!step.support_steps.is_empty(), "{} has no walkthrough", step.id);
         }
         assert_eq!(PYTHON_MODULE_TWO_LESSONS.len(), 5);
         assert_eq!(PYTHON_MODULE_THREE_LESSONS.len(), 8);
@@ -7834,22 +8435,103 @@ mod guided_tests {
         assert!(message.contains("Where: line 1"), "{message}");
         assert!(message.contains("How to fix:"), "{message}");
         assert!(message.contains("Example:"), "{message}");
-        assert!(message.contains("Technical details:"), "{message}");
-        assert!(message.contains(raw), "{message}");
+        assert!(message.contains("Why:"), "{message}");
+        assert!(!message.contains(raw), "raw error must not be repeated in the beginner feedback: {message}");
     }
 
     #[test]
-    fn beginner_error_covers_common_mistakes_and_keeps_raw_text() {
+    fn beginner_error_covers_common_mistakes_without_repeating_raw_text() {
         let indent = python_error_feedback(
             "IndentationError: expected an indented block at byte offset 10",
             "if True:\nprint(1)",
         );
         assert!(indent.contains("indented"), "{indent}");
-        assert!(indent.contains("Technical details"), "{indent}");
+        assert!(indent.contains("What happened:"), "{indent}");
+        assert!(!indent.contains("IndentationError: expected an indented block at byte offset 10"), "{indent}");
         let name = python_error_feedback("NameError: name 'Print' is not defined", "Print(\"hi\")");
-        assert!(name.contains("capitalisation"), "{name}");
-        assert!(name.contains("NameError"), "{name}");
+        assert!(name.contains("case-sensitive"), "{name}");
+        assert!(name.contains("'Print'"), "{name}");
+        assert!(!name.contains("NameError: name 'Print' is not defined"), "{name}");
         assert_eq!(python_error_feedback("", "print(1)"), "");
+    }
+
+    #[test]
+    fn beginner_error_uses_student_key_dict_and_list() {
+        let key = python_error_feedback(
+            "KeyError: 'Java'",
+            "counts = {\"Python\": 2}\nprint(counts[\"Java\"])",
+        );
+        assert!(key.contains("counts.get(\"Java\", \"not found\")"), "{key}");
+        assert!(key.contains("Where: line 2"), "{key}");
+        assert!(key.contains("Why:"), "{key}");
+        let index = python_error_feedback(
+            "IndexError: list index out of range",
+            "values = [10, 20]\nprint(values[5])",
+        );
+        assert!(index.contains("values has 2 items"), "{index}");
+        assert!(index.contains("values[1]"), "{index}");
+        assert!(index.contains("Where: line 2"), "{index}");
+    }
+
+    #[test]
+    fn beginner_error_covers_range_zero_timeout_output_and_eof() {
+        let range_zero = python_error_feedback(
+            "ValueError: range() arg 3 must not be zero",
+            "for value in range(1, 5, 0):\n    print(value)",
+        );
+        assert!(range_zero.contains("range(1, 5, 1)"), "{range_zero}");
+        assert!(range_zero.contains("step of 0"), "{range_zero}");
+        let timeout = python_error_feedback(
+            "RuntimeError: This program ran for too long without finishing. Check that loops change their condition correctly so they finish.",
+            "count = 0\nwhile count < 3:\n    print(count)\ncount += 1",
+        );
+        assert!(timeout.contains("outside the indented block"), "{timeout}");
+        assert!(timeout.contains("Indent the update"), "{timeout}");
+        let output = python_error_feedback(
+            "RuntimeError: TooMuchOutput: this program printed too much output and was stopped.",
+            "n = 1\nwhile n < 10:\n    print(n)\n    n += 1",
+        );
+        assert!(output.contains("printed too much output"), "{output}");
+        assert!(output.contains("Where: line 3"), "{output}");
+        assert!(!output.contains("did not finish"), "{output}");
+        let eof_source = "print(1)\nprint(2\n";
+        let eof = python_error_feedback(
+            &format!("SyntaxError: unexpected EOF at byte offset {}", eof_source.len()),
+            eof_source,
+        );
+        assert!(eof.contains("Where: line 2"), "{eof}");
+        assert!(!eof.contains("Where: line 3"), "{eof}");
+    }
+
+    #[test]
+    fn correct_feedback_prefix_and_wrong_output_lines() {
+        assert_eq!(with_correct_prefix("The loop adds every value."), "Correct. The loop adds every value.");
+        assert_eq!(with_correct_prefix("Correct. Already explicit."), "Correct. Already explicit.");
+        let missing = exact_output_feedback("1\n2", "1");
+        assert!(missing.contains("stopped early"), "{missing}");
+        let extra = exact_output_feedback("1", "1\n2");
+        assert!(extra.contains("extra"), "{extra}");
+    }
+
+    #[test]
+    fn project_sidebar_labels_are_consistent() {
+        assert_eq!(project_def_by_id("personal-introduction").expect("project").sidebar_label, "MODULE 1 PROJECT");
+        assert_eq!(project_def_by_id("study-session-tracker").expect("project").sidebar_label, "MODULE 2 PROJECT");
+        assert_eq!(project_def_by_id("study-progress-tracker").expect("project").sidebar_label, "FINAL PROJECT");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_output_limit_aborts_run_distinct_from_timeout() {
+        let flooded = run_sandbox_blocking("n = 1\nwhile n < 1000000:\n    print(n)\n    n += 1");
+        assert!(!flooded.ok, "flooding run must fail: {}", flooded.error);
+        assert!(flooded.error.contains("TooMuchOutput"), "{}", flooded.error);
+        assert!(flooded.stdout.chars().count() <= 4200, "output must be capped during the run, got {} chars", flooded.stdout.chars().count());
+        assert!(flooded.stdout.lines().count() <= 202, "output lines must be capped, got {}", flooded.stdout.lines().count());
+        let silent = run_sandbox_blocking("n = 1\nwhile n < 1000000:\n    n += 1");
+        assert!(!silent.ok, "silent infinite run must fail: {}", silent.error);
+        assert!(silent.error.contains("ran for too long"), "{}", silent.error);
+        assert!(!silent.error.contains("TooMuchOutput"), "{}", silent.error);
     }
 
     #[test]
@@ -8826,8 +9508,7 @@ fn project_workspace(
                     <p class="python-project-course-title">{course.title.clone().unwrap_or_else(|| "Python Beginner".to_string())}</p>
                 </header>
                 <h1 class="python-project-heading" tabindex="-1">{project.title}</h1>
-                <p class="python-project-brief-copy">{brief.objective}</p>
-                <p class="python-project-brief-copy">{brief.scenario}</p>
+
                 <p class="python-project-step-count">{format!("{} of {} steps complete · saved for this session", completed_count, steps_len)}</p>
                 <div class="python-project-progress-track" role="progressbar" aria-label="Project steps completed" aria-valuemin="0" aria-valuemax=steps_len.to_string() aria-valuenow=format!("{completed_count}")>
                     <span class="python-project-progress-bar" style=format!("width: {}%;", if steps_len == 0 { 0 } else { completed_count * 100 / steps_len })></span>
@@ -8835,17 +9516,19 @@ fn project_workspace(
                 <div class="python-project-step-content">
                     <p class="python-project-step-eyebrow">{format!("STEP {} OF {}", active + 1, steps_len)}</p>
                     <h2 class="python-project-step-title">{format!("Step {}: {}", active + 1, step.title)}</h2>
-                    <h3 class="python-project-section-title">"Learn"</h3>
-                    <p class="python-project-objective">{step.objective}</p>
+                    {(active == 0).then(|| view! {
+                        <div class="python-project-intro">
+                            <h3 class="python-project-section-title">"About this project"</h3>
+                            <p class="python-project-brief-copy">{brief.objective}</p>
+                            <p class="python-project-brief-copy">{brief.scenario}</p>
+                        </div>
+                    }).into_any()}
                     <h3 class="python-project-section-title">"Your task"</h3>
                     <ol class="python-project-instructions-list">
                         {step.instructions.iter().map(|ins| view! { <li>{*ins}</li> }.into_any()).collect::<Vec<_>>()}
                     </ol>
-                    <h3 class="python-project-section-title">"Exact requirements"</h3>
-                    <ol class="python-project-brief-list">
-                        {brief.requirements.iter().map(|r| view! { <li>{*r}</li> }.into_any()).collect::<Vec<_>>()}
-                    </ol>
-                    <p class="python-project-expected">{format!("Expected behaviour: {}", step.expected)}</p>
+                    <h3 class="python-project-section-title">"Expected output"</h3>
+                    <p class="python-project-expected">{step.expected}</p>
                 </div>
                 <details class="python-project-hints">
                     <summary class="python-project-hint-button">"Show hints"</summary>
@@ -8853,17 +9536,7 @@ fn project_workspace(
                         {step.hints.iter().map(|hint| view! { <li>{*hint}</li> }.into_any()).collect::<Vec<_>>()}
                     </ol>
                 </details>
-                <section class="python-project-examples">
-                    <h3 class="python-project-section-title">"Example output (not code to copy)"</h3>
-                    <pre class="python-project-sample-output">{brief.sample_output}</pre>
-                </section>
-                <details class="python-project-brief">
-                    <summary>"Self-review checklist (not automatically graded)"</summary>
-                    <ul class="python-project-brief-list">
-                        {brief.self_review.iter().map(|item| view! { <li>{*item}</li> }.into_any()).collect::<Vec<_>>()}
-                    </ul>
-                    <p class="python-project-brief-note">{brief.no_solution_note}</p>
-                </details>
+
                 <p class=format!("python-project-feedback{}", if effective_kind.is_empty() { "".to_string() } else { format!(" {effective_kind}") }) role="status" aria-live="polite">{effective_feedback}</p>
                 <p class="python-project-storage-notice" role="status" hidden=true>{""}</p>
                 <div class="python-project-step-navigation">
@@ -9587,9 +10260,11 @@ fn GuidedLessonView(
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<String>>()
                     .join("\n");
-                let combined_error = python_error_feedback(&raw_error, &source_async);
+                // The console keeps the raw Python error as the technical
+                // record; the feedback panel shows the beginner explanation
+                // from validate_guided_code, without repeating the traceback.
                 outputs.update(|m| {
-                    m.insert(step_id.clone(), (stdout.clone(), combined_error));
+                    m.insert(step_id.clone(), (stdout.clone(), raw_error.clone()));
                 });
                 if !ok {
                     let run = RunResult { ok: false, stdout: stdout.clone(), stderr, error: error.clone() };
@@ -9734,7 +10409,7 @@ fn GuidedLessonView(
                 <div class="python-guided-header-copy">
                     <p class="course-learning-eyebrow">{format!("GUIDED LESSON · {}", module_title.to_uppercase())}</p>
                     <h1 class="course-learning-lesson-heading python-guided-heading">{lesson.title}</h1>
-                    <p class="python-guided-subtitle">"One idea at a time. Read the explanation, complete the task, and unlock the next step. Your answers and code drafts stay in this browser."</p>
+                    <p class="python-guided-subtitle">"One idea at a time. Read the explanation, complete the task, and unlock the next step. Passing a step unlocks the next one; the lesson itself is marked complete only at the milestone at the end. Your answers and code drafts stay in this browser."</p>
                 </div>
                 <div class="python-guided-header-progress">
                     <p class="python-guided-step-count">{move || {
@@ -9914,6 +10589,40 @@ fn GuidedLessonView(
                                     } else {
                                         view! { <p class="python-guided-hint-copy">"All hints for this step are visible."</p> }.into_any()
                                     }}
+                                </div>
+                            }.into_any()
+                        }
+                    }}
+                    {move || {
+                        let step = current_step();
+                        let has_support = !step.support_simpler.is_empty()
+                            || !step.support_example.is_empty()
+                            || !step.support_steps.is_empty();
+                        if !has_support {
+                            view! { <div class="python-guided-support" hidden=true></div> }.into_any()
+                        } else {
+                            view! {
+                                <div class="python-guided-support">
+                                    <h3 class="python-guided-panel-title">"Not quite clicking? Try another explanation"</h3>
+                                    <p class="python-guided-hint-copy">"These explain the same idea in a different way. Open one at a time, then return to the task."</p>
+                                    {(!step.support_simpler.is_empty()).then(|| view! {
+                                        <details class="python-guided-support-item">
+                                            <summary>"Explain it more simply"</summary>
+                                            <p class="python-guided-support-copy">{step.support_simpler}</p>
+                                        </details>
+                                    }).into_any()}
+                                    {(!step.support_example.is_empty()).then(|| view! {
+                                        <details class="python-guided-support-item">
+                                            <summary>"Show another example"</summary>
+                                            <p class="python-guided-support-copy">{step.support_example}</p>
+                                        </details>
+                                    }).into_any()}
+                                    {(!step.support_steps.is_empty()).then(|| view! {
+                                        <details class="python-guided-support-item">
+                                            <summary>"Walk me through it step by step"</summary>
+                                            <p class="python-guided-support-copy">{step.support_steps}</p>
+                                        </details>
+                                    }).into_any()}
                                 </div>
                             }.into_any()
                         }
@@ -10163,12 +10872,18 @@ fn GuidedLessonView(
                                         if feedback_state.0 == step_id_static && feedback_state.2 == "success" && selected == value {
                                             cls.push_str(" correct");
                                         }
+                                        let accessible_label = if label.contains('\n') {
+                                            format!("{} (shown on separate lines)", label.replace('\n', " / "))
+                                        } else {
+                                            label.to_string()
+                                        };
                                         view! {
                                             <label class=cls>
                                                 <input
                                                     type="radio"
                                                     name=fieldset_name.clone()
                                                     value=value
+                                                    aria-label=accessible_label
                                                     checked=is_selected
                                                     on:change=move |ev| {
                                                         let v = event_target_value(&ev);
@@ -10977,8 +11692,7 @@ fn ProjectWorkspaceView(
                     <p class="python-project-course-title">{course_title.clone()}</p>
                 </header>
                 <h1 class="python-project-heading" tabindex="-1">{project.title}</h1>
-                <p class="python-project-brief-copy">{brief.objective}</p>
-                <p class="python-project-brief-copy">{brief.scenario}</p>
+
                 <p class="python-project-step-count">
                     {move || format!("{} of {} steps complete · saved to your account", progress.get().completed_code.len(), steps_len)}
                 </p>
@@ -10999,17 +11713,19 @@ fn ProjectWorkspaceView(
                         <div class="python-project-step-content">
                             <p class="python-project-step-eyebrow">{format!("STEP {} OF {}", p.active_step + 1, steps_len)}</p>
                             <h2 class="python-project-step-title">{format!("Step {}: {}", p.active_step + 1, step.title)}</h2>
-                            <h3 class="python-project-section-title">"Learn"</h3>
-                            <p class="python-project-objective">{step.objective}</p>
+                            {(p.active_step == 0).then(|| view! {
+                                <div class="python-project-intro">
+                                    <h3 class="python-project-section-title">"About this project"</h3>
+                                    <p class="python-project-brief-copy">{brief.objective}</p>
+                                    <p class="python-project-brief-copy">{brief.scenario}</p>
+                                </div>
+                            }).into_any()}
                             <h3 class="python-project-section-title">"Your task"</h3>
                             <ol class="python-project-instructions-list">
                                 {step.instructions.iter().map(|ins| view! { <li>{*ins}</li> }.into_any()).collect::<Vec<_>>()}
                             </ol>
-                            <h3 class="python-project-section-title">"Exact requirements"</h3>
-                            <ol class="python-project-brief-list">
-                                {brief.requirements.iter().map(|r| view! { <li>{*r}</li> }.into_any()).collect::<Vec<_>>()}
-                            </ol>
-                            <p class="python-project-expected">{format!("Expected behaviour: {}", step.expected)}</p>
+                            <h3 class="python-project-section-title">"Expected output"</h3>
+                            <p class="python-project-expected">{step.expected}</p>
                         </div>
                     }.into_any()
                 }}
@@ -11054,17 +11770,7 @@ fn ProjectWorkspaceView(
                         }
                     }}
                 </div>
-                <section class="python-project-examples">
-                    <h3 class="python-project-section-title">"Example output (not code to copy)"</h3>
-                    <pre class="python-project-sample-output">{brief.sample_output}</pre>
-                </section>
-                <details class="python-project-brief">
-                    <summary>"Self-review checklist (not automatically graded)"</summary>
-                    <ul class="python-project-brief-list">
-                        {brief.self_review.iter().map(|item| view! { <li>{*item}</li> }.into_any()).collect::<Vec<_>>()}
-                    </ul>
-                    <p class="python-project-brief-note">{brief.no_solution_note}</p>
-                </details>
+
                 <p
                     class=move || {
                         let kind = feedback.get().1;
@@ -11610,7 +12316,7 @@ fn build_lesson_dialog(
                             >
                                 <span class="course-learning-project-icon">"✦"</span>
                                 <span class="course-learning-project-title">{def.title}</span>
-                                <span class="course-learning-project-state">{format!("Start {} · {} coding steps", if def.sidebar_label == "FINAL PROJECT" { "Final Project" } else { "Module Project" }, def.steps.len())}</span>
+                                <span class="course-learning-project-state">{format!("Start {} · {} coding steps", match def.id { "personal-introduction" => "Module 1 Project", "study-session-tracker" => "Module 2 Project", _ => "Final Project" }, def.steps.len())}</span>
                             </a>
                         </section>
                     }.into_any());

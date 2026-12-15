@@ -343,7 +343,7 @@ function appendProjectMarkdown(lines, brief, heading, revisionHeading, revision)
   lines.push("");
   lines.push("This shows the expected shape of the finished program. It is an example, not code to copy.");
   lines.push("");
-  lines.push("```text");
+  lines.push("```example-output");
   lines.push(brief.sampleOutput);
   lines.push("```");
   lines.push("");
@@ -407,10 +407,17 @@ function activityMarkdown(step) {
       lines.push("**Starter code:**\n\n```python\n" + step.starterCode.replace(/\n$/, "") + "\n```");
     }
     if (step.expectedOutput !== undefined) {
-      lines.push("**Expected output:**\n\n```text\n" + String(step.expectedOutput).replace(/\n$/, "") + "\n```");
+      lines.push("**Expected output:**\n\n```output\n" + String(step.expectedOutput).replace(/\n$/, "") + "\n```");
     }
     if (step.expectedBehaviour) lines.push(`**Expected behaviour:** ${step.expectedBehaviour}`);
     if (step.explanation) lines.push(`**Why this works:** ${step.explanation}`);
+  }
+
+  if (step.support) {
+    lines.push("#### Need another explanation?");
+    if (step.support.simpler) lines.push(`**Explain it more simply:** ${step.support.simpler}`);
+    if (step.support.example) lines.push(`**Another example:**\n\n\`\`\`example\n${step.support.example}\n\`\`\``);
+    if (step.support.steps) lines.push(`**Step by step:**\n\n${step.support.steps}`);
   }
 
   if (step.hints?.length) {
@@ -498,7 +505,7 @@ export function lessonToMarkdown(lesson) {
     lines.push("");
     lines.push("This shows the expected shape of the finished program. It is an example, not code to copy.");
     lines.push("");
-    lines.push("```text");
+    lines.push("```example-output");
     lines.push(FINAL_PROJECT_BRIEF.sampleOutput);
     lines.push("```");
     lines.push("");

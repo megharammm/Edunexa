@@ -47,16 +47,143 @@ const mergeMistakes = (...lessons) => {
 const mergeSummaries = (...lessons) => unique(lessons.flatMap((lesson) => lesson.summary));
 
 // ---------------------------------------------------------------------------
+// Beginner confusion recovery.
+//
+// Each entry powers three extra help actions on a step: a simpler explanation,
+// a different worked example, and a step-by-step walkthrough. They are written
+// per lesson because the same source step (for example lesson07 "guided") is
+// reused in more than one place.
+// ---------------------------------------------------------------------------
+const SUPPORT = {
+  2: {
+    guided: {
+      simpler: "print() is the instruction that shows text on the screen. Whatever you put inside the quotes is shown exactly as written.",
+      example: 'print("Hello")\n# Console: Hello',
+      steps: "1. Type print.\n2. Open a bracket: (\n3. Write the message inside matching quotes.\n4. Close the bracket: )\n5. Run the program and read the Console."
+    },
+    debug: {
+      simpler: "Python matches names exactly. print and Print are two different names, and only print exists.",
+      example: 'print("Hi")   # works\nPrint("Hi")   # NameError: Print is not defined',
+      steps: "1. Read the error: the name Print is not defined.\n2. Find Print on the reported line.\n3. Change only the capital P to a lowercase p.\n4. Run again."
+    }
+  },
+  3: {
+    guided: {
+      simpler: "Each print() call starts a new line. Two calls produce two lines, in the order you write them.",
+      example: 'print("HELLO")\nprint("World")\n# HELLO\n# World',
+      steps: "1. First print: the heading text exactly as shown.\n2. Second print: the Name line exactly as shown.\n3. Run and compare both lines, including capitals."
+    },
+    debug: {
+      simpler: "A function call needs both brackets. print(\"Profile saved\" has an opening bracket but no closing one, so Python reaches the end of the line still waiting.",
+      example: 'print("Saved")   # complete call\nprint("Saved"    # SyntaxError',
+      steps: "1. Find the line named in the error.\n2. Count the ( and the ).\n3. Add the missing ).\n4. Run the program again."
+    }
+  },
+  4: {
+    "guided-sep": {
+      simpler: "sep is the character print puts between values. It is not part of any value.",
+      example: 'print("A", "B", sep="-")\n# A-B',
+      steps: "1. Put the three values in one print() call.\n2. Add sep= after them.\n3. Put the exact separator character inside the quotes.\n4. Run and compare."
+    },
+    "debug-sep": {
+      simpler: "The output A B C means print used its default separator, a space. The values are already right; the separator is not.",
+      example: 'sep=" "  ->  A B C\nsep="-"  ->  A-B-C',
+      steps: "1. Compare the expected line with the actual line.\n2. Notice that only the character between values differs.\n3. Change the value inside sep, nothing else.\n4. Run again."
+    },
+    guided: {
+      simpler: "A comment is a note for people. Python skips the whole line, so a comment never appears in the Console.",
+      example: '# Show a welcome message\nprint("Hello!")\n# Console: Hello!',
+      steps: "1. Start the first line with #.\n2. Explain why the greeting exists, in your own words.\n3. Put the print() call on the next line.\n4. Run and check the comment is invisible."
+    },
+    "debug-comment": {
+      simpler: "// starts a comment in some languages, but Python uses #. Python tries to run // as code, which fails.",
+      example: '# This is a Python comment\nprint("Hi")',
+      steps: "1. Look at the first line.\n2. Replace // with #.\n3. Keep the explanation words.\n4. Run again."
+    },
+    independent: {
+      simpler: "Only print() lines change the Console. Comments explain the code to a human and are invisible when the program runs.",
+      example: '# Heading for the report\nprint("REPORT")\n# Learner details\nprint("Name: Sam")',
+      steps: "1. Print the heading.\n2. Above the name line, add a comment about the learner.\n3. Print the name and goal lines.\n4. Compare all three lines exactly."
+    }
+  },
+  5: {
+    "guided-variables": {
+      simpler: "A variable is a labelled box. language = \"Python\" puts text in the box, and print(language) reads the box.",
+      example: 'city = "Delhi"\nprint(city)\n# Delhi',
+      steps: "1. Write language = \"Python\" with quotes.\n2. Write year = 1991 without quotes.\n3. Print language.\n4. Print year."
+    },
+    "debug-variable": {
+      simpler: "Quotes turn a name into text. print(\"name\") shows the word name; print(name) shows the value stored in the variable.",
+      example: 'colour = "blue"\nprint("colour")  # colour\nprint(colour)    # blue',
+      steps: "1. Find the print line.\n2. Check whether its argument has quotes.\n3. Remove the quotes.\n4. Run again."
+    }
+  },
+  6: {
+    guided: {
+      simpler: "The colon means a block starts here. The next line must be pushed right by four spaces so Python knows it belongs to the if.",
+      example: 'if 10 > 5:\n    print("bigger")\n# bigger',
+      steps: "1. score = 80.\n2. Write if score >= 50: with the colon.\n3. On the next line, four spaces then print(\"Pass\").\n4. Run and check the output is exactly Pass."
+    },
+    "debug-indent": {
+      simpler: "Python uses the leading spaces to decide which lines are inside the if. A line at the left edge is outside the block.",
+      example: 'if True:\n    print("inside")\nprint("outside")',
+      steps: "1. Read the IndentationError.\n2. Find the line directly after the colon.\n3. Add four spaces at its start.\n4. Run again."
+    }
+  },
+  7: {
+    "guided-mixed": {
+      simpler: "A variable stores a value once, print can show it whenever you need it, and sep controls the text between values.",
+      example: 'city = "Pune"\nprint("City", city, sep=": ")\n# City: Pune',
+      steps: "1. course = \"Python Basics\".\n2. Print the heading.\n3. Print the label and the variable with sep=\": \".\n4. Run and compare both lines."
+    },
+    "debug-mixed": {
+      simpler: "There are two separate problems here: an unclosed quote swallows the next line, and a colon needs an indented line after it.",
+      example: 'word = "Hi"\nif True:\n    print(word)',
+      steps: "1. Close the first quote pair.\n2. Run; read the next error.\n3. Indent the Done line by four spaces.\n4. Run again."
+    },
+    "independent-mixed": {
+      simpler: "Build it in pieces: variables first, then the heading, then each labelled line, then the condition and its indented print.",
+      example: 'name = "Sam"\nprint("Name", name, sep=": ")',
+      steps: "1. Create subject and score.\n2. Print the heading.\n3. Print the two labelled lines with sep.\n4. Add if score >= 60: with an indented print."
+    }
+  }
+};
+
+// Attaches support content without mutating the shared source lesson objects.
+const applySupport = (lesson) => {
+  const support = SUPPORT[lesson.sortOrder];
+  if (!support) return lesson;
+  return {
+    ...lesson,
+    steps: lesson.steps.map((entry) => (support[entry.id] ? { ...entry, support: support[entry.id] } : entry))
+  };
+};
+
+
+
+// ---------------------------------------------------------------------------
 // Lesson 1 - the original zero-knowledge opening, with the two long English
 // algorithm tasks turned into a precision check and an ordering activity.
 // ---------------------------------------------------------------------------
 const lessonOne = {
   sortOrder: 1,
   title: "Understanding Programming and Algorithms",
-  minutes: 24,
+  minutes: 26,
   objectives: lesson01.objectives,
   steps: [
-    ...take(lesson01, ["hook", "what", "algorithm", "execution", "check-algorithm", "predict"]),
+    ...take(lesson01, ["hook", "what", "algorithm"]),
+    choice("marks-algorithm", "Trace an algorithm with marks", {
+      prompt: "Follow this algorithm:\n1. Start with the marks 70, 82 and 64.\n2. Add all three marks together.\n3. Divide the total by 3.\n4. Display the result.\n\nWhat is displayed?",
+      options: [
+        { value: "72", label: "72", feedback: "Correct. 70 + 82 + 64 = 216, and 216 / 3 = 72." },
+        { value: "216", label: "216", feedback: "216 is the total after step 2. The algorithm then divides by 3." },
+        { value: "70", label: "70", feedback: "70 is only the first mark. The algorithm uses all three marks." },
+        { value: "264", label: "264", feedback: "That total is not the sum of these three marks. Add 70 + 82 first, then add 64." }
+      ],
+      correct: "72",
+      explanation: "The algorithm adds every mark, then divides by how many marks there are. Both the order and the count matter."
+    }),
+    ...take(lesson01, ["execution", "check-algorithm", "predict"]),
     choice("guided-alarm-choice", "Guided activity: make the alarm algorithm precise", {
       prompt: "A phone alarm must choose a time, save it, compare the current time with the saved time, and ring. Which step list is the most precise algorithm?",
       options: [
@@ -123,12 +250,15 @@ const lessonTwo = {
 const lessonThree = {
   sortOrder: 3,
   title: "Installing and Running Python",
-  minutes: 34,
+  minutes: 40,
   objectives: unique([...lesson05.objectives, ...lesson06.objectives, ...lesson07.objectives]),
   steps: [
-    ...take(lesson05, ["hook", "steps", "terminal", "check-path", "predict-version", "guided-version", "guided-run", "debug-store"]),
+    // Run a program first, then explain installation. A beginner should feel the
+    // result before meeting installers, PATH and interpreter selection.
+    ...take(lesson05, ["hook"]),
+    ...take(lesson07, ["anatomy", "guided", "debug", "workflow"]),
+    ...take(lesson05, ["what-install", "steps", "terminal", "check-path", "predict-version", "guided-version", "guided-run", "debug-store"]),
     ...take(lesson06, ["setup", "check-roles", "debug-interpreter"]),
-    ...take(lesson07, ["guided", "debug"]),
     step(lesson05, "recap"),
     step(lesson05, "review")
   ],
@@ -467,4 +597,4 @@ export const PYTHON_MODULE_ONE_LESSONS = [
   lessonFive,
   lessonSix,
   lessonSeven
-];
+].map(applySupport);

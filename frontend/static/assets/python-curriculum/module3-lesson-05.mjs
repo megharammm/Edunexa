@@ -15,7 +15,7 @@ export const lesson = {
   prerequisites: [
     "Module 3 Lesson 3: lists, indexes, slices and membership.",
     "Module 3 Lesson 4: loops and accumulators over collections.",
-    "Module 1 Lesson 8: print() with several values."
+    "Module 1 Lesson 4: print() with several values."
   ],
   steps: [
     read("hook", "Most real data arrives as text", `
@@ -36,7 +36,7 @@ print(name[1:3])
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 4
 A
 a
@@ -52,7 +52,7 @@ name = "Asha"
 name[0] = "a"
 \`\`\`
 
-\`\`\`text
+\`\`\`error
 TypeError: 'str' object does not support item assignment
 \`\`\`
 
@@ -73,7 +73,7 @@ print("Hello".upper())
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Asha Rao
 asha rao
 ['Asha', 'Rao']
@@ -100,7 +100,7 @@ for ch in "hi":
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 True
 True
 True

@@ -1,12 +1,20 @@
+// Each entry explains what happened, why, and what to check next. The order
+// matters: the most specific pattern must win before a broader one.
 const ERROR_HINTS = [
-  [/IndentationError|unexpected indent|expected an indented block/i, "Check the spaces at the start of the line. Python uses indentation to decide which lines belong to a block."],
-  [/PermissionError.*beginner-safe/i, "This practice runner only allows the functions introduced so far. Check spelling and capitalisation; the output function is print, all lowercase."],
-  [/SyntaxError.*(?:unterminated|EOL|string literal)|unterminated string/i, "A quotation mark is probably missing. Every opening quote needs a matching closing quote."],
-  [/SyntaxError.*(?:was never closed|\)|\])|unexpected EOF/i, "A bracket is probably missing. Check that every opening parenthesis has a closing parenthesis."],
-  [/NameError.*name ['\"]?(Print|Println|PRINT)/i, "Python is case-sensitive. The built-in function is spelled print, with a lowercase p."],
-  [/NameError/i, "Python does not recognise a name in your code. Check spelling, capitalisation, and whether you wrapped text in quotes."],
-  [/TypeError/i, "The values and the operation do not match. Check whether you are mixing text and numbers or missing quotation marks."],
-  [/ZeroDivisionError/i, "A calculation tried to divide by zero. Check the values used in the division."]
+  [/TooMuchOutput|too much output/i, "A loop printed line after line without finishing, so the run was stopped at the output limit.", "Make the loop finish, or move the final print() outside the loop so it runs once. Check the print() indentation."],
+  [/ran for too long/i, "The program did not finish because a loop condition never became False.", "Make sure the value tested by the loop changes on every pass, inside the indented block."],
+  [/range\(\) arg 3 must not be zero/i, "range() was given a step of 0, so every pass would produce the same value forever.", "Use a non-zero step such as range(1, 5, 1); step -1 counts down."],
+  [/IndentationError|unexpected indent|expected an indented block/i, "The spaces at the start of a line do not match the block structure.", "Indent the line after a colon by four spaces, and keep every line in the same block aligned."],
+  [/PermissionError.*beginner-safe/i, "This practice runner only allows the functions introduced so far.", "Check spelling and capitalisation. The output function is print, all lowercase."],
+  [/SyntaxError.*(?:unterminated|EOL|string literal)|unterminated string/i, "A quotation mark is missing, so Python kept reading text until the line ended.", "Give every opening quote a matching closing quote of the same kind."],
+  [/SyntaxError.*(?:was never closed|\)|\])|unexpected EOF/i, "A bracket was opened but never closed, so Python reached the end of the file still waiting.", "Count the opening and closing parentheses on the reported line."],
+  [/SyntaxError.*expected ':'/i, "A line that starts a block is missing its colon.", "End the if, elif, else, for, while or def line with a colon."],
+  [/NameError.*name ['\"]?(Print|Println|PRINT)/i, "Python is case-sensitive, so Print is a different name from print.", "Write the built-in function as print with a lowercase p."],
+  [/NameError/i, "Python does not recognise a name in your code. It was never assigned, or it is spelled differently.", "Check spelling and capitalisation, and put text inside quotes."],
+  [/KeyError/i, "A dictionary key does not exist, so there is no value to read.", "Print the dictionary's keys or use .get(key, default) for keys that may be missing."],
+  [/IndexError/i, "A list index points outside the list.", "Remember that the first item is index 0 and the last is len(list) - 1."],
+  [/TypeError/i, "The values and the operation do not match. Python cannot combine these types.", "Check whether you are mixing text and numbers, and convert with str() or int() when needed."],
+  [/ZeroDivisionError/i, "A calculation tried to divide by zero, which has no defined result.", "Check the value used as the divisor before dividing."]
 ];
 
 export function normalizeOutput(value) {
@@ -19,15 +27,55 @@ export function normalizeAnswer(value) {
 
 export function pythonErrorFeedback(error, activity = {}, source = "") {
   const text = String(error || "Unknown Python error");
-  if (/PermissionError/.test(text) && /\bPrint\s*\(/.test(String(source || ""))) {
-    return "Python is case-sensitive. Print with a capital P is not the built-in function; write print with a lowercase p and run the program again.";
+  const lastLine = text.split("\n").filter(Boolean).slice(-1)[0] || text;
+  const sourceText = String(source || "");
+  if (/PermissionError/.test(text) && /\bPrint\s*\(/.test(sourceText)) {
+    return [
+      "Python stopped with an error.",
+      "",
+      "What happened: Python is case-sensitive, so Print is not the built-in function.",
+      "What to check: write print with a lowercase p, then run the program again.",
+      "",
+      `The error message says: ${lastLine}`
+    ].join("\n");
   }
-  for (const [pattern, hint] of ERROR_HINTS) {
-    if (pattern.test(text)) {
-      return `Python stopped with an error. ${hint} The error message says: ${text.split("\n").filter(Boolean).slice(-1)[0] || text}`;
+  let where = "";
+  const lineMatch = text.match(/\bline (\d+)\b/i);
+  if (lineMatch) {
+    where = `Where: line ${lineMatch[1]}\n`;
+  } else {
+    const offsetMatch = text.match(/byte offset (\d+)/i);
+    if (offsetMatch && sourceText) {
+      const effective = sourceText.replace(/\s+$/, "");
+      const clamped = Math.min(Number(offsetMatch[1]), effective.length);
+      const effectiveLines = effective.split("\n");
+      let line = effective.slice(0, clamped).split("\n").length;
+      while (line > 1 && !(effectiveLines[line - 1] || "").trim()) line -= 1;
+      where = `Where: line ${line} (from byte offset ${offsetMatch[1]})\n`;
     }
   }
-  return `Python stopped with an error. Read the last line of the message first: ${text.split("\n").filter(Boolean).slice(-1)[0] || text}`;
+  for (const [pattern, why, check] of ERROR_HINTS) {
+    if (pattern.test(text)) {
+      return [
+        "Python stopped with an error.",
+        "",
+        `What happened: ${why}`,
+        `Why it matters: ${check}`,
+        where.trimEnd(),
+        `The error message says: ${lastLine}`,
+        "",
+        "Change one thing, then run the program again."
+      ].join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    }
+  }
+  return [
+    "Python stopped with an error.",
+    "",
+    "What happened: Python could not run the program as written.",
+    "What to check: read the last line of the message, then look at the line it names.",
+    where.trimEnd(),
+    `The error message says: ${lastLine}`
+  ].filter(Boolean).join("\n");
 }
 
 function firstDifference(expected, actual) {
@@ -54,6 +102,12 @@ function exactOutputFeedback(expected, actual) {
   }
   const difference = firstDifference(expected, actual);
   if (difference) {
+    if (difference.actualLine === "(no line)") {
+      return `Your output stopped early at line ${difference.line}. Expected "${difference.expectedLine}" but the console shows nothing there. Check that every expected line has a print() and that no condition or break skips the last ones.`;
+    }
+    if (difference.expectedLine === "(no line)") {
+      return `Your output has extra lines beyond the expected output. Line ${difference.line} shows "${difference.actualLine}" but nothing is expected there. Move that print() outside the loop, or stop the loop so the extra line is never printed.`;
+    }
     return `Your output differs at line ${difference.line}. Expected "${difference.expectedLine}" but the console shows "${difference.actualLine}". Check spelling, spaces, punctuation, and the order of your print() statements.`;
   }
   return "Your output is close, but it does not match exactly. Compare the expected and actual panels line by line.";
@@ -74,7 +128,7 @@ function sourceRuleFeedback(rule) {
 export function validateChoice(activity, answer) {
   const selected = String(answer ?? "");
   if (selected === activity.correct) {
-    return { passed: true, feedback: activity.explanation };
+    return { passed: true, feedback: /^correct/i.test(activity.explanation || "") ? activity.explanation : `Correct. ${activity.explanation}` };
   }
   const option = (activity.options || []).find((item) => item.value === selected);
   return {
@@ -92,7 +146,7 @@ export function validateText(activity, answer) {
   }
   if (typeof activity.validateAnswer === "function") {
     const result = activity.validateAnswer(normalized, String(answer ?? ""));
-    if (result === true) return { passed: true, feedback: activity.explanation };
+    if (result === true) return { passed: true, feedback: /^correct/i.test(activity.explanation || "") ? activity.explanation : `Correct. ${activity.explanation}` };
     if (result && typeof result === "object") return result;
     return {
       passed: false,
@@ -101,7 +155,7 @@ export function validateText(activity, answer) {
   }
   const accepted = (activity.accepted || []).map(normalizeAnswer);
   if (accepted.includes(normalized)) {
-    return { passed: true, feedback: activity.explanation };
+    return { passed: true, feedback: /^correct/i.test(activity.explanation || "") ? activity.explanation : `Correct. ${activity.explanation}` };
   }
   return {
     passed: false,
@@ -119,7 +173,7 @@ export function validateCode(activity, { source = "", output = "", error = "" } 
 
   if (typeof check.custom === "function") {
     const custom = check.custom(String(source || ""), normalized);
-    if (custom === true) return { passed: true, feedback: activity.explanation };
+    if (custom === true) return { passed: true, feedback: /^correct/i.test(activity.explanation || "") ? activity.explanation : `Correct. ${activity.explanation}` };
     if (custom && typeof custom === "object") return custom;
   }
 

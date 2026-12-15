@@ -22,7 +22,7 @@ This is the last assessment of Python Beginner. It combines everything from Modu
 
 Two coding tasks probe the combination directly: a counting function over a list, and a record built as a dictionary and read back through a helper. The debugging task targets the subtlest placement bug of the module: a \`return\` indented one level too deep, inside the loop it was meant to follow.
 
-Immediately after this assessment, the course outline opens the **Study Progress Tracker** capstone: one program, built step by step, that uses every Beginner idea together. Passing this assessment means you already command each ingredient the capstone needs.
+This is a practice assessment, not a graded exam. The course outline already includes the **Study Progress Tracker** capstone, available at any time: one program, built step by step, that uses every Beginner idea together. Passing this assessment means you already command each ingredient the capstone needs.
 `),
     read("worked-example", "Worked example: functions over collections", `
 Read this combined program slowly. Every line uses an idea from the last four lessons:
@@ -43,7 +43,7 @@ print(record["name"], label(record["score"]))
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Pass
 Asha Retry
 \`\`\`
@@ -51,7 +51,7 @@ Asha Retry
 Walkthrough: \`label\` is defined first but not run. \`scores[0]\` is 82, so \`label(82)\` takes the first branch and **returns** \`"Pass"\` to the outer print(). The dictionary stores the second score (45) under \`"score"\`. The last line reads \`record["name"]\` (\`"Asha"\`) and \`record["score"]\` (45), passes 45 through \`label\`, and prints both results with one print(): \`Asha Retry\`. Notice the division of labour - the function decides, the collections carry the data, and the prints at the outer level display results. That separation is the architecture of the final project.
 `),
     choice("predict-assessment", "Predict: a counting function over a list", {
-      prompt: "What does this program print? def count_big(values): total = 0; for value in values: if value >= 60: total += 1; return total; then print(count_big([82, 45, 90])).",
+      prompt: "What does this program print?\n\ndef count_big(values):\n    total = 0\n    for value in values:\n        if value >= 60:\n            total += 1\n    return total\n\nprint(count_big([82, 45, 90]))",
       options: [
         { value: "2", label: "2", feedback: "Correct. 82 and 90 are at least 60, so the counter reaches 2 and is returned, then printed by the caller." },
         { value: "3", label: "3", feedback: "45 is below 60, so it never increments the counter. Only two of the three values qualify." },

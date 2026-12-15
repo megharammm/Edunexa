@@ -45,7 +45,7 @@ A single-line comment begins with the hash symbol \`#\`. Everything after \`#\` 
 print("Welcome to Python!")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Welcome to Python!
 \`\`\`
 
@@ -57,7 +57,7 @@ A comment can also appear after a statement. This is called an **inline comment*
 print("Hello")  # Display a greeting
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Hello
 \`\`\`
 
@@ -71,7 +71,7 @@ print("Name: Ravi")
 print("Course: CSE")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Name: Ravi
 Course: CSE
 \`\`\`
@@ -83,7 +83,7 @@ Comments can also be used to temporarily disable a line while testing:
 print("This line still runs")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 This line still runs
 \`\`\`
 
@@ -145,7 +145,7 @@ print("Course: CSE")  # Short label for the course
 print("Goal: Learn Python")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 STUDENT PROFILE
 Name: Meera
 Course: CSE
@@ -162,7 +162,7 @@ print("Step 1")
 print("Step 3")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Step 1
 Step 3
 \`\`\`

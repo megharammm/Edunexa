@@ -15,7 +15,7 @@ export const lesson = {
   prerequisites: [
     "Module 3 Lesson 1: def definitions, parameters, arguments and return values.",
     "Module 2 Lesson 2: if/elif/else branches inside an indented function body.",
-    "Module 1 Lesson 8: print() with several values and sep."
+    "Module 1 Lesson 4: print() with several values and sep."
   ],
   steps: [
     read("hook", "Sensible defaults make calls shorter", `
@@ -40,7 +40,7 @@ print(describe(quantity=2, price=100))
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 3 items cost 750
 2 items cost 200
 \`\`\`
@@ -63,7 +63,7 @@ print(welcome(course="Java", name="Asha"))
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Welcome Asha to Python
 Welcome Asha to Java
 Welcome Asha to Java
@@ -88,7 +88,7 @@ print(score)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 0
 82
 \`\`\`
@@ -108,7 +108,7 @@ print(with_tax(100))
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 118.0
 \`\`\`
 
@@ -126,7 +126,7 @@ That works, but a function that quietly depends on an outer variable is harder t
       explanation: "When an argument is omitted, the parameter keeps its default. welcome(\"Mia\") therefore uses course = \"Python\"."
     }),
     choice("predict-scope", "Predict: scope protects the caller", {
-      prompt: "What does this program print? score = 82; def reset(marks): marks = 0; return marks; then print(reset(score)) and print(score).",
+      prompt: "What does this program print?\n\nscore = 82\n\ndef reset(marks):\n    marks = 0\n    return marks\n\nprint(reset(score))\nprint(score)",
       options: [
         { value: "082", label: "0 then 82", feedback: "Correct. The function returns its local marks value 0, while the caller's score variable is untouched at 82." },
         { value: "00", label: "0 then 0", feedback: "Assigning to the parameter changes only the local copy inside the call. The caller's score variable keeps its value 82." },

@@ -13,8 +13,8 @@ export const lesson = {
   ],
   prerequisites: [
     "Module 2 Lesson 1: comparison operators, and, or, not and truthiness.",
-    "Module 1 Lesson 10: indented blocks belong to the if statement above them.",
-    "Module 1 Lesson 8: print() statements inside an indented block."
+    "Module 1 Lesson 6: indented blocks belong to the if statement above them.",
+    "Module 1 Lesson 4: print() statements inside an indented block."
   ],
   steps: [
     read("hook", "Programs choose between paths", `
@@ -37,7 +37,7 @@ else:
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Pass
 \`\`\`
 

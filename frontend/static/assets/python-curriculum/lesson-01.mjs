@@ -77,13 +77,13 @@ Here is the same task at three levels:
 
 **Python-like pseudocode:**
 
-\`\`\`text
+\`\`\`pseudocode
 120 + 80
 \`\`\`
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 200
 \`\`\`
 

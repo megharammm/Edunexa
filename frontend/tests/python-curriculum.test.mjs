@@ -6,6 +6,8 @@ import {
   FINAL_PROJECT_BRIEF,
   MODULE_OUTCOMES,
   PYTHON_MODULE_ONE_LESSONS,
+  PYTHON_MODULE_THREE_LESSONS,
+  PYTHON_MODULE_TWO_LESSONS,
   PYTHON_PROJECT_LESSON_SORT_ORDER,
   lessonToMarkdown
 } from "../static/assets/python-curriculum/index.mjs";
@@ -223,7 +225,7 @@ test("every MCQ has four valid options, one correct answer, and specific feedbac
       optionSets.add(setKey);
     }
   }
-  assert.equal(reviewed, 31, "expected 31 audited MCQs across Module 1");
+  assert.equal(reviewed, 32, "expected 32 audited MCQs across Module 1");
 });
 
 test("the language-choice task accepts any well-reasoned choice, not only Python", () => {
@@ -348,4 +350,182 @@ test("variables, Booleans and conditions are taught before they are used", () =>
   assert.match(indentation.body, /False/);
   const guidedIndex = indentationLesson.steps.findIndex((step) => step.id === "guided");
   assert.equal(indentationLesson.steps.indexOf(indentation) < guidedIndex, true);
+});
+
+
+test("module 2 and 3 prerequisites resolve after the Module 1 redesign", () => {
+  const modules = new Map([
+    [1, PYTHON_MODULE_ONE_LESSONS],
+    [2, PYTHON_MODULE_TWO_LESSONS],
+    [3, PYTHON_MODULE_THREE_LESSONS]
+  ]);
+  for (const lesson of [...PYTHON_MODULE_TWO_LESSONS, ...PYTHON_MODULE_THREE_LESSONS]) {
+    const where = `Module ${lesson.moduleSortOrder} Lesson ${lesson.sortOrder}`;
+    for (const line of lesson.prerequisites || []) {
+      assert.equal(
+        /Module 1 Lessons? (?:8|9|10)\b/.test(line),
+        false,
+        `${where} still points at a removed Module 1 lesson: ${line}`
+      );
+      for (const match of line.matchAll(/Module (\d+) Lessons? (\d+)(?: (?:and|to) (\d+))?/g)) {
+        const targetModule = Number(match[1]);
+        const first = Number(match[2]);
+        const last = match[3] === undefined ? first : Number(match[3]);
+        const lessons = modules.get(targetModule);
+        assert.notEqual(lessons, undefined, `${where} references an unknown module: ${line}`);
+        for (let order = Math.min(first, last); order <= Math.max(first, last); order += 1) {
+          assert.notEqual(
+            lessons.find((entry) => entry.sortOrder === order),
+            undefined,
+            `${where} references Module ${targetModule} Lesson ${order}, which does not exist`
+          );
+        }
+      }
+    }
+  }
+  const firstLesson = PYTHON_MODULE_TWO_LESSONS.find((lesson) => lesson.sortOrder === 1);
+  const prereqs = firstLesson.prerequisites.join(" ");
+  assert.match(prereqs, /Module 1 Lesson 4/, "print() now lives in Module 1 Lesson 4");
+  assert.match(prereqs, /Module 1 Lessons 5 and 6/, "variables and indentation now live in Lessons 5 and 6");
+});
+
+test("the setup lesson runs a first program before installing Python", () => {
+  const lesson = PYTHON_MODULE_ONE_LESSONS.find((entry) => entry.sortOrder === 3);
+  const ids = lesson.steps.map((step) => step.id);
+  const firstProgram = ids.indexOf("guided");
+  const installation = ids.indexOf("what-install");
+  assert.notEqual(firstProgram, -1, "the setup lesson lost its first-program activity");
+  assert.notEqual(installation, -1, "the setup lesson lost its installation explanation");
+  assert.equal(
+    firstProgram < installation,
+    true,
+    `the first program must come before installation, got ${ids.join(" -> ")}`
+  );
+});
+
+test("every Module 1 hands-on step offers three confusion-recovery actions", () => {
+  const handsOn = PYTHON_MODULE_ONE_LESSONS.flatMap((lesson) =>
+    lesson.steps.filter((step) => step.kind === "code" || step.kind === "debug")
+  );
+  assert.equal(handsOn.length >= 10, true, "expected at least ten hands-on Module 1 steps");
+  for (const step of handsOn) {
+    assert.equal(typeof step.support, "object", `${step.id} has no support content`);
+    for (const key of ["simpler", "example", "steps"]) {
+      const value = step.support?.[key] || "";
+      assert.equal(value.trim().length >= 20, true, `${step.id} support.${key} is too thin`);
+    }
+  }
+});
+
+
+test("loop and dictionary debug steps in later modules offer confusion recovery", () => {
+  const wanted = ["debug-range", "debug-indent-loop", "debug-keyerror"];
+  const steps = [...PYTHON_MODULE_TWO_LESSONS, ...PYTHON_MODULE_THREE_LESSONS]
+    .flatMap((lesson) => lesson.steps)
+    .filter((step) => wanted.includes(step.id));
+  assert.equal(steps.length, wanted.length, "expected one debug step per concept");
+  for (const step of steps) {
+    for (const key of ["simpler", "example", "steps"]) {
+      assert.equal(
+        (step.support?.[key] || "").trim().length >= 20,
+        true,
+        `${step.id} support.${key} is too thin`
+      );
+    }
+  }
+});
+
+test("curriculum keeps exactly 237 steps across 20 lessons", () => {
+  const all = [...PYTHON_MODULE_ONE_LESSONS, ...PYTHON_MODULE_TWO_LESSONS, ...PYTHON_MODULE_THREE_LESSONS];
+  assert.equal(all.length, 20);
+  assert.equal(all.reduce((sum, lesson) => sum + lesson.steps.length, 0), 237);
+});
+
+test("modulo is taught before Module 2 Lesson 4 uses it", () => {
+  const lesson4 = PYTHON_MODULE_TWO_LESSONS.find((lesson) => lesson.sortOrder === 4);
+  assert.match(lesson4.objectives.join(" "), /% remainder/);
+  const whileSyntax = lesson4.steps.find((step) => step.id === "while-syntax");
+  const breakContinue = lesson4.steps.find((step) => step.id === "break-continue");
+  assert.match(whileSyntax.body, /7 % 2/, "remainder examples must be taught in while-syntax");
+  assert.match(whileSyntax.body, /10 % 3/);
+  assert.match(breakContinue.body, /n % 2 == 1/, "break-continue reminder must restate the even/odd test");
+  const taughtAt = whileSyntax.body.indexOf("remainder");
+  const usedAt = breakContinue.body.indexOf("n % 2 == 1");
+  assert.equal(taughtAt > -1 && usedAt > -1, true);
+  assert.equal(lesson4.steps.indexOf(whileSyntax) < lesson4.steps.indexOf(breakContinue), true);
+});
+
+test("sep is taught before the print prediction that depends on it", () => {
+  const lesson2 = PYTHON_MODULE_ONE_LESSONS.find((lesson) => lesson.sortOrder === 2);
+  const predict = lesson2.steps.find((step) => step.id === "predict");
+  assert.match(predict.body || "", /sep=' '/, "default separator must be taught before predicting");
+  assert.match(predict.body || "", /sep='-'/, "a separator example must precede the question");
+  assert.match(predict.prompt, /print\("is", "fun"\)/, "the original prediction question must be preserved");
+  assert.equal(predict.correct, "two-lines", "the original answer must be preserved");
+});
+
+test("prediction prompts with programs are real multi-line Python, not flattened one-liners", () => {
+  const all = [...PYTHON_MODULE_ONE_LESSONS, ...PYTHON_MODULE_TWO_LESSONS, ...PYTHON_MODULE_THREE_LESSONS];
+  const flattened = [];
+  for (const lesson of all) {
+    for (const step of lesson.steps) {
+      if (step.kind !== "choice" || !step.prompt) continue;
+      if (/;\s+(for|while|if|print|total|count)\b/.test(step.prompt)) flattened.push(lesson.title + "/" + step.id);
+    }
+  }
+  assert.deepEqual(flattened, []);
+  const samples = [
+    ["predict-sum", "for value in range(1, 5):\n    total += value"],
+    ["predict-break", "while n < 10:\n    if n == 3:\n        break"],
+    ["predict-scope", "def reset(marks):\n    marks = 0"],
+    ["predict-dict", "record[\"score\"] = 90"],
+    ["predict-average", "for value in values:\n    total += value"],
+    ["predict-nested-update", "profile[\"scores\"].append(80)"],
+    ["check-error-type", "print(data[\"a\"][2])"],
+    ["predict-bug", "for n in [1, 2, 3]:\n    total = n"],
+  ];
+  const byId = new Map(all.flatMap((lesson) => lesson.steps.map((step) => [step.id, step])));
+  for (const [id, fragment] of samples) {
+    assert.match(byId.get(id).prompt, new RegExp(fragment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), id + " must show indented multi-line code");
+  }
+  const m2Assessment = PYTHON_MODULE_TWO_LESSONS.find((lesson) => lesson.sortOrder === 5).steps.find((step) => step.id === "predict-assessment");
+  assert.match(m2Assessment.prompt, /for n in range\(1, 8\):\n    if n % 2 == 0:/);
+  const m3Assessment = PYTHON_MODULE_THREE_LESSONS.find((lesson) => lesson.sortOrder === 8).steps.find((step) => step.id === "predict-assessment");
+  assert.match(m3Assessment.prompt, /def count_big\(values\):\n    total = 0/);
+});
+
+test("code fences carry explicit semantics in exported markdown", () => {
+  const allowed = new Set(["python", "output", "example-output", "pseudocode", "shell", "terminal", "error", "diagram", "example"]);
+  const all = [...PYTHON_MODULE_ONE_LESSONS, ...PYTHON_MODULE_TWO_LESSONS, ...PYTHON_MODULE_THREE_LESSONS];
+  let outputFences = 0;
+  for (const lesson of all) {
+    const markdown = lessonToMarkdown(lesson);
+    assert.doesNotMatch(markdown, /```text\b/, lesson.title + " still hides a fence behind the generic text label");
+    for (const match of markdown.matchAll(/```([a-z][a-z-]*)\n/g)) {
+      assert.equal(allowed.has(match[1]), true, lesson.title + " uses unknown fence language " + match[1]);
+      if (match[1] === "output") outputFences += 1;
+    }
+  }
+  assert.equal(outputFences > 0, true, "expected-output fences must exist under the output label");
+});
+
+test("assessments describe themselves as practice and projects as already available", () => {
+  const m2 = PYTHON_MODULE_TWO_LESSONS.find((lesson) => lesson.sortOrder === 5);
+  const m2Brief = m2.steps.find((step) => step.id === "assessment-brief");
+  assert.match(m2Brief.body, /practice assessment, not a graded exam/);
+  assert.match(m2Brief.body, /already available in the course outline/);
+  assert.doesNotMatch(m2Brief.body, /project opens in the course outline/);
+  const m3 = PYTHON_MODULE_THREE_LESSONS.find((lesson) => lesson.sortOrder === 8);
+  const m3Brief = m3.steps.find((step) => step.id === "assessment-brief");
+  assert.match(m3Brief.body, /practice assessment, not a graded exam/);
+  assert.match(m3Brief.body, /already includes the \*\*Study Progress Tracker\*\* capstone/);
+  assert.doesNotMatch(m3Brief.body, /Immediately after this assessment, the course outline opens/);
+});
+
+test("JS mirror validators prefix correct feedback and explain output limits", () => {
+  const choiceResult = validateChoice({ correct: "a", explanation: "The loop adds every value.", options: [] }, "a");
+  assert.match(choiceResult.feedback, /^Correct\./);
+  const lesson2 = PYTHON_MODULE_ONE_LESSONS.find((lesson) => lesson.sortOrder === 2);
+  const predict = lesson2.steps.find((step) => step.id === "predict");
+  assert.match(validateChoice(predict, predict.correct).feedback, /^Correct\./);
 });

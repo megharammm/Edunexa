@@ -14,7 +14,7 @@ export const lesson = {
   prerequisites: [
     "Module 2 Lesson 2: indented blocks under if, elif and else headings.",
     "Module 2 Lesson 1: comparisons and arithmetic inside print() expressions.",
-    "Module 1 Lesson 10: assignment statements such as total = total + value."
+    "Module 1 Lesson 5: assignment statements such as total = total + value."
   ],
   steps: [
     read("hook", "Why copy-pasting print lines stops working", `
@@ -32,7 +32,7 @@ for value in range(1, 6):
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 1
 2
 3
@@ -62,7 +62,7 @@ print(total)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 10
 \`\`\`
 
@@ -89,7 +89,7 @@ Trace it pass by pass:
       explanation: "range(3) starts at 0 with step 1 and excludes the stop value 3, giving 0, 1, 2."
     }),
     choice("predict-sum", "Predict: an accumulator loop", {
-      prompt: "What does this program print? total = 0; for value in range(1, 5): total += value; print(total).",
+      prompt: "What does this program print?\n\ntotal = 0\nfor value in range(1, 5):\n    total += value\nprint(total)",
       options: [
         { value: "10", label: "10", feedback: "Correct. The loop adds 1, then 2, then 3, then 4, giving 1 + 2 + 3 + 4 = 10." },
         { value: "15", label: "15", feedback: "15 would need the value 5 as well. range(1, 5) stops before 5, so 5 is never added." },
@@ -150,6 +150,11 @@ Trace it pass by pass:
         "The last value you want (5) must be one less than the stop.",
         "Set the stop to 6 while keeping the single print() inside the loop."
       ],
+      support: {
+        simpler: "range(start, stop) stops one step before stop, so range(1, 5) counts 1, 2, 3 and 4. The value 5 is never reached.",
+        example: "range(1, 4)  ->  1 2 3\nrange(1, 6)  ->  1 2 3 4 5",
+        steps: "1. Read the last number that printed: 4.\n2. Decide which stop value makes 5 the last value: 6.\n3. Change only the 5 to 6.\n4. Keep the single print() inside the loop and run again."
+      },
       solution: {
         code: "for number in range(1, 6):\n    print(number)",
         explanation: "range(1, 6) yields 1, 2, 3, 4 and 5 because the stop 6 is excluded, so all five numbers print."
