@@ -10,6 +10,12 @@
   grid-template-columns: auto minmax(160px, 1fr) minmax(180px, 260px) auto auto auto;
 }
 
+/* Headings with tabindex="-1" are autofocus/script targets, not Tab stops,
+   so they get no focus ring when the dialog opens. */
+.course-learning-main h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
 @media (max-width: 640px) {
   .course-learning-topbar {
     grid-template-columns: auto minmax(0, 1fr) auto auto;

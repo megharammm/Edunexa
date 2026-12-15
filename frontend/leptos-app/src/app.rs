@@ -23,6 +23,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="preload" r#as="style" href="/assets/raycast/page-admin.css" />
                 <script src="/assets/python-practice-ajax.js" defer=true></script>
                 <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
+                <script src="/assets/search-pending.js"></script>
+                <script src="/assets/glass-island.js?v=2" defer=true></script>
             </head>
             <body class="dash home">
                 <App />
@@ -10408,7 +10410,7 @@ fn GuidedLessonView(
             <header class="python-guided-header">
                 <div class="python-guided-header-copy">
                     <p class="course-learning-eyebrow">{format!("GUIDED LESSON · {}", module_title.to_uppercase())}</p>
-                    <h1 class="course-learning-lesson-heading python-guided-heading">{lesson.title}</h1>
+                    <h1 class="course-learning-lesson-heading python-guided-heading" tabindex="-1" autofocus=true>{lesson.title}</h1>
                     <p class="python-guided-subtitle">"One idea at a time. Read the explanation, complete the task, and unlock the next step. Passing a step unlocks the next one; the lesson itself is marked complete only at the milestone at the end. Your answers and code drafts stay in this browser."</p>
                 </div>
                 <div class="python-guided-header-progress">
@@ -12734,51 +12736,6 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
     }
 }
 
-fn my_course_card(course: &Course, progress: (usize, usize)) -> impl IntoView {
-    let title = course.title.clone().unwrap_or_default();
-    let language = course.programming_language.clone().unwrap_or_default();
-    let slug_source = course.slug.clone().unwrap_or_else(|| slugify_rust(&title));
-    let slug = slugify_rust(&slug_source);
-    let (completed, total) = progress;
-    let percent = progress_percent(progress);
-    let complete = total > 0 && percent == 100;
-    view! {
-        <article class="my-card" data-course-id=course.id.clone()>
-            <div class="my-head">
-                <div class=format!("my-media {}-sm", language_class(&language)) aria-hidden="true"></div>
-                <div class="my-copy">
-                    <h3 class="my-title">{title.clone()}</h3>
-                    <div class="my-status">
-                        <span class="status status-done-soft">{if complete { "Completed" } else { "In Progress" }}</span>
-                        <span class="body-sm">{format!("• {percent}% completed")}</span>
-                    </div>
-                </div>
-            </div>
-            <div class="progress" role="progressbar" aria-label=format!("{title} progress") aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{percent}")>
-                <span class="progress-bar" style=format!("width: {percent}%;")></span>
-            </div>
-            <p class="my-meta body-sm">
-                {if total > 0 {
-                    format!("{completed} of {total} lessons complete")
-                } else {
-                    "No published lessons yet".to_string()
-                }}
-            </p>
-            <div class="my-foot">
-                {if total == 0 {
-                    view! { <button class="btn btn-primary btn-sm" type="button" disabled=true>"Continue learning"</button> }.into_any()
-                } else {
-                    view! {
-                        <a class="btn btn-primary btn-sm" href=format!("/courses/{slug}?resume=1")>
-                            {if complete { "Review course" } else { "Continue learning" }}
-                        </a>
-                    }.into_any()
-                }}
-            </div>
-        </article>
-    }
-}
-
 #[cfg(feature = "ssr")]
 fn oauth_google_href() -> String {
     let parts = use_context::<axum::http::request::Parts>();
@@ -12897,6 +12854,115 @@ async fn load_search_data(_user: &SessionUser) -> SearchData {
     SearchData::default()
 }
 
+#[cfg(feature = "ssr")]
+pub async fn search_api_handler(
+    req: axum::http::Request<axum::body::Body>,
+) -> axum::response::Response {
+    use base64::Engine;
+    fn json_response(status: axum::http::StatusCode, value: serde_json::Value) -> axum::response::Response {
+        axum::response::Response::builder()
+            .status(status)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(value.to_string()))
+            .expect("json response")
+    }
+    let user = (|| -> Option<SessionUser> {
+        let cookie = req.headers().get(axum::http::header::COOKIE)?.to_str().ok()?;
+        let (_name, raw) = session_json_from_cookie(cookie)?;
+        let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let token = session.get("access_token")?.as_str()?.to_string();
+        let segments: Vec<&str> = token.split('.').collect();
+        if segments.len() != 3 {
+            return None;
+        }
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(segments[1]).ok()?;
+        let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
+        let exp = claims.get("exp")?.as_i64()?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+        if exp <= now {
+            return None;
+        }
+        Some(SessionUser {
+            token,
+            sub: claims.get("sub")?.as_str()?.to_string(),
+            email: claims.get("email").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            name: claims.get("user_metadata").and_then(|m| m.get("full_name")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        })
+    })();
+    let Some(user) = user else {
+        return json_response(axum::http::StatusCode::UNAUTHORIZED, serde_json::json!({ "courses": [], "competitions": [] }));
+    };
+    let q = req.uri().query().unwrap_or_default()
+        .split('&')
+        .find_map(|pair| { let (k, v) = pair.split_once('=')?; if k == "q" { Some(percent_decode_str(v)) } else { None } })
+        .unwrap_or_default();
+    let tokens: Vec<String> = q.to_lowercase().split_whitespace().map(|t| t.to_string()).collect();
+    let matches = |fields: &[String]| -> bool {
+        if tokens.is_empty() { return false; }
+        let haystack = fields.join(" ").to_lowercase();
+        tokens.iter().all(|t| haystack.contains(t))
+    };
+    let rank_of = |title: &str| -> usize {
+        let t = title.to_lowercase();
+        let needle = q.trim().to_lowercase();
+        if !needle.is_empty() && t.starts_with(&needle) { 3 } else if !needle.is_empty() && t.contains(&needle) { 2 } else { 1 }
+    };
+    let data = load_search_data(&user).await;
+    // Empty query (a layer droplet was pressed): courses lists the student's
+    // enrolled courses, competitions lists current competitions.
+    let enrolled_ids: std::collections::HashSet<String> = if tokens.is_empty() {
+        load_catalogue_data(&user).await.enrollments.iter().map(|e| e.course_id.clone()).collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut courses: Vec<&Course> = data.courses.iter().filter(|c| {
+        if tokens.is_empty() {
+            enrolled_ids.contains(&c.id)
+        } else {
+            matches(&[
+                c.title.clone().unwrap_or_default(),
+                c.description.clone().unwrap_or_default(),
+                c.level.clone().unwrap_or_default(),
+                c.programming_language.clone().unwrap_or_default(),
+            ])
+        }
+    }).collect();
+    if !tokens.is_empty() {
+        courses.sort_by_key(|c| std::cmp::Reverse(rank_of(c.title.as_deref().unwrap_or(""))));
+    }
+    courses.truncate(6);
+    let mut comps: Vec<&CompetitionLite> = data.competitions.iter()
+        .filter(|c| tokens.is_empty() || matches(&[
+            c.title.clone(),
+            c.description.clone().unwrap_or_default(),
+            c.status.clone().unwrap_or_default(),
+        ]))
+        .collect();
+    if !tokens.is_empty() {
+        comps.sort_by_key(|c| std::cmp::Reverse(rank_of(&c.title)));
+    }
+    comps.truncate(6);
+    json_response(
+        axum::http::StatusCode::OK,
+        serde_json::json!({
+            "courses": courses.iter().map(|c| {
+                let title = c.title.clone().unwrap_or_default();
+                let meta = [c.level.clone().unwrap_or_default(), c.programming_language.clone().unwrap_or_default()]
+                    .into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{00B7} ");
+                serde_json::json!({
+                    "value": format!("/courses/{}", slugify_rust(&c.slug.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| title.clone()))),
+                    "label": title,
+                    "description": if meta.is_empty() { "Course".to_string() } else { meta },
+                })
+            }).collect::<Vec<_>>(),
+            "competitions": comps.iter().map(|c| serde_json::json!({
+                "value": format!("/competitions?q={}", pct_encode(&c.title)),
+                "label": c.title,
+                "description": match &c.status { Some(s) if !s.is_empty() => format!("Competition \u{00B7} {s}"), _ => "Competition".to_string() },
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
 #[component]
 fn SearchPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
@@ -13842,7 +13908,12 @@ fn install_client_effects() {
                 ke.prevent_default();
                 if let Some(input) = web_sys::window()
                     .and_then(|w| w.document())
-                    .and_then(|d| d.get_element_by_id("globalSearch"))
+                    .and_then(|d| {
+                        // Island GlassSearch has no id; fall back to its input.
+                        d.get_element_by_id("globalSearch").or_else(|| {
+                            d.query_selector(".global-search input").ok().flatten()
+                        })
+                    })
                 {
                     if let Ok(el) = input.dyn_into::<web_sys::HtmlElement>() {
                         let _ = el.focus();
@@ -14146,11 +14217,6 @@ fn CoursesPage() -> impl IntoView {
                                     <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
                                     <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
                                 </section>
-                                <section class="my-courses" id="myCourses">
-                                    <h2 class="heading-sm">"My Courses"</h2>
-                                    <p class="body-sm">"Continue where you left off."</p>
-                                    <p class="empty-state" id="myCourseLoading" role="status">"Loading your enrollments..."</p>
-                                </section>
                             }.into_any()
                         }
                     }>
@@ -14225,24 +14291,6 @@ fn CoursesPage() -> impl IntoView {
                                             .cmp(&b.title.clone().unwrap_or_default().to_lowercase())
                                     }),
                                 }
-                                let my_courses: Vec<(&Course, (usize, usize))> = d
-                                    .enrollments
-                                    .iter()
-                                    .filter_map(|e| {
-                                        d.courses
-                                            .iter()
-                                            .find(|c| c.id == e.course_id)
-                                            .map(|c| {
-                                                (
-                                                    c,
-                                                    d.progress
-                                                        .get(&e.course_id)
-                                                        .copied()
-                                                        .unwrap_or((0, 0)),
-                                                )
-                                            })
-                                    })
-                                    .collect();
                                 view! {
                                     <section class="explore" id="courses">
                                         <h2 class="heading-sm">"Explore Courses"</h2>
@@ -14292,27 +14340,6 @@ fn CoursesPage() -> impl IntoView {
                                             view! { <p class="empty-state" id="courseEmpty">"No courses match your filters."</p> }.into_any()
                                         } else {
                                             view! { <p class="empty-state" id="courseEmpty" hidden=true>"No courses match your filters."</p> }.into_any()
-                                        }}
-                                    </section>
-                                    <section class="my-courses" id="myCourses">
-                                        <h2 class="heading-sm">"My Courses"</h2>
-                                        <p class="body-sm">"Continue where you left off."</p>
-                                        {if my_courses.is_empty() {
-                                            view! {
-                                                <p class="empty-state" id="myCourseLoading" hidden=true>"Loading your enrollments..."</p>
-                                                <div class="my-grid" id="myCourseGrid"></div>
-                                                <p class="empty-state" id="myCourseEmpty">"You have not enrolled in any courses yet."</p>
-                                            }.into_any()
-                                        } else {
-                                            view! {
-                                                <p class="empty-state" id="myCourseLoading" hidden=true>"Loading your enrollments..."</p>
-                                                <div class="my-grid" id="myCourseGrid">
-                                                    {my_courses.iter().map(|(course, progress)| {
-                                                        my_course_card(course, *progress).into_any()
-                                                    }).collect::<Vec<_>>()}
-                                                </div>
-                                                <p class="empty-state" id="myCourseEmpty" hidden=true>"You have not enrolled in any courses yet."</p>
-                                            }.into_any()
                                         }}
                                     </section>
                                     {dialog_view}
@@ -14383,7 +14410,6 @@ fn LandingPage() -> impl IntoView {
             </div>
         </header>
         <main id="main-content" tabindex="-1">
-            <script src="/assets/glass-island.js?v=2" defer=true></script>
             <section class="hero" aria-labelledby="hero-title">
                 <div class="hero-atmosphere" aria-hidden="true">
                     <span class="hero-glow hero-glow-blue">
@@ -15504,10 +15530,13 @@ fn ProfilePage() -> impl IntoView {
                             let points_val = profile.points.or(profile.total_points);
                             let rank_val = profile.rank;
                             let streak_val = profile.streak.or(profile.streak_days);
-                            let form_name = if err_name { v_name.clone() } else { profile.full_name.clone().unwrap_or_default() };
-                            let form_mobile = if err_mobile { v_mobile.clone() } else { profile.mobile.clone().unwrap_or_default() };
-                            let form_college = if err_college { v_college.clone() } else { profile.college.clone().unwrap_or_default() };
-                            let form_degree = if err_degree { v_degree.clone() } else { profile.degree.clone().unwrap_or_default() };
+                            // Error redirects preserve every submitted value; echo
+                            // all of them, or untouched fields revert to DB values.
+                            let has_form_err = err_name || err_mobile || err_college || err_degree || err_auth.is_some();
+                            let form_name = if has_form_err { v_name.clone() } else { profile.full_name.clone().unwrap_or_default() };
+                            let form_mobile = if has_form_err { v_mobile.clone() } else { profile.mobile.clone().unwrap_or_default() };
+                            let form_college = if has_form_err { v_college.clone() } else { profile.college.clone().unwrap_or_default() };
+                            let form_degree = if has_form_err { v_degree.clone() } else { profile.degree.clone().unwrap_or_default() };
                             view! {
                                 <section class="profile-head card-lite">
                                     <span class="avatar avatar-xl" id="profileAvatar" aria-hidden="true">{initials_of(&name)}</span>

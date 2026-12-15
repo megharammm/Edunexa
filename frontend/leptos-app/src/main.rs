@@ -2375,7 +2375,8 @@ async fn main() {
         if name.chars().count() < 2 { errs.push("err_name=1".to_string()); }
         if !valid_mobile(&mobile) { errs.push("err_mobile=1".to_string()); }
         if college.chars().count() < 2 { errs.push("err_college=1".to_string()); }
-        if degree.chars().count() < 2 { errs.push("err_degree=1".to_string()); }
+        // Degree is optional on profile edit: a blank degree must not block
+        // saving contact fields (registration still requires it).
         let preserved = format!(
             "name={}&mobile={}&college={}&degree={}",
             percent_encode(&name),
@@ -3141,6 +3142,7 @@ async fn main() {
     let app = Router::new()
         .route("/logout", axum::routing::post(logout_handler))
         .route("/courses/enroll", axum::routing::post(enroll_handler))
+        .route("/api/search", axum::routing::get(search_api_handler))
         .nest_service("/assets", tower_http::services::ServeDir::new(assets_dir))
         .leptos_routes(&leptos_options, routes, {
             let leptos_options = leptos_options.clone();
