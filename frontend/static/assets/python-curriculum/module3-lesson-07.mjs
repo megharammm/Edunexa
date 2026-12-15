@@ -14,7 +14,7 @@ export const lesson = {
   ],
   prerequisites: [
     "Module 3 Lessons 3 to 6: lists, dictionaries, iteration, accumulators and nested lookups.",
-    "Module 1 Lesson 10: reading Python error messages for syntax and indentation.",
+    "Module 1 Lesson 6: reading Python error messages for syntax and indentation.",
     "Module 2 Lesson 3: loops whose output you can trace by hand."
   ],
   steps: [
@@ -31,7 +31,7 @@ scores = [70, 82]
 print(scores[2])
 \`\`\`
 
-\`\`\`text
+\`\`\`error
 IndexError: list index out of range
 \`\`\`
 
@@ -70,7 +70,7 @@ Five mistakes account for a large share of broken collection code:
 Each bug has a different error signature or wrong output, so tracing values is more reliable than staring at the code.
 `),
     choice("check-error-type", "Knowledge check: name the error", {
-      prompt: "data = {\"a\": [1, 2]}; print(data[\"a\"][2]). What happens?",
+      prompt: "data = {\"a\": [1, 2]}\nprint(data[\"a\"][2])\n\nWhat happens?",
       options: [
         { value: "indexerror", label: "IndexError - the inner list has no index 2", feedback: "Correct. data[\"a\"] is [1, 2] with indexes 0 and 1, so [2] is out of range." },
         { value: "keyerror", label: "KeyError - the key \"a\" is missing", feedback: "The key a exists; it is the inner position 2 that does not." },
@@ -81,7 +81,7 @@ Each bug has a different error signature or wrong output, so tracing values is m
       explanation: "Read inside out: the key \"a\" succeeds and returns [1, 2]; position 2 then fails with IndexError."
     }),
     choice("predict-bug", "Predict: an accumulator that resets", {
-      prompt: "total = 0; for n in [1, 2, 3]: total = n; print(total). What prints, and why?",
+      prompt: "total = 0\nfor n in [1, 2, 3]:\n    total = n\nprint(total)\n\nWhat prints, and why?",
       options: [
         { value: "three", label: "3, because = replaces the total on every pass", feedback: "Correct. The last assignment stores 3; nothing adds the earlier values." },
         { value: "six", label: "6, because the values are added", feedback: "6 would require total += n. Plain = overwrites the accumulator instead of adding to it." },

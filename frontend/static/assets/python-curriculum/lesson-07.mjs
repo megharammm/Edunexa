@@ -66,7 +66,7 @@ Example:
 print("Welcome to EduNexa!")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Welcome to EduNexa!
 \`\`\`
 
@@ -77,7 +77,7 @@ print("Welcome to EduNexa!")
 print("Today I wrote my first program.")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Welcome to EduNexa!
 Today I wrote my first program.
 \`\`\`
@@ -93,7 +93,7 @@ If nothing appears, check that the file was saved, that you ran the correct file
 print("Welcome to EduNexa!")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Welcome to EduNexa!
 \`\`\`
 
@@ -104,7 +104,7 @@ print("Welcome to EduNexa!")
 print("I am learning Python.")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 Welcome to EduNexa!
 I am learning Python.
 \`\`\`
@@ -118,7 +118,7 @@ print("Course: Computer Science")
 print("Goal: Build something useful")
 \`\`\`
 
-\`\`\`text
+\`\`\`example-output
 STUDENT PROFILE
 Name: Asha
 Course: Computer Science

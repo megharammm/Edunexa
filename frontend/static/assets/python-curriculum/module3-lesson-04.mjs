@@ -37,7 +37,7 @@ print(round(total / len(scores), 2))
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 307
 76.75
 \`\`\`
@@ -59,7 +59,7 @@ for key, value in counts.items():
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 2
 1
 Python 2
@@ -88,7 +88,7 @@ print(highest)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 3
 91
 \`\`\`
@@ -107,7 +107,7 @@ The first loop only adds 1 when the \`if\` test holds, so \`passed\` counts matc
       explanation: "First visits have no existing count. get(word, 0) turns a would-be KeyError into the correct starting value 0."
     }),
     choice("predict-average", "Predict: total and average over a list", {
-      prompt: "What does this program print? values = [10, 20, 30]; total = 0; for value in values: total += value; then print(total) and print(total / len(values)).",
+      prompt: "What does this program print?\n\nvalues = [10, 20, 30]\ntotal = 0\nfor value in values:\n    total += value\nprint(total)\nprint(total / len(values))",
       options: [
         { value: "60and20", label: "60 then 20.0", feedback: "Correct. The values sum to 60, and 60 divided by the length 3 is the float average 20.0." },
         { value: "60and20int", label: "60 then 20", feedback: "Division with / always produces a float in Python, so the average prints as 20.0, not the integer 20." },
@@ -194,6 +194,11 @@ The first loop only adds 1 when the \`if\` test holds, so \`passed\` counts matc
         "Direct indexing assumes the key exists; that assumption is false here.",
         "counts.get(\"Java\", 0) safely returns 0 for the absent key."
       ],
+      support: {
+        simpler: "counts only has keys that were actually counted. counts[\"Java\"] asks for a key that was never stored, so Python raises KeyError instead of inventing 0.",
+        example: "counts = {\"Python\": 2}\nprint(counts.get(\"Java\", 0))  # 0",
+        steps: "1. List the words that were counted: Python and C.\n2. Notice Java is not among them.\n3. Replace counts[\"Java\"] with counts.get(\"Java\", 0).\n4. Run and check the output is 0."
+      },
       solution: {
         code: "counts = {}\nfor word in [\"Python\", \"C\", \"Python\"]:\n    counts[word] = counts.get(word, 0) + 1\nprint(counts.get(\"Java\", 0))",
         explanation: "get() returns the default 0 because \"Java\" is not a key, so the program prints 0 instead of raising KeyError."

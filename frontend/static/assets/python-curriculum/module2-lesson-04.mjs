@@ -9,12 +9,13 @@ export const lesson = {
     "Write a while loop that checks its condition before every pass and updates that condition inside the block.",
     "Explain how an infinite loop happens and guarantee progress toward the stopping condition.",
     "Use break to leave a loop immediately and continue to skip the rest of one pass.",
-    "Choose while when the number of repetitions is not known in advance, and for when it is."
+    "Choose while when the number of repetitions is not known in advance, and for when it is.",
+    "Use the % remainder operator to test whether a number is even or odd."
   ],
   prerequisites: [
     "Module 2 Lesson 3: for loops over range() and the accumulator pattern.",
     "Module 2 Lesson 1: comparison operators used as loop conditions.",
-    "Module 1 Lesson 10: assignment and += updates inside indented blocks."
+    "Module 1 Lessons 5 and 6: assignment and += updates inside indented blocks."
   ],
   steps: [
     read("hook", "When you do not know how many tries it will take", `
@@ -34,7 +35,7 @@ while count < 3:
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 0
 1
 2
@@ -43,9 +44,13 @@ Expected output:
 Every working while loop has three parts. **Initialise** the variable before the loop (\`count = 0\`). **Test** it in the heading (\`count < 3\`). **Update** it inside the block (\`count += 1\`) so the condition moves toward False. Trace the passes: count is 0 (True, print 0, count becomes 1), then 1 (print 1, becomes 2), then 2 (print 2, becomes 3), then 3 (False - the loop ends). The loop stopped because the update changed the tested value.
 
 If the update line is missing, or accidentally placed outside the indented block, count never changes, the condition stays True forever, and the loop is **infinite**: it prints without end until the workspace stops it. Before running any while loop, name the line that guarantees progress toward False.
+
+One operator used in this lesson needs a clear introduction first: \`%\` gives the **remainder** after division. \`7 % 2\` is \`1\` because 2 fits into 7 three times with 1 left over; \`8 % 2\` is \`0\` because nothing is left over; \`10 % 3\` is \`1\`. That makes \`%\` the even/odd test: \`n % 2 == 0\` means n is even, and \`n % 2 == 1\` means n is odd. You will use that test in the next step.
 `),
     read("break-continue", "break exits, continue skips ahead", `
 Two keywords adjust a loop from inside. \`break\` leaves the loop immediately - nothing after it in the block runs, and no further condition checks happen. \`continue\` abandons the rest of the current pass and jumps straight back to the condition check for the next pass.
+
+The program below also uses the even/odd test from the previous step: \`n % 2 == 1\` is True exactly when n is odd, so odd passes are skipped with \`continue\` after updating n.
 
 \`\`\`python
 n = 1
@@ -59,7 +64,7 @@ while n <= 6:
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 2
 4
 6
@@ -68,7 +73,7 @@ Expected output:
 Trace it: n = 1 is odd, so the block updates n to 2 and \`continue\` skips the print for that pass. n = 2 is even, reaches \`print(n)\` and prints 2, then updates to 3. The pattern prints only even numbers. Notice the safety detail: before \`continue\`, the code updates \`n += 1\`. In a while loop, skipping the update with \`continue\` would leave the condition unchanged and recreate an infinite loop. Rule of thumb: **update first, then continue** (or update in every path through the loop body).
 `),
     choice("check-update", "Knowledge check: what prevents an infinite loop?", {
-      prompt: "In count = 0; while count < 3: print(count) - which missing line must be added inside the block to make the loop finish?",
+      prompt: "In this program:\n\ncount = 0\nwhile count < 3:\n    print(count)\n\nWhich missing line must be added inside the block to make the loop finish?",
       options: [
         { value: "update", label: "count += 1 inside the indented block", feedback: "Correct. Updating count inside the block moves it toward 3, so the condition eventually becomes False." },
         { value: "printmore", label: "Another print(count) line", feedback: "Printing more does not change count at all. The condition would stay True forever and the loop would never end." },
@@ -79,7 +84,7 @@ Trace it: n = 1 is odd, so the block updates n to 2 and \`continue\` skips the p
       explanation: "A while loop finishes only when its condition becomes False. count += 1 inside the block guarantees progress toward that moment."
     }),
     choice("predict-break", "Predict: break stops the loop", {
-      prompt: "What does this program print? n = 1; while n < 10: if n == 3: break; print(n); n += 1 (with the usual indentation).",
+      prompt: "What does this program print?\n\nn = 1\nwhile n < 10:\n    if n == 3:\n        break\n    print(n)\n    n += 1",
       options: [
         { value: "12", label: "1 and 2 on separate lines", feedback: "Correct. n prints 1, then 2; when n becomes 3 the break leaves the loop before anything else prints." },
         { value: "123", label: "1, 2 and 3", feedback: "When n is 3, break runs before print(n), so 3 itself is never printed. Only 1 and 2 appear." },
@@ -141,6 +146,11 @@ Trace it: n = 1 is odd, so the block updates n to 2 and \`continue\` skips the p
         "If count never changes inside the loop, the test count < 3 stays True forever.",
         "Indent count += 1 by one level so it runs after each print()."
       ],
+      support: {
+        simpler: "The line that changes count must run on every pass. At the left edge it belongs to the code after the loop, so count never moves and the condition stays true.",
+        example: "while count < 3:\n    print(count)\n    count += 1   # indented: the loop can end",
+        steps: "1. Notice the loop never ends.\n2. Find the line that changes count.\n3. Indent it to the same level as print(count).\n4. Run again; the output must stop at 2."
+      },
       solution: {
         code: "count = 0\nwhile count < 3:\n    print(count)\n    count += 1",
         explanation: "Inside the block, count += 1 runs after every print(). After printing 2, count becomes 3 and the loop condition ends the loop."

@@ -21,7 +21,7 @@ This assessment checks whether you can use Module 2 ideas together on programs y
 
 Work through the steps in order. For each coding task, predict the output before you run it, run the program, and only then check your solution. In the debugging task, use the wrong output as evidence: work out which values the loop actually visited before changing anything.
 
-After this assessment, the Module 2 project opens in the course outline. The project builds one small program step by step and reuses every idea assessed here, so treat any mistake you make today as a rehearsal for the project.
+This is a practice assessment, not a graded exam. The Module 2 project is already available in the course outline, so you can open it at any time - it does not wait for this assessment. The project builds one small program step by step and reuses every idea assessed here, so treat any mistake you make today as a rehearsal for the project.
 `),
     read("worked-example", "Worked example: a grade report with a loop", `
 Here is a small program that combines a branch with an accumulator loop. Read it slowly and trace each line before looking at the output:
@@ -44,7 +44,7 @@ print(passed_cells)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Pass
 2
 \`\`\`
@@ -52,7 +52,7 @@ Pass
 Walkthrough: 72 fails the >= 90 test and passes >= 60, so Pass prints and the chain ends. The loop then visits 1, 2, 3, 4, 5. The condition \`cell % 2 == 0\` is True only for 2 and 4, so \`passed_cells\` counts up to 2. The final print sits **outside** both blocks (no indentation), so it runs once, after everything else. Notice how reading indentation predicts the order of the two output lines.
 `),
     choice("predict-assessment", "Predict: counting with a loop and a condition", {
-      prompt: "What does this program print? count = 0; for n in range(1, 8): if n % 2 == 0: count += 1; print(count) (with normal indentation).",
+      prompt: "What does this program print?\n\ncount = 0\nfor n in range(1, 8):\n    if n % 2 == 0:\n        count += 1\nprint(count)",
       options: [
         { value: "3", label: "3", feedback: "Correct. The even values in 1 to 7 are 2, 4 and 6, so count finishes at 3 and prints once." },
         { value: "4", label: "4", feedback: "Four would require counting 8 as well, but range(1, 8) excludes 8. The evens visited are only 2, 4 and 6." },

@@ -14,10 +14,21 @@ export const lesson = {
   ],
   prerequisites: [
     "Module 2: decisions with if/elif/else and loops with accumulators.",
-    "Module 1 Lesson 10: variables, assignment and indented blocks.",
-    "Module 1 Lesson 8: print() used to display computed values."
+    "Module 1 Lessons 5 and 6: variables, assignment and indented blocks.",
+    "Module 1 Lesson 4: print() used to display computed values."
   ],
   steps: [
+    choice("recall-accumulator", "Quick recall: how a total is built", {
+      prompt: "Retrieve an idea from Module 2. What does this loop print?\n\ntotal = 0\nfor value in [2, 3, 4]:\n    total += value\nprint(total)",
+      options: [
+        { value: "9", label: "9", feedback: "Correct. 0 + 2 + 3 + 4 = 9, and print runs after the loop." },
+        { value: "0", label: "0", feedback: "total starts at 0, but += updates it on every pass." },
+        { value: "234", label: "234", feedback: "+= adds numbers; it does not join them as text." },
+        { value: "5", label: "5", feedback: "That stops before the last value. The loop visits every item in the list." }
+      ],
+      correct: "9",
+      explanation: "An accumulator is created before the loop and updated inside it; the final value is printed after the loop finishes."
+    }),
     read("hook", "Write the recipe once, cook many times", `
 A cook who makes the same sauce for twenty dishes does not reinvent it twenty times. The recipe is written once - ingredients in, steps, sauce out - and each dish calls it with whatever is in the kitchen that day.
 
@@ -38,7 +49,7 @@ greet("Ravi")
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 Hello, Asha
 Hello, Ravi
 \`\`\`
@@ -70,7 +81,7 @@ print(double(4) + 1)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 8
 9
 \`\`\`
@@ -93,7 +104,7 @@ print(score)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 101
 100
 \`\`\`
@@ -117,7 +128,7 @@ print(sign(9))
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 negative
 zero
 positive
