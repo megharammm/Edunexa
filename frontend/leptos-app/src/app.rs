@@ -12815,7 +12815,7 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
                     }.into_any(),
                 }}
             </div>
-            {is_new.then(|| view! { <span class="course-new-badge" data-glass="badge">"New"</span> })}
+            {is_new.then(|| view! { <span class="course-new-badge" data-glass-host>"New"</span> })}
             <div class="course-card-main">
                 <h3 class="course-title">{title.clone()}</h3>
                 <p class="course-people">{people_text}</p>
@@ -14334,6 +14334,7 @@ fn CoursesPage() -> impl IntoView {
         <Stylesheet href="/assets/dashboard-courses.css" />
         <Stylesheet href="/assets/motion/branched-menu.css" />
         <script src="/assets/motion/branched-menu.js" defer=true></script>
+        <script src="/assets/liquid-glass/badge.js" defer=true></script>
         <Stylesheet href="/edunexa-learning-ui.css" />
         <div class="dash-layout">
             <Sidebar active="courses" />
