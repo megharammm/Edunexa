@@ -287,6 +287,8 @@ pub struct CatalogueData {
     pub courses: Vec<Course>,
     pub enrollments: Vec<Enrollment>,
     pub progress: std::collections::HashMap<String, (usize, usize)>,
+    #[serde(default)]
+    pub learner_counts: std::collections::HashMap<String, i64>,
 }
 
 #[cfg(feature = "ssr")]
@@ -440,6 +442,11 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
         sort_order: Option<i64>,
         course_modules: Option<serde_json::Value>,
     }
+    #[derive(serde::Deserialize)]
+    struct LearnerCountRow {
+        course_id: String,
+        learner_count: i64,
+    }
     let enrollments_path = format!(
         "/rest/v1/enrollments?select=id,course_id,status,enrolled_at&student_id=eq.{}&status=in.(active,completed)&order=enrolled_at.desc",
         user.sub
@@ -448,10 +455,14 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
         "/rest/v1/lesson_progress?select=lesson_id&student_id=eq.{}",
         user.sub
     );
-    let (courses, enrollments, my_progress) = tokio::join!(
+    let (courses, enrollments, my_progress, learner_rows) = tokio::join!(
         load_courses_cached(&user.token),
         sb_get::<Vec<Enrollment>>(&user.token, &enrollments_path),
-        sb_get::<Vec<ProgressRow>>(&user.token, &progress_path)
+        sb_get::<Vec<ProgressRow>>(&user.token, &progress_path),
+        sb_get::<Vec<LearnerCountRow>>(
+            &user.token,
+            "/rest/v1/rpc/course_learner_counts",
+        )
     );
     let enrollments = enrollments.unwrap_or_default();
     let done: std::collections::HashSet<String> = my_progress
@@ -522,10 +533,16 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
             progress.insert(enrollment.course_id.clone(), (completed, ids.len()));
         }
     }
+    let learner_counts: std::collections::HashMap<String, i64> = learner_rows
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.course_id, r.learner_count))
+        .collect();
     let data = CatalogueData {
         courses,
         enrollments,
         progress,
+        learner_counts,
     };
     user_cache_put("catalogue", &user.sub, data.clone());
     data
@@ -12686,7 +12703,40 @@ fn progress_percent(progress: (usize, usize)) -> usize {
     }
 }
 
-fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>) -> impl IntoView {
+// Language -> (gradient class, logo file) for the reference-style course card.
+fn course_lang_theme(language: &str) -> (&'static str, Option<&'static str>) {
+    match language.trim().to_lowercase().as_str() {
+        "python" => ("python", Some("python")),
+        "javascript" | "js" => ("javascript", Some("javascript")),
+        "typescript" | "ts" => ("typescript", Some("typescript")),
+        "java" => ("java", Some("java")),
+        "c++" | "cpp" => ("cplusplus", Some("cplusplus")),
+        "c#" | "csharp" => ("csharp", Some("csharp")),
+        "c" => ("c", Some("c")),
+        "rust" => ("rust", Some("rust")),
+        "go" | "golang" => ("go", Some("go")),
+        "php" => ("php", Some("php")),
+        "ruby" => ("ruby", Some("ruby")),
+        "swift" => ("swift", Some("swift")),
+        "kotlin" => ("kotlin", Some("kotlin")),
+        "html" | "html5" => ("html5", Some("html5")),
+        "css" | "css3" => ("css3", Some("css3")),
+        "dart" => ("dart", Some("dart")),
+        "r" => ("r", Some("r")),
+        _ => ("generic", None),
+    }
+}
+
+fn course_arrow_icon() -> impl IntoView {
+    view! {
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 12h16" />
+            <path d="m14 6 6 6-6 6" />
+        </svg>
+    }
+}
+
+fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>, learners: Option<i64>) -> impl IntoView {
     let title = course.title.clone().unwrap_or_default();
     let language = course.programming_language.clone().unwrap_or_default();
     let level = course.level.clone().unwrap_or_default();
@@ -12695,47 +12745,92 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
     let slug = slugify_rust(&slug_source);
     let (completed, total) = progress.unwrap_or((0, 0));
     let percent = progress_percent((completed, total));
+    let (theme, logo) = course_lang_theme(&language);
+    let glyph: String = language.chars().take(3).collect();
+    let people_text = match learners {
+        Some(n) if n > 1 => format!("{n} learners enrolled"),
+        Some(1) => "1 learner enrolled".to_string(),
+        Some(_) => "No learners yet".to_string(),
+        None => {
+            let mut parts: Vec<String> = Vec::new();
+            if !level.is_empty() {
+                parts.push(level.clone());
+            }
+            if !language.is_empty() {
+                parts.push(language.clone());
+            }
+            if parts.is_empty() {
+                "Explore the curriculum".to_string()
+            } else {
+                parts.join(" · ")
+            }
+        }
+    };
+    let people_text = if learners.is_some() && !level.is_empty() {
+        format!("{people_text} · {level}")
+    } else {
+        people_text
+    };
+    let action_label = if total > 0 && percent >= 100 {
+        format!("Review {title}")
+    } else {
+        format!("Continue {title}")
+    };
     view! {
-        <article class="course-card" data-course-id=course.id.clone() data-title=title.clone() data-level=level.clone() data-language=language.clone() data-price=format!("{price}")>
-            <div class=format!("course-media {}", language_class(&language)) aria-hidden="true">
-                <span class="media-glyph">{language.chars().take(3).collect::<String>()}</span>
-                <span class="media-code">{"</>"}</span>
+        <article class=format!("course-card lang-{theme}") data-course-id=course.id.clone() data-title=title.clone() data-level=level.clone() data-language=language.clone() data-price=format!("{price}")>
+            {match logo {
+                Some(logo_slug) => view! {
+                    <img class="course-logo-bg" src=format!("/assets/course-logos/{logo_slug}.svg") alt="" aria-hidden="true" loading="lazy" />
+                }.into_any(),
+                None => view! {
+                    <span class="course-logo-bg-fallback" aria-hidden="true">{"</>"}</span>
+                }.into_any(),
+            }}
+            <div class="course-tile" aria-hidden="true">
+                {match logo {
+                    Some(logo_slug) => view! {
+                        <img class="course-tile-img" src=format!("/assets/course-logos/{logo_slug}.svg") alt="" />
+                    }.into_any(),
+                    None => view! {
+                        <span class="course-tile-glyph">{glyph.clone()}</span>
+                    }.into_any(),
+                }}
             </div>
-            <div class="course-body">
-                <div class="course-row">
-                    <span class=format!("badge level-badge level-{}", level.to_lowercase())>{level.clone()}</span>
-                    <span class="course-hours">{language.clone()}</span>
-                </div>
+            <div class="course-card-main">
                 <h3 class="course-title">{title.clone()}</h3>
-                <p class="course-desc">{course.description.clone().unwrap_or_else(|| "Explore the course curriculum and lessons.".to_string())}</p>
+                <p class="course-people">{people_text}</p>
                 {if enrolled {
                     view! { <p class="course-meta">{format!("{completed} of {total} lessons completed")}</p> }.into_any()
                 } else {
-                    view! { <p class="course-meta">"Structured modules and lessons"</p> }.into_any()
+                    view! { <span></span> }.into_any()
                 }}
-                <div class="course-foot">
+                <div class="course-card-foot">
                     <span class="price">{format_price_inr(price)}</span>
-                    {if enrolled {
-                        view! {
-                            <a class="btn btn-primary btn-sm" href=format!("/courses/{slug}?resume=1")>
-                                {if total > 0 && percent >= 100 { "Review course" } else { "Continue" }}
-                            </a>
-                        }.into_any()
-                    } else if price == 0.0 {
-                        view! {
-                            <form method="post" action="/courses/enroll" style="display:contents">
-                                <input type="hidden" name="course_id" value=course.id.clone() />
-                                <button class="btn btn-primary btn-sm" type="submit">"Enroll"</button>
-                            </form>
-                        }.into_any()
-                    } else {
-                        view! {
-                            <button class="btn btn-outline btn-sm" type="button" disabled=true>"Paid enrollment unavailable"</button>
-                        }.into_any()
-                    }}
-                    <a class="btn btn-outline btn-sm" href=format!("/courses/{slug}")>"View curriculum"</a>
+                    <a class="course-curriculum-link" href=format!("/courses/{slug}")>"View curriculum"</a>
                 </div>
             </div>
+            {if enrolled {
+                view! {
+                    <a class="course-arrow" href=format!("/courses/{slug}?resume=1") aria-label=action_label>
+                        {course_arrow_icon()}
+                    </a>
+                }.into_any()
+            } else if price == 0.0 {
+                view! {
+                    <form method="post" action="/courses/enroll" style="display:contents">
+                        <input type="hidden" name="course_id" value=course.id.clone() />
+                        <button class="course-arrow" type="submit" aria-label=format!("Enroll in {title}")>
+                            {course_arrow_icon()}
+                        </button>
+                    </form>
+                }.into_any()
+            } else {
+                view! {
+                    <button class="course-arrow" type="button" disabled=true aria-label="Paid enrollment unavailable">
+                        {course_arrow_icon()}
+                    </button>
+                }.into_any()
+            }}
         </article>
     }
 }
@@ -14351,7 +14446,7 @@ fn CoursesPage() -> impl IntoView {
                                             {filtered.iter().map(|course| {
                                                 let enrolled = enrolled_ids.contains(&course.id);
                                                 let progress = d.progress.get(&course.id).copied();
-                                                course_card(course, enrolled, progress).into_any()
+                                                course_card(course, enrolled, progress, d.learner_counts.get(&course.id).copied()).into_any()
                                             }).collect::<Vec<_>>()}
                                         </div>
                                         {if filtered.is_empty() {
