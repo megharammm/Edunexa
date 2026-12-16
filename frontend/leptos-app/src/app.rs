@@ -15059,36 +15059,34 @@ fn CompetitionsPage() -> impl IntoView {
                                         view! {
                                             {comp_tabs(&tab, &q, Some(counts))}
                                             {{
-                                                let mut cards: Vec<AnyView> = Vec::new();
-                                                if let Some(rank) = own.map(|r| r.rank).or_else(|| d.own_rank.filter(|v| *v > 0.0).map(|v| v as i64)) {
-                                                    cards.push(view! {
+                                                let rank_text = match own.map(|r| r.rank).or_else(|| d.own_rank.filter(|v| *v > 0.0).map(|v| v as i64)) {
+                                                    Some(rank) => format!("#{}", rank),
+                                                    None => "Unranked".to_string(),
+                                                };
+                                                let streak_text = match d.streak_days.filter(|v| *v > 0.0) {
+                                                    Some(days) => format!("{} days", days as i64),
+                                                    None => "0 days".to_string(),
+                                                };
+                                                let points_text = match own.map(|r| r.total_points).or_else(|| d.own_points) {
+                                                    Some(points) => format!("{} pts", indian_grouped(points.round() as i64)),
+                                                    None => "0 pts".to_string(),
+                                                };
+                                                view! {
+                                                    <div class="comp-stats">
                                                         <div class="comp-stat">
                                                             <span class="comp-stat-label">"Global rank"</span>
-                                                            <span class="comp-stat-value">{format!("#{}", rank)}</span>
+                                                            <span class="comp-stat-value">{rank_text}</span>
                                                         </div>
-                                                    }.into_any());
-                                                }
-                                                if let Some(days) = d.streak_days.filter(|v| *v > 0.0) {
-                                                    cards.push(view! {
                                                         <div class="comp-stat">
                                                             <span class="comp-stat-label">"Active streak"</span>
-                                                            <span class="comp-stat-value">{format!("{} days", days as i64)}</span>
+                                                            <span class="comp-stat-value">{streak_text}</span>
                                                         </div>
-                                                    }.into_any());
-                                                }
-                                                if let Some(points) = own.map(|r| r.total_points).or_else(|| d.own_points) {
-                                                    cards.push(view! {
                                                         <div class="comp-stat">
                                                             <span class="comp-stat-label">"Total points"</span>
-                                                            <span class="comp-stat-value">{format!("{} pts", indian_grouped(points.round() as i64))}</span>
+                                                            <span class="comp-stat-value">{points_text}</span>
                                                         </div>
-                                                    }.into_any());
-                                                }
-                                                if cards.is_empty() {
-                                                    view! { <span></span> }.into_any()
-                                                } else {
-                                                    view! { <div class="comp-stats">{cards}</div> }.into_any()
-                                                }
+                                                    </div>
+                                                }.into_any()
                                             }}
                                             <h2 class="sr-only">"Competitions"</h2>
                                             {match featured {
