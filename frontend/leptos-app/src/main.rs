@@ -2549,6 +2549,218 @@ async fn main() {
         }
     }
 
+    async fn admin_create_competition_handler(
+        headers: axum::http::HeaderMap,
+        mut multipart: axum::extract::Multipart,
+    ) -> axum::response::Response {
+        let Some((token, _sub, _)) = session_from_headers(&headers) else {
+            return redirect_to("/login?redirect=/admin/competitions");
+        };
+        if !require_admin(&token).await {
+            return notice_redirect("/admin/competitions", "Administrator access is required.");
+        }
+        let (mut title, mut description, mut start_at, mut end_at, mut deadline) = (
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+        let (mut points, mut prize, mut fee) = (0i64, 0i64, 0i64);
+        let mut bad_number = false;
+        let parse_count = |raw: &str| -> Option<i64> {
+            let text = raw.trim();
+            if text.is_empty() {
+                return Some(0);
+            }
+            match text.parse::<i64>() {
+                Ok(v) if (0..=2_147_483_647).contains(&v) => Some(v),
+                _ => None,
+            }
+        };
+        let mut image: Option<(Vec<u8>, String)> = None;
+        loop {
+            match multipart.next_field().await {
+                Ok(Some(field)) => {
+                    let name = field.name().unwrap_or("").to_string();
+                    match name.as_str() {
+                        "title" => title = field.text().await.unwrap_or_default(),
+                        "description" => description = field.text().await.unwrap_or_default(),
+                        "start_at" => start_at = field.text().await.unwrap_or_default(),
+                        "end_at" => end_at = field.text().await.unwrap_or_default(),
+                        "registration_deadline" => {
+                            deadline = field.text().await.unwrap_or_default()
+                        }
+                        "points_available" => {
+                            let raw = field.text().await.unwrap_or_default();
+                            match parse_count(&raw) {
+                                Some(v) => points = v,
+                                None => bad_number = true,
+                            }
+                        }
+                        "prize_inr" => {
+                            let raw = field.text().await.unwrap_or_default();
+                            match parse_count(&raw) {
+                                Some(v) => prize = v,
+                                None => bad_number = true,
+                            }
+                        }
+                        "entry_fee_inr" => {
+                            let raw = field.text().await.unwrap_or_default();
+                            match parse_count(&raw) {
+                                Some(v) => fee = v,
+                                None => bad_number = true,
+                            }
+                        }
+                        "image" => {
+                            let ctype = field.content_type().unwrap_or("").to_string();
+                            let bytes = field.bytes().await.unwrap_or_default();
+                            if !bytes.is_empty() {
+                                image = Some((bytes.to_vec(), ctype));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    return notice_redirect("/admin/competitions", "The upload could not be read.");
+                }
+            }
+        }
+        if bad_number {
+            return notice_redirect(
+                "/admin/competitions",
+                "Points and ₹ amounts must be whole numbers from 0 upwards.",
+            );
+        }
+        if title.trim().is_empty() {
+            return notice_redirect("/admin/competitions", "Title is required.");
+        }
+        if points < 0 || prize < 0 || fee < 0 {
+            return notice_redirect(
+                "/admin/competitions",
+                "Points and ₹ amounts cannot be negative.",
+            );
+        }
+        let parse_local = |value: &str| -> Option<chrono::NaiveDateTime> {
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
+                .ok()
+                .or_else(|| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S").ok())
+        };
+        let (Some(start), Some(end), Some(deadline_at)) = (
+            parse_local(start_at.trim()),
+            parse_local(end_at.trim()),
+            parse_local(deadline.trim()),
+        ) else {
+            return notice_redirect(
+                "/admin/competitions",
+                "Start, end and registration deadline need valid dates.",
+            );
+        };
+        if end <= start {
+            return notice_redirect("/admin/competitions", "End must be after the start.");
+        }
+        if deadline_at > start {
+            return notice_redirect(
+                "/admin/competitions",
+                "Registration deadline must be on or before the start.",
+            );
+        }
+        let image_file = match image {
+            Some((bytes, ctype)) => {
+                let ext = match ctype.as_str() {
+                    "image/png" => "png",
+                    "image/jpeg" => "jpg",
+                    "image/webp" => "webp",
+                    _ => {
+                        return notice_redirect(
+                            "/admin/competitions",
+                            "Image must be a PNG, JPEG or WebP file.",
+                        );
+                    }
+                };
+                if bytes.len() > 2_000_000 {
+                    return notice_redirect(
+                        "/admin/competitions",
+                        "Image must be 2 MB or smaller.",
+                    );
+                }
+                Some((bytes, ext))
+            }
+            None => None,
+        };
+        let mut image_url: Option<String> = None;
+        let mut saved_image_path: Option<std::path::PathBuf> = None;
+        if let Some((bytes, ext)) = image_file {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let filename = format!("comp-{nanos:x}.{ext}");
+            let assets_dir = std::env::var("EDUNEXA_STATIC_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| {
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("..")
+                        .join("static")
+                        .join("assets")
+                });
+            let dir = assets_dir.join("competition-images");
+            let path = dir.join(&filename);
+            if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&path, &bytes).is_ok() {
+                saved_image_path = Some(path);
+                image_url = Some(format!("/assets/competition-images/{filename}"));
+            } else {
+                return notice_redirect(
+                    "/admin/competitions",
+                    "Could not save the uploaded image.",
+                );
+            }
+        }
+        let slug_base: String = title
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        let slug_base = if slug_base.is_empty() {
+            "competition".to_string()
+        } else {
+            slug_base
+        };
+        let ist = |value: chrono::NaiveDateTime| format!("{}+05:30", value.format("%Y-%m-%dT%H:%M:%S"));
+        match admin_rpc(
+            &token,
+            "admin_create_competition",
+            serde_json::json!({
+                "p_title": title.trim(),
+                "p_slug": slug_base,
+                "p_description": description.trim(),
+                "p_start_at": ist(start),
+                "p_end_at": ist(end),
+                "p_registration_deadline": ist(deadline_at),
+                "p_points_available": points,
+                "p_prize_inr": prize,
+                "p_entry_fee_inr": fee,
+                "p_image_url": image_url,
+            }),
+        )
+        .await
+        {
+            Ok(_) => notice_redirect("/admin/competitions", "Competition launched."),
+            Err(msg) => {
+                if let Some(path) = saved_image_path {
+                    let _ = std::fs::remove_file(path);
+                }
+                notice_redirect("/admin/competitions", &msg)
+            }
+        }
+    }
+
     async fn submit_exam_handler(
         req: axum::http::Request<axum::body::Body>,
         competition_id: &str,
@@ -3143,6 +3355,11 @@ async fn main() {
         .route("/logout", axum::routing::post(logout_handler))
         .route("/courses/enroll", axum::routing::post(enroll_handler))
         .route("/api/search", axum::routing::get(search_api_handler))
+        .route(
+            "/admin/competitions/create",
+            axum::routing::post(admin_create_competition_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(3_000_000)),
+        )
         .nest_service("/assets", tower_http::services::ServeDir::new(assets_dir))
         .leptos_routes(&leptos_options, routes, {
             let leptos_options = leptos_options.clone();
