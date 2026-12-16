@@ -15021,6 +15021,7 @@ fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize)>) -
     ];
     view! {
         <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
+                                <span class="seg-thumb" aria-hidden="true"></span>
             {items.iter().map(|(f, label)| {
                 let href = if q.is_empty() {
                     format!("/competitions?tab={}", f)
@@ -15071,6 +15072,7 @@ fn CompetitionsPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-competitions.css" />
         <script src="/assets/competitions-countdown.js" defer=true></script>
+        <script src="/assets/competitions-tabs.js" defer=true></script>
         <div class="dash-layout">
             <Sidebar active="competitions" />
             <div class="main">
