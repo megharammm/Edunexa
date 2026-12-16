@@ -262,6 +262,8 @@ pub struct Course {
     pub programming_language: Option<String>,
     pub level: Option<String>,
     pub price_inr: Option<f64>,
+    #[serde(default)]
+    pub created_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -393,7 +395,7 @@ async fn load_courses_cached(token: &str) -> Vec<Course> {
     }
     let courses: Vec<Course> = sb_get(
         token,
-        "/rest/v1/courses?select=id,title,slug,description,programming_language,level,price_inr&is_published=eq.true&order=title.asc",
+        "/rest/v1/courses?select=id,title,slug,description,programming_language,level,price_inr,created_at&is_published=eq.true&order=title.asc",
     )
     .await
     .unwrap_or_default();
@@ -12736,6 +12738,22 @@ fn course_arrow_icon() -> impl IntoView {
     }
 }
 
+/// "New" badge window: a course counts as new for 15 days after it was created.
+fn is_new_course(created_at: Option<&str>) -> bool {
+    const WINDOW_SECS: i64 = 15 * 24 * 60 * 60;
+    let Some(created) = created_at.map(comp_epoch) else {
+        return false;
+    };
+    if created == i64::MIN {
+        return false;
+    }
+    #[cfg(feature = "ssr")]
+    let now = epoch_of(&chrono::Local::now().to_rfc3339());
+    #[cfg(not(feature = "ssr"))]
+    let now = (js_sys::Date::now() / 1000.0) as i64;
+    now - created <= WINDOW_SECS
+}
+
 fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>, learners: Option<i64>) -> impl IntoView {
     let title = course.title.clone().unwrap_or_default();
     let language = course.programming_language.clone().unwrap_or_default();
@@ -12746,6 +12764,7 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
     let (completed, total) = progress.unwrap_or((0, 0));
     let percent = progress_percent((completed, total));
     let (theme, logo) = course_lang_theme(&language);
+    let is_new = is_new_course(course.created_at.as_deref());
     let glyph: String = language.chars().take(3).collect();
     let people_text = match learners {
         Some(n) if n > 1 => format!("{n} learners enrolled"),
@@ -12796,6 +12815,7 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
                     }.into_any(),
                 }}
             </div>
+            {is_new.then(|| view! { <span class="course-new-badge" data-glass="badge">"New"</span> })}
             <div class="course-card-main">
                 <h3 class="course-title">{title.clone()}</h3>
                 <p class="course-people">{people_text}</p>
