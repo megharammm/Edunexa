@@ -15020,11 +15020,7 @@ fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize)>) -
         ("past", if counts.is_some() { format!("Past ({})", past) } else { "Past".to_string() }),
     ];
     view! {
-                                <div class="comp-tab-counter" aria-hidden="true">
-                            <p class="comp-tab-counter-value"><span class="comp-counter-digits" id="compCounter">0</span></p>
-                            <p class="comp-tab-counter-caption" id="compCounterCaption">"All competitions"</p>
-                        </div>
-                        <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
+                                <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
                                 <span class="seg-thumb" aria-hidden="true"></span>
             {items.iter().map(|(f, label)| {
                 let href = if q.is_empty() {

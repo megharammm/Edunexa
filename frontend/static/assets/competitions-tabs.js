@@ -3,55 +3,6 @@
 // competitions tabs DOM node is replaced (Leptos Suspense stream swap).
 (function () {
   var SPRING_MS = 450;
-  function parseCount(label) {
-    var i = label.indexOf("("), j = label.indexOf(")", i);
-    if (i < 0 || j < 0) return 0;
-    var n = parseInt(label.slice(i + 1, j), 10);
-    return isNaN(n) ? 0 : n;
-  }
-  function tabName(label) {
-    var i = label.indexOf("(");
-    return (i >= 0 ? label.slice(0, i) : label).replace(/\s+$/, "");
-  }
-  function captionFor(label) {
-    var n = tabName(label);
-    return n.charAt(0).toUpperCase() + n.slice(1) + " competitions";
-  }
-  function renderCounter(value, animate) {
-    var holder = document.getElementById("compCounter");
-    if (!holder) return;
-    var str = String(value);
-    var prev = holder.getAttribute("data-value") || "";
-    holder.setAttribute("data-value", str);
-    holder.innerHTML = "";
-    var prevDigits = prev.split("");
-    var cols = [];
-    for (var k = str.length - 1, pos = 0; k >= 0; k--, pos++) {
-      var col = document.createElement("span");
-      col.className = "digit-col";
-      var strip = document.createElement("span");
-      strip.className = "digit-strip";
-      for (var d = 0; d <= 9; d++) {
-        var sp = document.createElement("span");
-        sp.textContent = String(d);
-        strip.appendChild(sp);
-      }
-      col.appendChild(strip);
-      cols.unshift(col);
-      var from = animate && prevDigits.length ? Number(prevDigits[prevDigits.length - 1 - pos] || "0") : 0;
-      var to = Number(str[k]);
-      strip.style.transitionDelay = ((str.length - 1 - pos) * 0.06) + "s";
-      strip.style.transform = "translateY(-" + from + "em)";
-      (function (s2, t2) {
-        requestAnimationFrame(function () {
-          requestAnimationFrame(function () {
-            s2.style.transform = "translateY(-" + t2 + "em)";
-          });
-        });
-      })(strip, to);
-    }
-    cols.forEach(function (c) { holder.appendChild(c); });
-  }
   function bind(box) {
     if (box.getAttribute("data-glass-bound") === "1") return;
     var thumb = box.querySelector(".seg-thumb");
@@ -84,11 +35,7 @@
       });
       return best;
     }
-    function commitSelection(tab) {
-      renderCounter(parseCount(tab.innerText), true);
-      var cap = document.getElementById("compCounterCaption");
-      if (cap) cap.textContent = captionFor(tab.innerText);
-    }
+    function commitSelection(tab) {}
     function loop() {
       if (!dragging) { raf = 0; return; }
       curX += (lastX - curX) * 0.22;
