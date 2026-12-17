@@ -5,6 +5,10 @@ use leptos_router::{
     ParamSegment, StaticSegment, WildcardSegment,
 };
 
+mod guided_slides;
+
+use guided_slides::GuidedLessonView;
+
 pub fn shell(options: LeptosOptions) -> impl IntoView {
     view! {
         <!DOCTYPE html>
@@ -6449,6 +6453,9 @@ pub fn ordered_options<'a>(
 pub struct GuidedProgress {
     pub version: u32,
     pub active_step_id: String,
+    /// Slide the learner was reading; empty in records saved before slides.
+    #[serde(default)]
+    pub active_slide_key: String,
     #[serde(default)]
     pub completed_step_ids: Vec<String>,
     #[serde(default)]
@@ -6468,6 +6475,7 @@ impl Default for GuidedProgress {
         Self {
             version: GUIDED_STORAGE_VERSION,
             active_step_id: String::new(),
+            active_slide_key: String::new(),
             completed_step_ids: Vec::new(),
             answers: std::collections::BTreeMap::new(),
             drafts: std::collections::BTreeMap::new(),
@@ -6502,6 +6510,10 @@ pub fn create_guided_progress(lesson: &GuidedLesson, rng: &mut Mulberry32) -> Gu
     GuidedProgress {
         version: GUIDED_STORAGE_VERSION,
         active_step_id: lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default(),
+        active_slide_key: guided_slides::build_guided_slides(lesson)
+            .first()
+            .map(|slide| slide.key.clone())
+            .unwrap_or_default(),
         completed_step_ids: Vec::new(),
         answers: std::collections::BTreeMap::new(),
         drafts: std::collections::BTreeMap::new(),
@@ -6537,6 +6549,17 @@ pub fn valid_guided_progress(lesson: &GuidedLesson, saved: &GuidedProgress) -> b
     }
     let ids: Vec<&str> = lesson.steps.iter().map(|s| s.id).collect();
     if ids.is_empty() || !ids.iter().any(|id| *id == saved.active_step_id.as_str()) {
+        return false;
+    }
+    if saved.active_slide_key.chars().count() > guided_slides::MAX_SLIDE_KEY_LENGTH {
+        return false;
+    }
+    if !saved.active_slide_key.is_empty()
+        && !saved
+            .active_slide_key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return false;
     }
     let completed: std::collections::BTreeSet<&str> =
@@ -6633,6 +6656,7 @@ pub fn parse_guided_progress(
         return Err(GUIDED_PROGRESS_INVALID_MSG.to_string());
     }
     ensure_choice_option_orders(lesson, &mut saved, rng);
+    guided_slides::normalize_slide_key(lesson, &mut saved);
     Ok(saved)
 }
 
@@ -9773,22 +9797,6 @@ fn guided_sync_editor_scroll(textarea_id: &str, highlight_id: &str) {
 #[cfg(not(feature = "hydrate"))]
 fn guided_sync_editor_scroll(_textarea_id: &str, _highlight_id: &str) {}
 
-#[cfg(feature = "hydrate")]
-fn guided_focus_completion() {
-    use wasm_bindgen::JsCast;
-    let Some(window) = web_sys::window() else { return };
-    let Some(document) = window.document() else { return };
-    if let Some(el) = document.get_element_by_id("guidedCompletionTitle") {
-        if let Ok(el) = el.dyn_into::<web_sys::HtmlElement>() {
-            let _ = el.focus();
-            el.scroll_into_view();
-        }
-    }
-}
-
-#[cfg(not(feature = "hydrate"))]
-fn guided_focus_completion() {}
-
 pub fn highlight_python_spans(source: &str) -> Vec<(String, String)> {
     // Port of appendPythonCode token classes from lesson-markdown.js.
     const KEYWORDS: &[&str] = &[
@@ -9969,1094 +9977,1563 @@ fn guided_mark_step_complete(
     });
 }
 
-#[component]
-#[allow(unused_variables)]
-fn GuidedLessonView(
-    module_sort: u32,
-    lesson_sort: u32,
-    lesson_id: String,
-    student_id: Option<String>,
-    module_title: String,
-    server_completed: bool,
-    completion: CourseCompletion,
-    complete_url: String,
-    endpoint_url: String,
-    state_url: String,
-) -> impl IntoView {
-    let lesson: &'static GuidedLesson =
-        guided_lesson_in_module(module_sort, lesson_sort).expect("guided lesson must exist for GuidedLessonView");
-    let storage_key = guided_storage_key(student_id.as_deref(), &lesson_id);
-    let storage_key_val = StoredValue::new(storage_key.clone());
-    let endpoint_val = StoredValue::new(endpoint_url.clone());
-    let complete_val = StoredValue::new(complete_url.clone());
-    let state_url_val = StoredValue::new(state_url.clone());
-    let lesson_id_val = StoredValue::new(lesson_id.clone());
-    let total_steps = lesson.steps.len();
+// ---- Stage-based course journey + visual learning ----
+// Stages are course modules (no stage entity in the schema): the ordered
+// modules of a course, with lesson counts and progress derived from the
+// published lessons and lesson_progress rows already loaded for the player.
 
-    let initial_progress = GuidedProgress {
-        active_step_id: lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default(),
-        ..GuidedProgress::default()
-    };
-    let progress = RwSignal::new(initial_progress);
-    let active_index = RwSignal::new(0usize);
-    let loaded = RwSignal::new(false);
-    let storage_message = RwSignal::new(String::new());
-    let needs_reset = RwSignal::new(false);
-    let feedback = RwSignal::new((String::new(), String::new(), String::new()));
-    let busy = RwSignal::new(false);
-    let outputs = RwSignal::new(std::collections::BTreeMap::<String, (String, String)>::new());
-    let failed_attempts = RwSignal::new(std::collections::BTreeMap::<String, usize>::new());
-    let server_completed_sig = RwSignal::new(server_completed);
-    let completion_busy = RwSignal::new(false);
-    let completion_error = RwSignal::new(String::new());
-
-    // Load saved progress once after hydration (SSR keeps defaults so first\n    // client render matches the server HTML).
-    {
-        let storage_key = storage_key.clone();
-        Effect::new(move |_| {
-            if loaded.get_untracked() {
-                return;
-            }
-            #[cfg(feature = "hydrate")]
-            {
-                let mut rng = Mulberry32::new(guided_random_seed());
-                match storage_key.as_deref() {
-                    None => {
-                        storage_message.set(
-                            "Sign in to save your answers and progress. Nothing is stored in a shared browser namespace."
-                                .to_string(),
-                        );
-                        needs_reset.set(false);
-                        progress.set(create_guided_progress(lesson, &mut rng));
-                    }
-                    Some(storage_key) => match guided_storage_get(storage_key) {
-                    Some(Some(raw)) => {
-                        match parse_guided_progress(lesson, &raw, &mut rng) {
-                            Ok(saved) => {
-                                if let Some(idx) =
-                                    lesson.steps.iter().position(|s| s.id == saved.active_step_id)
-                                {
-                                    active_index.set(idx);
-                                }
-                                progress.set(saved);
-                            }
-                            Err(msg) => {
-                                storage_message.set(msg);
-                                needs_reset.set(true);
-                                progress.set(create_guided_progress(lesson, &mut rng));
-                            }
-                        }
-                    }
-                    Some(None) => {
-                        progress.set(create_guided_progress(lesson, &mut rng));
-                        // No offline copy: recover the account copy if one exists.
-                        let url = state_url_val.with_value(|url| url.clone());
-                        wasm_bindgen_futures::spawn_local(async move {
-                            if let Some(server_state) = learning_state_load(&url, "guided").await {
-                                let mut rng = Mulberry32::new(guided_random_seed());
-                                if let Ok(saved) = parse_guided_progress(lesson, &server_state.to_string(), &mut rng) {
-                                    if let Some(index) = lesson.steps.iter().position(|step| step.id == saved.active_step_id) {
-                                        active_index.set(index);
-                                    }
-                                    progress.set(saved);
-                                }
-                            }
-                        });
-                    }
-                    None => {
-                        storage_message.set(
-                            "Lesson progress could not be read from this browser.".to_string(),
-                        );
-                        needs_reset.set(false);
-                        progress.set(create_guided_progress(lesson, &mut rng));
-                    }
-                    },
-                }
-            }
-            #[cfg(not(feature = "hydrate"))]
-            {
-                let _ = &storage_key;
-            }
-            loaded.set(true);
-        });
+/// Parses the `/courses/{*rest}` wildcard into course slug, lesson slug and
+/// optional stage (module sort order). Lesson URLs stay exactly as before;
+/// only the new `/courses/{course}/stage/{sort_order}` shape is claimed here,
+/// so a stage segment can never collide with a lesson-title slug.
+pub fn parse_course_route(rest: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    match segments.as_slice() {
+        [] => (None, None, None),
+        [course] => (Some(course.to_string()), None, None),
+        [course, _, _] if segments[1] == "stage" => {
+            (Some(course.to_string()), None, Some(segments[2].to_string()))
+        }
+        [course, ..] => (
+            Some(course.to_string()),
+            Some(segments[1..].join("/")),
+            None,
+        ),
     }
+}
 
-    let current_step = move || -> &'static GuidedStep {
-        let idx = active_index.get().min(total_steps - 1);
-        &lesson.steps[idx]
-    };
+pub fn stage_href(course_slug: &str, module_sort_order: i64) -> String {
+    format!("/courses/{}/stage/{}", course_slug, module_sort_order)
+}
 
-    let persist_now = move || {
-        progress.update(|p| {
-            p.active_step_id = lesson
-                .steps
-                .get(active_index.get_untracked())
-                .map(|s| s.id.to_string())
-                .unwrap_or_default();
-        });
-        storage_key_val.with_value(|key| match key {
-            Some(key) => guided_persist(lesson, key, &progress.get_untracked(), storage_message),
-            None => storage_message.set(
-                "Sign in to save your answers and progress.".to_string(),
-            ),
-        });
-    };
+/// Lessons of one module exactly as the course outline counts them: published
+/// rows (already filtered by `student_visible_lessons`) minus project-only
+/// host rows. Reusing this keeps stage counts identical to the player.
+pub fn module_student_lessons<'a>(course: &Course, module: &'a ModuleData) -> Vec<&'a LessonData> {
+    module
+        .lessons
+        .iter()
+        .filter(|lesson| {
+            !is_python_project_lesson(course.slug.as_deref(), module.sort_order, lesson.sort_order)
+        })
+        .collect()
+}
 
-    let go_to_step = move |index: usize| {
-        if busy.get_untracked() || index >= total_steps {
-            return;
-        }
-        let completed = progress.get_untracked().completed_step_ids;
-        let step_id = lesson.steps[index].id;
-        if !completed.iter().any(|id| id == step_id)
-            && !guided_step_unlocked(lesson, index, &completed)
-        {
-            return;
-        }
-        active_index.set(index);
-        feedback.set((step_id.to_string(), String::new(), String::new()));
-        persist_now();
-    };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageStatus {
+    Locked,
+    NotStarted,
+    InProgress,
+    Completed,
+}
 
-    let advance = move || {
-        if busy.get_untracked() {
-            return;
-        }
-        let idx = active_index.get_untracked();
-        let step = &lesson.steps[idx];
-        let is_complete = progress
-            .get_untracked()
-            .completed_step_ids
-            .iter()
-            .any(|id| id == step.id);
-        if !is_complete {
-            if step.kind != GuidedKind::Read && step.kind != GuidedKind::Summary {
-                return;
-            }
-            guided_mark_step_complete(lesson, progress, step.id);
-            persist_now();
-        }
-        if guided_lesson_is_complete(lesson, &progress.get_untracked()) {
-            guided_focus_completion();
-            return;
-        }
-        let next_incomplete = lesson
-            .steps
-            .iter()
-            .enumerate()
-            .find(|(i, s)| *i > idx && !progress.get_untracked().completed_step_ids.iter().any(|id| id == s.id))
-            .map(|(i, _)| i);
-        if let Some(next) = next_incomplete {
-            go_to_step(next);
-            return;
-        }
-        if idx + 1 < total_steps {
-            go_to_step(idx + 1);
-            return;
-        }
-        guided_focus_completion();
-    };
+/// Stage state follows the existing progression rules: enrolment gates
+/// access, and completion is derived from lesson_progress. There is no
+/// per-stage or per-lesson lock in the current player, so none is invented.
+pub fn stage_status(enrolled: bool, completed: usize, total: usize) -> StageStatus {
+    if !enrolled {
+        StageStatus::Locked
+    } else if total > 0 && completed >= total {
+        StageStatus::Completed
+    } else if completed > 0 {
+        StageStatus::InProgress
+    } else {
+        StageStatus::NotStarted
+    }
+}
 
-    let fail_step = move |step: &'static GuidedStep, message: String| {
-        let attempts = {
-            let mut map = failed_attempts.get_untracked();
-            let entry = map.entry(step.id.to_string()).or_insert(0);
-            *entry += 1;
-            *entry
+fn stage_description(course: &Course, module: &ModuleData) -> String {
+    if let Some(desc) = module.description.as_deref() {
+        if !desc.trim().is_empty() {
+            return desc.to_string();
+        }
+    }
+    if course.slug.as_deref() == Some(PYTHON_COURSE_SLUG) {
+        return match module.sort_order {
+            1 => "Get started with programming and Python.".to_string(),
+            2 => "Make decisions and repeat tasks.".to_string(),
+            3 => "Build reusable code and work with data.".to_string(),
+            _ => "Lessons in this stage.".to_string(),
         };
-        failed_attempts.set({
-            let mut map = failed_attempts.get_untracked();
-            map.insert(step.id.to_string(), attempts);
-            map
-        });
-        let has_solution = !step.solution_code.is_empty()
-            || !step.solution_answer.is_empty()
-            || !step.solution_explanation.is_empty();
-        let mut message = message;
-        let revealed = progress.get_untracked().solution_revealed.get(step.id).copied().unwrap_or(false);
-        if attempts >= 3 && has_solution && !revealed {
-            progress.update(|p| {
-                p.solution_revealed.insert(step.id.to_string(), true);
-            });
-            message.push_str(" A worked solution is now available below the hints.");
-        }
-        feedback.set((step.id.to_string(), message, "error".to_string()));
-    };
+    }
+    "Lessons in this stage.".to_string()
+}
 
-    let check_choice_text = move |step: &'static GuidedStep| {
-        let answer = progress
-            .get_untracked()
-            .answers
-            .get(step.id)
-            .cloned()
-            .unwrap_or_default();
-        if step.kind == GuidedKind::Choice && answer.is_empty() {
-            feedback.set((
-                step.id.to_string(),
-                "Choose one option before checking your answer.".to_string(),
-                "error".to_string(),
-            ));
-            return;
+fn stage_illustration(position: usize) -> AnyView {
+    match position {
+        0 => view! {
+            <svg width="200" height="96" viewBox="0 0 200 96" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+                <rect x="24" y="14" width="152" height="68" rx="10" />
+                <path d="M24 30h152" />
+                <circle cx="36" cy="22" r="2.5" fill="currentColor" stroke="none" />
+                <circle cx="48" cy="22" r="2.5" fill="currentColor" stroke="none" />
+                <path d="M38 44l10 8-10 8" />
+                <path d="M56 60h22" />
+                <path d="M54 42h72M54 58h44" stroke-dasharray="1 6" />
+            </svg>
         }
-        if step.kind == GuidedKind::Text && answer.trim().is_empty() {
-            feedback.set((
-                step.id.to_string(),
-                "Write an answer before checking it.".to_string(),
-                "error".to_string(),
-            ));
-            return;
+        .into_any(),
+        1 => view! {
+            <svg width="200" height="96" viewBox="0 0 200 96" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+                <path d="M100 12l20 22-20 22-20-22z" />
+                <path d="M92 66v10h-34V54" />
+                <path d="M108 66v10h34V54" />
+                <path d="M52 44h-8M156 44h-8" />
+                <rect x="18" y="34" width="34" height="20" rx="6" />
+                <rect x="148" y="34" width="34" height="20" rx="6" />
+                <path d="M100 56v18" />
+                <path d="M94 68l6 7 6-7" />
+            </svg>
         }
-        let (passed, message) = validate_guided_activity(lesson_sort, step, &answer, "", &RunResult::default());
-        if passed {
-            guided_mark_step_complete(lesson, progress, step.id);
-            persist_now();
-            feedback.set((step.id.to_string(), message, "success".to_string()));
-            if guided_lesson_is_complete(lesson, &progress.get_untracked()) {
-                guided_focus_completion();
+        .into_any(),
+        _ => view! {
+            <svg width="200" height="96" viewBox="0 0 200 96" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+                <rect x="14" y="32" width="52" height="32" rx="8" />
+                <path d="M66 48h26" />
+                <path d="M86 42l8 6-8 6" />
+                <rect x="98" y="28" width="88" height="40" rx="8" />
+                <path d="M112 42v14M126 42v14M140 42v14M154 42v14" />
+                <path d="M112 72h60" stroke-dasharray="1 6" />
+            </svg>
+        }
+        .into_any(),
+    }
+}
+
+// ---- Visual learning: topic mapping, static diagrams, code trace, explorers ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisualKind {
+    Variable,
+    DataType,
+    Condition,
+    Loop,
+    Function,
+    List,
+    Dict,
+    NestedData,
+}
+
+impl VisualKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VisualKind::Variable => "variable",
+            VisualKind::DataType => "datatype",
+            VisualKind::Condition => "condition",
+            VisualKind::Loop => "loop",
+            VisualKind::Function => "function",
+            VisualKind::List => "list",
+            VisualKind::Dict => "dict",
+            VisualKind::NestedData => "nested",
+        }
+    }
+}
+
+fn visual_kind_from_text(text: &str) -> Option<VisualKind> {
+    if text.contains("nested") {
+        Some(VisualKind::NestedData)
+    } else if text.contains("dictionary") || text.contains("dictionaries") || text.contains("key-value") {
+        Some(VisualKind::Dict)
+    } else if text.contains("function") || text.contains(" def ") {
+        Some(VisualKind::Function)
+    } else if text.contains("list") {
+        Some(VisualKind::List)
+    } else if text.contains("while") || text.contains("for loop") || text.contains("loop") {
+        Some(VisualKind::Loop)
+    } else if text.contains("elif") || text.contains("branch") || text.contains("condition") {
+        Some(VisualKind::Condition)
+    } else if text.contains("variable") {
+        Some(VisualKind::Variable)
+    } else if text.contains("data type") {
+        Some(VisualKind::DataType)
+    } else {
+        None
+    }
+}
+
+/// Picks the visual that matches a step: the step title wins, then the lesson
+/// title/prompt/opening body text. Pure and unit-tested; never changes content.
+pub fn visual_kind_for(title: &str, rest: &str) -> Option<VisualKind> {
+    visual_kind_from_text(&title.to_lowercase())
+        .or_else(|| visual_kind_from_text(&rest.to_lowercase()))
+}
+
+fn explorer_kind(kind: VisualKind) -> Option<&'static str> {
+    match kind {
+        VisualKind::Variable | VisualKind::DataType => Some("variable"),
+        VisualKind::Condition => Some("condition"),
+        VisualKind::Loop => Some("loop"),
+        VisualKind::Function => Some("function"),
+        VisualKind::List => Some("list"),
+        VisualKind::Dict | VisualKind::NestedData => Some("dict"),
+    }
+}
+
+/// First python code fence in a step body (falling back to an untagged fence
+/// that looks like code), so the trace never picks up an output block.
+pub fn extract_python_block(body: &str) -> Option<String> {
+    let mut python_block: Option<String> = None;
+    let mut fallback: Option<String> = None;
+    let mut in_fence = false;
+    let mut tag = "";
+    let mut current: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            if in_fence {
+                let text = current.join("\n");
+                if tag == "python" {
+                    if python_block.is_none() {
+                        python_block = Some(text);
+                    }
+                } else if tag.is_empty()
+                    && fallback.is_none()
+                    && (text.contains('(') || text.contains('='))
+                {
+                    fallback = Some(text);
+                }
+                in_fence = false;
+                current.clear();
+            } else {
+                in_fence = true;
+                tag = rest.trim();
+                current.clear();
+            }
+        } else if in_fence {
+            current.push(line);
+        }
+    }
+    python_block.or(fallback)
+}
+
+fn valid_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => (first.is_alphabetic() || first == '_') && chars.all(|c| c.is_alphanumeric() || c == '_'),
+        None => false,
+    }
+}
+
+fn literal_display(value: &str) -> Option<String> {
+    let v = value.trim();
+    if v.is_empty() {
+        return None;
+    }
+    if v.parse::<i64>().is_ok() || v.parse::<f64>().is_ok() || v == "True" || v == "False" {
+        return Some(v.to_string());
+    }
+    let quoted = v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')));
+    if quoted || (v.starts_with('[') && v.ends_with(']')) {
+        return Some(v.to_string());
+    }
+    None
+}
+
+fn unquote(value: &str) -> String {
+    let v = value.trim();
+    if v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
+    {
+        v[1..v.len() - 1].to_string()
+    } else {
+        v.to_string()
+    }
+}
+
+fn format_trace_number(value: f64) -> String {
+    if value == value.trunc() && value.abs() < 1_000_000_000_000.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{}", value)
+    }
+}
+
+/// Variable watch for the trace: only top-level simple assignments and `+=`
+/// with literal numbers are evaluated. Indented lines (loop/branch bodies)
+/// and expressions are never guessed at — a variable whose value cannot be
+/// known simply leaves the watch instead of showing a made-up value.
+pub fn trace_assignments(lines: &[String], upto: usize) -> Vec<(String, String)> {
+    let mut vars: Vec<(String, String)> = Vec::new();
+    let end = (upto + 1).min(lines.len());
+    for line in &lines[..end] {
+        let first = line.chars().next();
+        if first.map(|c| c.is_whitespace()).unwrap_or(false) {
+            continue;
+        }
+        let text = line.trim();
+        if text.is_empty() || text.starts_with('#') {
+            continue;
+        }
+        let (name, rhs, is_add) = if let Some((lhs, rhs)) = text.split_once("+=") {
+            (lhs.trim().to_string(), rhs, true)
+        } else if let Some((lhs, rhs)) = text.split_once('=') {
+            if rhs.starts_with('=') {
+                continue;
+            }
+            (lhs.trim().to_string(), rhs, false)
+        } else {
+            continue;
+        };
+        if !valid_ident(&name) {
+            continue;
+        }
+        let position = vars.iter().position(|(n, _)| n == &name);
+        let new_value = if is_add {
+            match (
+                position.and_then(|p| vars[p].1.parse::<f64>().ok()),
+                rhs.trim().parse::<f64>().ok(),
+            ) {
+                (Some(current), Some(add)) => Some(format_trace_number(current + add)),
+                _ => None,
             }
         } else {
-            fail_step(step, message);
-            persist_now();
+            literal_display(rhs)
+        };
+        match (position, new_value) {
+            (Some(p), Some(v)) => vars[p].1 = v,
+            (Some(p), None) => {
+                vars.remove(p);
+            }
+            (None, Some(v)) => vars.push((name, v)),
+            (None, None) => {}
         }
-    };
+    }
+    vars
+}
 
-    let run_code = move |check_solution: bool| {
-        if busy.get_untracked() {
-            return;
+/// Output preview for the trace, covering only top-level `print()` of a
+/// literal or a watched variable. Anything else is skipped, not invented.
+pub fn trace_outputs(lines: &[String], upto: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let end = (upto + 1).min(lines.len());
+    for index in 0..end {
+        let line = &lines[index];
+        if line.chars().next().map(|c| c.is_whitespace()).unwrap_or(false) {
+            continue;
         }
-        let step: &'static GuidedStep = current_step();
-        let source = progress
-            .get_untracked()
-            .drafts
-            .get(step.id)
-            .cloned()
-            .unwrap_or_else(|| step.starter_code.to_string());
-        if source.trim().is_empty() {
-            feedback.set((
-                step.id.to_string(),
-                "Write some code before running it.".to_string(),
-                "error".to_string(),
-            ));
-            return;
+        let text = line.trim();
+        let Some(inner) = text.strip_prefix("print(").and_then(|s| s.strip_suffix(')')) else {
+            continue;
+        };
+        let arg = inner.trim();
+        if arg.starts_with("f\"") || arg.starts_with("f'") {
+            continue;
         }
-        busy.set(true);
-        feedback.set((
-            step.id.to_string(),
-            if check_solution {
-                "Running your code and checking the requirements…".to_string()
-            } else {
-                "Running your code…".to_string()
-            },
-            String::new(),
-        ));
-        #[cfg(feature = "hydrate")]
-        {
-            let endpoint = endpoint_val.with_value(|e| e.clone());
-            let step_id = step.id.to_string();
-            let source_async = source.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let payload = serde_json::json!({
-                    "action": if check_solution { "check" } else { "run" },
-                    "lesson_sort_order": lesson_sort,
-                    "step_id": step_id.clone(),
-                    "answer": "",
-                    "source": source_async,
-                });
-                let resp = guided_post_json(&endpoint, &payload).await;
-                busy.set(false);
-                let Some(resp) = resp else {
-                    let run = RunResult {
-                        ok: false,
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        error: "Python could not run.".to_string(),
-                    };
-                    let (_p, fb) = validate_guided_code(lesson_sort, step, &source_async, &run);
-                    fail_step(step, fb);
-                    persist_now();
-                    return;
-                };
-                let stdout = resp.get("stdout").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                let stderr = resp.get("stderr").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                let error = resp.get("error").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                let ok = resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                let raw_error = [stderr.clone(), error.clone()]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<String>>()
-                    .join("\n");
-                // The console keeps the raw Python error as the technical
-                // record; the feedback panel shows the beginner explanation
-                // from validate_guided_code, without repeating the traceback.
-                outputs.update(|m| {
-                    m.insert(step_id.clone(), (stdout.clone(), raw_error.clone()));
-                });
-                if !ok {
-                    let run = RunResult { ok: false, stdout: stdout.clone(), stderr, error: error.clone() };
-                    let (_p, fb) = validate_guided_code(lesson_sort, step, &source_async, &run);
-                    fail_step(step, fb);
-                    persist_now();
-                    return;
-                }
-                if !check_solution {
-                    feedback.set((
-                        step_id,
-                        "Code ran. Compare your output with the expected output, then check your solution when you are ready.".to_string(),
-                        String::new(),
-                    ));
-                    persist_now();
-                    return;
-                }
-                let passed = resp.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
-                let fb = resp.get("feedback").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                if passed {
-                    guided_mark_step_complete(lesson, progress, step.id);
-                    persist_now();
-                    feedback.set((step_id, fb, "success".to_string()));
-                    if guided_lesson_is_complete(lesson, &progress.get_untracked()) {
-                        guided_focus_completion();
-                    }
-                } else {
-                    fail_step(step, fb);
-                    persist_now();
-                }
-            });
+        if let Some(literal) = literal_display(arg) {
+            out.push(unquote(&literal));
+        } else if valid_ident(arg) {
+            let vars = trace_assignments(lines, index);
+            if let Some((_, v)) = vars.iter().find(|(n, _)| n == arg) {
+                out.push(unquote(v));
+            }
         }
-        #[cfg(not(feature = "hydrate"))]
-        {
-            busy.set(false);
-        }
-    };
+    }
+    out
+}
 
-    let finish_lesson = move |_| {
-        if completion_busy.get_untracked() {
+pub fn python_type_label(value: &str) -> &'static str {
+    let v = value.trim();
+    if v == "True" || v == "False" {
+        "boolean"
+    } else if v.parse::<i64>().is_ok() {
+        "integer"
+    } else if v.parse::<f64>().is_ok() {
+        "float"
+    } else if (v.starts_with('"') && v.ends_with('"') && v.len() >= 2)
+        || (v.starts_with('\'') && v.ends_with('\'') && v.len() >= 2)
+    {
+        "string"
+    } else if v.starts_with('[') {
+        "list"
+    } else if v.starts_with('{') {
+        "dictionary"
+    } else {
+        "text"
+    }
+}
+
+#[cfg(feature = "hydrate")]
+thread_local! {
+    static TRACE_PLAYBACK: std::cell::RefCell<Option<(wasm_bindgen::closure::Closure<dyn FnMut()>, i32)>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(feature = "hydrate")]
+fn trace_playback_stop() {
+    let taken = TRACE_PLAYBACK.with(|slot| slot.borrow_mut().take());
+    if let Some((callback, id)) = taken {
+        if let Some(window) = web_sys::window() {
+            window.clear_interval_with_handle(id);
+        }
+        drop(callback);
+    }
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn trace_playback_stop() {}
+
+#[cfg(feature = "hydrate")]
+fn trace_playback_start(current: RwSignal<usize>, playing: RwSignal<bool>, total: usize) {
+    use wasm_bindgen::JsCast;
+    trace_playback_stop();
+    let Some(window) = web_sys::window() else { return; };
+    let callback = wasm_bindgen::closure::Closure::wrap(Box::new(move || {
+        if !playing.get_untracked() {
             return;
         }
-        if !guided_lesson_is_complete(lesson, &progress.get_untracked()) {
+        let idx = current.get_untracked();
+        if idx + 1 >= total {
+            playing.set(false);
             return;
         }
-        completion_busy.set(true);
-        completion_error.set(String::new());
-        #[cfg(feature = "hydrate")]
-        {
-            let url = complete_val.with_value(|u| u.clone());
-            wasm_bindgen_futures::spawn_local(async move {
-                let ok = guided_post_complete(&url).await;
-                completion_busy.set(false);
-                if ok {
-                    server_completed_sig.set(true);
-                    completion.mark_completed(&lesson_id_val.with_value(|id| id.clone()));
-                    if let Ok(json) = guided_progress_to_json(lesson, &progress.get_untracked()) {
-                        if let Ok(state) = serde_json::from_str::<serde_json::Value>(&json) {
-                            let url = state_url_val.with_value(|url| url.clone());
-                            let _ = learning_state_save(&url, "guided", state).await;
+        current.set(idx + 1);
+    }) as Box<dyn FnMut()>);
+    let id = match window.set_interval_with_callback_and_timeout_and_arguments_0(
+        callback.as_ref().unchecked_ref(),
+        1100,
+    ) {
+        Ok(id) => id,
+        Err(_) => return,
+    };
+    TRACE_PLAYBACK.with(|slot| {
+        *slot.borrow_mut() = Some((callback, id));
+    });
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn trace_playback_start(_current: RwSignal<usize>, _playing: RwSignal<bool>, _total: usize) {}
+
+#[component]
+fn StaticVisualView(kind: &'static str) -> impl IntoView {
+    let (svg, caption): (AnyView, &'static str) = match kind {
+        "datatype" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="16" y="34" width="84" height="42" rx="8" /><text x="58" y="60" text-anchor="middle">42</text>
+                    <rect x="118" y="34" width="84" height="42" rx="8" /><text x="160" y="60" text-anchor="middle">"hi"</text>
+                    <rect x="220" y="34" width="84" height="42" rx="8" /><text x="262" y="60" text-anchor="middle">True</text>
+                    <text x="58" y="26" text-anchor="middle">integer</text>
+                    <text x="160" y="26" text-anchor="middle">string</text>
+                    <text x="262" y="26" text-anchor="middle">boolean</text>
+                </svg>
+            }
+            .into_any(),
+            "Values come in types: whole numbers, text and True/False are different kinds of data, and Python keeps track of each one.",
+        ),
+        "condition" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <path d="M120 30l28 25-28 25-28-25z" />
+                    <text x="120" y="59" text-anchor="middle">score?</text>
+                    <path d="M148 55h54M202 55v-14" />
+                    <path d="M196 35l8 6-8 6" />
+                    <path d="M120 80v14M120 94h82" />
+                    <rect x="202" y="18" width="92" height="30" rx="8" /><text x="248" y="38" text-anchor="middle">Pass</text>
+                    <rect x="202" y="72" width="92" height="30" rx="8" /><text x="248" y="92" text-anchor="middle">Retry</text>
+                </svg>
+            }
+            .into_any(),
+            "A condition asks a yes/no question. Python follows the branch whose answer is True and skips the other one.",
+        ),
+        "loop" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="28" y="36" width="56" height="38" rx="8" /><text x="56" y="60" text-anchor="middle">n=1</text>
+                    <rect x="104" y="36" width="56" height="38" rx="8" /><text x="132" y="60" text-anchor="middle">n=2</text>
+                    <rect x="180" y="36" width="56" height="38" rx="8" /><text x="208" y="60" text-anchor="middle">n=3</text>
+                    <path d="M236 55h30M260 47l8 8-8 8" />
+                    <path d="M266 78H62" stroke-dasharray="1 6" />
+                    <path d="M62 78l-8-6M62 78l8-6" />
+                    <text x="160" y="24" text-anchor="middle">repeat for each value</text>
+                </svg>
+            }
+            .into_any(),
+            "A loop repeats the same lines once for each value in a sequence, then moves on when the values run out.",
+        ),
+        "function" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="14" y="36" width="64" height="38" rx="8" /><text x="46" y="60" text-anchor="middle">input</text>
+                    <path d="M78 55h30M102 48l8 7-8 7" />
+                    <rect x="116" y="30" width="88" height="50" rx="8" /><text x="160" y="60" text-anchor="middle">function</text>
+                    <path d="M204 55h30M228 48l8 7-8 7" />
+                    <rect x="242" y="36" width="64" height="38" rx="8" /><text x="274" y="60" text-anchor="middle">output</text>
+                </svg>
+            }
+            .into_any(),
+            "A function takes an input, does its work, and hands back an output. Calling it with a different input gives a matching output.",
+        ),
+        "list" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="28" y="36" width="62" height="38" rx="8" /><text x="59" y="60" text-anchor="middle">Asha</text>
+                    <rect x="98" y="36" width="62" height="38" rx="8" /><text x="129" y="60" text-anchor="middle">Rahul</text>
+                    <rect x="168" y="36" width="62" height="38" rx="8" /><text x="199" y="60" text-anchor="middle">Meera</text>
+                    <rect x="238" y="36" width="62" height="38" rx="8" /><text x="269" y="60" text-anchor="middle">Sara</text>
+                    <text x="59" y="94" text-anchor="middle">0</text>
+                    <text x="129" y="94" text-anchor="middle">1</text>
+                    <text x="199" y="94" text-anchor="middle">2</text>
+                    <text x="269" y="94" text-anchor="middle">3</text>
+                </svg>
+            }
+            .into_any(),
+            "A list keeps items in order. Each item has an index number starting at 0, which is how the program finds it again.",
+        ),
+        "dict" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="28" y="22" width="104" height="28" rx="8" /><text x="80" y="41" text-anchor="middle">"name"</text>
+                    <path d="M132 36h34M160 30l8 6-8 6" />
+                    <rect x="174" y="22" width="118" height="28" rx="8" /><text x="233" y="41" text-anchor="middle">"Asha"</text>
+                    <rect x="28" y="62" width="104" height="28" rx="8" /><text x="80" y="81" text-anchor="middle">"level"</text>
+                    <path d="M132 76h34M160 70l8 6-8 6" />
+                    <rect x="174" y="62" width="118" height="28" rx="8" /><text x="233" y="81" text-anchor="middle">"beginner"</text>
+                </svg>
+            }
+            .into_any(),
+            "A dictionary pairs each key with a value. Give Python the key, and it finds the matching value straight away.",
+        ),
+        "nested" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="64" y="18" width="192" height="74" rx="10" />
+                    <text x="160" y="38" text-anchor="middle">student</text>
+                    <rect x="92" y="48" width="136" height="32" rx="8" />
+                    <text x="160" y="69" text-anchor="middle">"scores": [72, 85]</text>
+                </svg>
+            }
+            .into_any(),
+            "Data can nest: a dictionary can hold a list inside it. You reach the inner items by following keys, then indexes.",
+        ),
+        _ => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="110" y="32" width="100" height="46" rx="8" />
+                    <text x="160" y="60" text-anchor="middle">score = 72</text>
+                    <path d="M48 55h40M94 48l8 7-8 7" />
+                    <text x="68" y="42" text-anchor="middle">name</text>
+                    <path d="M232 55h40M266 48l8 7-8 7" />
+                    <text x="252" y="42" text-anchor="middle">value</text>
+                </svg>
+            }
+            .into_any(),
+            "A variable is a named box in memory. The name stays the same while the value inside can change as the program runs.",
+        ),
+    };
+    view! {
+        <figure class="visual-figure">
+            <figcaption>{caption}</figcaption>
+            {svg}
+        </figure>
+    }
+}
+
+#[component]
+fn CodeTraceView(code: String) -> impl IntoView {
+    let lines_store = StoredValue::new(code.lines().map(|l| l.to_string()).collect::<Vec<String>>());
+    let total = lines_store.with_value(|lines| lines.len());
+    let current = RwSignal::new(0usize);
+    let playing = RwSignal::new(false);
+    on_cleanup(move || {
+        trace_playback_stop();
+        playing.set(false);
+    });
+    view! {
+        <section class="visual-trace" aria-label="Code walkthrough">
+            <h3 class="visual-title">"Watch the code run, line by line"</h3>
+            <ol class="trace-lines">
+                {lines_store.with_value(|lines| {
+                    lines
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, line)| {
+                            let line_text = line.clone();
+                            view! {
+                                <li
+                                    class=move || if current.get() == idx { "trace-line current" } else { "trace-line" }
+                                    aria-current=move || if current.get() == idx { Some("true") } else { None }
+                                >
+                                    <code>{highlight_python(&line_text)}</code>
+                                </li>
+                            }
+                            .into_any()
+                        })
+                        .collect::<Vec<_>>()
+                })}
+            </ol>
+            <div class="trace-controls">
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    disabled=move || current.get() == 0
+                    on:click=move |_| {
+                        trace_playback_stop();
+                        playing.set(false);
+                        if current.get_untracked() > 0 {
+                            current.update(|c| *c -= 1);
                         }
                     }
-                } else {
-                    completion_error.set("Lesson completion could not be saved. Try again.".to_string());
-                }
-            });
-        }
-        #[cfg(not(feature = "hydrate"))]
-        {
-            completion_busy.set(false);
-        }
-    };
-
-    let has_answers = move || {
-        let saved = progress.get();
-        !saved.answers.is_empty()
-            || !saved.drafts.is_empty()
-            || !saved.hint_index.is_empty()
-            || !saved.solution_revealed.is_empty()
-    };
-    let has_step_progress = move || !progress.get().completed_step_ids.is_empty();
-
-    // Clearing answers keeps step completion and account completion intact,
-    // so review stays possible and the outline never disagrees with the player.
-    let clear_answers = move |_| {
-        progress.update(|saved| {
-            saved.answers.clear();
-            saved.drafts.clear();
-            saved.hint_index.clear();
-            saved.solution_revealed.clear();
-        });
-        let step_id = current_step().id;
-        feedback.set((step_id.to_string(), String::new(), String::new()));
-        persist_now();
-    };
-
-    // A full restart is only offered before the lesson is saved as complete.
-    let restart_lesson = move |_| {
-        if server_completed_sig.get_untracked() {
-            return;
-        }
-        storage_key_val.with_value(|key| {
-            if let Some(key) = key {
-                guided_storage_remove(key);
-            }
-        });
-        let mut rng = Mulberry32::new(guided_random_seed());
-        progress.set(create_guided_progress(lesson, &mut rng));
-        active_index.set(0);
-        storage_message.set(String::new());
-        needs_reset.set(false);
-        let first_id = lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default();
-        feedback.set((first_id, String::new(), String::new()));
-        persist_now();
-    };
-
-    // Repair unreadable local state. If the account already marks the lesson
-    // complete, unlock every step for review instead of showing Done + locked.
-    let repair_storage = move |_| {
-        storage_key_val.with_value(|key| {
-            if let Some(key) = key {
-                guided_storage_remove(key);
-            }
-        });
-        let mut rng = Mulberry32::new(guided_random_seed());
-        let mut fresh = create_guided_progress(lesson, &mut rng);
-        if server_completed_sig.get_untracked() {
-            fresh.completed_step_ids = lesson.steps.iter().map(|s| s.id.to_string()).collect();
-        }
-        progress.set(fresh);
-        active_index.set(0);
-        storage_message.set(String::new());
-        needs_reset.set(false);
-        let first_id = lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default();
-        feedback.set((first_id, String::new(), String::new()));
-        persist_now();
-    };
-
-    view! {
-        <div class="python-guided" aria-label=format!("Guided lesson: {}", lesson.title)>
-            <header class="python-guided-header">
-                <div class="python-guided-header-copy">
-                    <p class="course-learning-eyebrow">{format!("GUIDED LESSON · {}", module_title.to_uppercase())}</p>
-                    <h1 class="course-learning-lesson-heading python-guided-heading" tabindex="-1" autofocus=true>{lesson.title}</h1>
-                    <p class="python-guided-subtitle">"One idea at a time. Read the explanation, complete the task, and unlock the next step. Passing a step unlocks the next one; the lesson itself is marked complete only at the milestone at the end. Your answers and code drafts stay in this browser."</p>
-                </div>
-                <div class="python-guided-header-progress">
-                    <p class="python-guided-step-count">{move || {
-                        let p = progress.get();
-                        format!("{} of {} steps complete · Step {} of {}", p.completed_step_ids.len(), total_steps, active_index.get() + 1, total_steps)
-                    }}</p>
-                    <div
-                        class="python-guided-progress-track"
-                        role="progressbar"
-                        aria-label="Guided lesson steps completed"
-                        aria-valuemin="0"
-                        aria-valuemax=total_steps.to_string()
-                        aria-valuenow=move || progress.get().completed_step_ids.len().to_string()
-                    >
-                        <span class="python-guided-progress-bar" style=move || {
-                            let p = progress.get();
-                            format!("width: {}%", if total_steps == 0 { 0.0 } else { (p.completed_step_ids.len() as f64) * 100.0 / (total_steps as f64) })
-                        }></span>
-                    </div>
-                    <p class=move || if storage_message.get().is_empty() { "python-guided-save-state" } else { "python-guided-save-state error" }>
-                        {move || {
-                            let m = storage_message.get();
-                            if m.is_empty() { "Saved in this browser".to_string() } else { m }
-                        }}
-                    </p>
-                </div>
-            </header>
-            <div class=move || {
-                            let step = current_step();
-                            let interactive = matches!(step.kind, GuidedKind::Choice | GuidedKind::Text | GuidedKind::Code | GuidedKind::Debug);
-                            let all_complete = guided_lesson_is_complete(lesson, &progress.get());
-                            if interactive || all_complete {
-                                "python-guided-layout"
-                            } else {
-                                "python-guided-layout workspace-hidden"
+                >
+                    "Previous line"
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    on:click=move |_| {
+                        if playing.get_untracked() {
+                            playing.set(false);
+                            trace_playback_stop();
+                        } else {
+                            if current.get_untracked() + 1 >= total {
+                                current.set(0);
                             }
-                        }>
-                <section class="python-guided-instructions" aria-label="Lesson explanation and hints">
-                    <details class="python-guided-step-map">
-                        <summary class="python-guided-step-map-summary">
-                            {move || format!("Lesson steps · {} of {} complete", progress.get().completed_step_ids.len(), total_steps)}
-                        </summary>
-                        <nav class="python-guided-step-list" aria-label="Guided lesson steps">
-                            {lesson.steps.iter().enumerate().map(|(idx, step)| {
-                                let step_title = step.title;
-                                let step_id_static = step.id;
+                            playing.set(true);
+                            trace_playback_start(current, playing, total);
+                        }
+                    }
+                >
+                    {move || if playing.get() { "Pause" } else { "Play" }}
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    disabled=move || current.get() + 1 >= total
+                    on:click=move |_| {
+                        trace_playback_stop();
+                        playing.set(false);
+                        if current.get_untracked() + 1 < total {
+                            current.update(|c| *c += 1);
+                        }
+                    }
+                >
+                    "Next line"
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    disabled=move || current.get() == 0
+                    on:click=move |_| {
+                        trace_playback_stop();
+                        playing.set(false);
+                        current.set(0);
+                    }
+                >
+                    "Reset"
+                </button>
+            </div>
+            <div class="trace-watch">
+                <h4>"Variables so far"</h4>
+                {move || {
+                    let vars = lines_store.with_value(|lines| trace_assignments(lines, current.get()));
+                    if vars.is_empty() {
+                        view! { <p class="caption">"No top-level assignments yet."</p> }.into_any()
+                    } else {
+                        let rows = vars
+                            .iter()
+                            .map(|(name, value)| {
                                 view! {
+                                    <p class="trace-var">
+                                        <code>{name.clone()}</code>
+                                        " = "
+                                        <code>{value.clone()}</code>
+                                    </p>
+                                }
+                                .into_any()
+                            })
+                            .collect::<Vec<_>>();
+                        view! { <>{rows}</> }.into_any()
+                    }
+                }}
+            </div>
+            <div class="trace-watch">
+                <h4>"Output so far"</h4>
+                {move || {
+                    let outputs = lines_store.with_value(|lines| trace_outputs(lines, current.get()));
+                    if outputs.is_empty() {
+                        view! { <p class="caption">"Nothing printed yet."</p> }.into_any()
+                    } else {
+                        let rows = outputs
+                            .iter()
+                            .map(|line| view! { <p class="trace-output-line"><code>{line.clone()}</code></p> }.into_any())
+                            .collect::<Vec<_>>();
+                        view! { <>{rows}</> }.into_any()
+                    }
+                }}
+            </div>
+            <p class="caption">"This walkthrough highlights lines in order and watches top-level assignments. Lines inside loops or branches are not executed here — use Run Code in the guided tasks for real output. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn VariableExplorer() -> impl IntoView {
+    let name = RwSignal::new("score".to_string());
+    let value = RwSignal::new("72".to_string());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive variable explorer">
+            <h3 class="visual-title">"Try it: change the variable"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"Variable name"</span>
+                    <span class="control">
+                        <input type="text" value="score" aria-label="Variable name" on:input=move |ev| name.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <label class="viz-field">
+                    <span class="caption">"Value"</span>
+                    <span class="control">
+                        <input type="text" value="72" aria-label="Variable value" on:input=move |ev| value.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+            </div>
+            <p class="viz-varbox">
+                <code>
+                    {move || {
+                        let shown = name.get();
+                        let shown = shown.trim();
+                        format!("{} = {}", if shown.is_empty() { "variable" } else { shown }, value.get())
+                    }}
+                </code>
+                <span class="badge">{move || python_type_label(&value.get()).to_string()}</span>
+            </p>
+            <p class="caption">"Same name, new value — the box holds whatever you type. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn ListExplorer() -> impl IntoView {
+    let items = RwSignal::new(vec!["Asha".to_string(), "Rahul".to_string(), "Meera".to_string()]);
+    let new_item = RwSignal::new(String::new());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive list explorer">
+            <h3 class="visual-title">"Try it: add and remove list items"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"New item"</span>
+                    <span class="control">
+                        <input type="text" prop:value=move || new_item.get() aria-label="New list item" on:input=move |ev| new_item.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    on:click=move |_| {
+                        let item = new_item.get_untracked();
+                        let item = item.trim().to_string();
+                        if !item.is_empty() {
+                            items.update(|xs| xs.push(item));
+                            new_item.set(String::new());
+                        }
+                    }
+                >
+                    "Add item"
+                </button>
+            </div>
+            <div class="viz-cells">
+                {move || {
+                    items
+                        .get()
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, item)| {
+                            let item_label = item.clone();
+                            view! {
+                                <span class="viz-cell">
+                                    <span class="viz-cell-index">{idx}</span>
+                                    <span>{item.clone()}</span>
                                     <button
                                         type="button"
-                                        class=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            let mut cls = "python-guided-step-button".to_string();
-                                            if complete { cls.push_str(" completed"); }
-                                            if idx == active_index.get() { cls.push_str(" current"); }
-                                            cls
+                                        class="icon-btn viz-remove"
+                                        aria-label=format!("Remove {}", item_label)
+                                        on:click=move |_| {
+                                            items.update(|xs| {
+                                                if idx < xs.len() {
+                                                    xs.remove(idx);
+                                                }
+                                            });
                                         }
-                                        disabled=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            (!complete && !guided_step_unlocked(lesson, idx, &p.completed_step_ids)) || busy.get()
-                                        }
-                                        aria-label=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            let unlocked = complete || guided_step_unlocked(lesson, idx, &p.completed_step_ids);
-                                            format!("Step{}: {}{}{}{}", idx + 1, step_title,
-                                                if complete { ", completed" } else { "" },
-                                                if !unlocked { ", locked" } else { "" },
-                                                if idx == active_index.get() { ", current step" } else { "" })
-                                        }
-                                        aria-current=move || if idx == active_index.get() { Some("step") } else { None }
-                                        on:click=move |_| go_to_step(idx)
                                     >
-                                        <span class=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            if complete { "python-guided-step-indicator completed" } else { "python-guided-step-indicator" }
-                                        }>
-                                            {move || {
-                                                let p = progress.get();
-                                                let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                                let unlocked = complete || guided_step_unlocked(lesson, idx, &p.completed_step_ids);
-                                                if complete { "✓".to_string() } else if unlocked { (idx + 1).to_string() } else { "·".to_string() }
-                                            }}
-                                        </span>
-                                        <span class="python-guided-step-title">{step_title}</span>
+                                        "×"
                                     </button>
+                                </span>
+                            }
+                            .into_any()
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </div>
+            {move || {
+                if items.get().is_empty() {
+                    view! { <p class="caption">"The list is empty. Add an item to see it appear at index 0."</p> }.into_any()
+                } else {
+                    view! { <span></span> }.into_any()
+                }
+            }}
+            <p class="caption">"Indexes always start at 0 and shift when an item leaves. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn DictExplorer() -> impl IntoView {
+    let pairs = RwSignal::new(vec![
+        ("name".to_string(), "Asha".to_string()),
+        ("level".to_string(), "beginner".to_string()),
+    ]);
+    let key = RwSignal::new(String::new());
+    let pair_value = RwSignal::new(String::new());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive dictionary explorer">
+            <h3 class="visual-title">"Try it: add key-value pairs"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"Key"</span>
+                    <span class="control">
+                        <input type="text" prop:value=move || key.get() aria-label="Dictionary key" on:input=move |ev| key.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <label class="viz-field">
+                    <span class="caption">"Value"</span>
+                    <span class="control">
+                        <input type="text" prop:value=move || pair_value.get() aria-label="Dictionary value" on:input=move |ev| pair_value.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    on:click=move |_| {
+                        let k = key.get_untracked();
+                        let k = k.trim().to_string();
+                        let v = pair_value.get_untracked();
+                        if !k.is_empty() {
+                            pairs.update(|xs| {
+                                if let Some(existing) = xs.iter_mut().find(|(name, _)| *name == k) {
+                                    existing.1 = v.clone();
+                                } else {
+                                    xs.push((k.clone(), v.clone()));
                                 }
-                            }).collect::<Vec<_>>()}
-                        </nav>
-                    </details>
-                    <div class="python-guided-step-content">
-                        {move || {
-                            let step = current_step();
-                            let idx = active_index.get();
-                            let mut views: Vec<AnyView> = vec![
-                                view! { <p class="python-guided-step-eyebrow">{format!("STEP {} OF {}", idx + 1, total_steps)}</p> }.into_any(),
-                                view! { <h2 class="python-guided-step-heading" tabindex="-1">{step.title}</h2> }.into_any(),
-                            ];
-                            if !step.body.is_empty() {
-                                views.push(view! { <div class="lesson-markdown">{render_lesson_markdown(step.body)}</div> }.into_any());
-                            }
-                            if !step.prompt.is_empty() && step.kind != GuidedKind::Read && step.kind != GuidedKind::Summary {
-                                let instructions: Vec<AnyView> = step.instructions.iter().map(|ins| view! { <li>{*ins}</li> }.into_any()).collect();
-                                views.push(view! {
-                                    <div class="python-guided-task">
-                                        <p class="python-guided-task-label">"YOUR TASK"</p>
-                                        <p class="python-guided-task-prompt" style="white-space: pre-wrap;">{step.prompt}</p>
-                                        {(!instructions.is_empty()).then(|| view! { <ol class="python-guided-task-list">{instructions}</ol> }).into_any()}
-                                    </div>
-                                }.into_any());
-                            }
-                            if step.kind == GuidedKind::Summary {
-                                let mistakes: Vec<AnyView> = lesson.common_mistakes.iter().map(|m| {
-                                    view! { <li><strong>{m.mistake}</strong>" "{m.fix}</li> }.into_any()
-                                }).collect();
-                                let points: Vec<AnyView> = lesson.summary.iter().map(|p| view! { <li>{*p}</li> }.into_any()).collect();
-                                views.push(view! {
-                                    <div class="python-guided-recap">
-                                        <h3>"Common mistakes and how to fix them"</h3>
-                                        <ul>{mistakes}</ul>
-                                        <h3>"Lesson summary"</h3>
-                                        <ul>{points}</ul>
-                                    </div>
-                                }.into_any());
-                            }
-                            if step.kind == GuidedKind::Read && idx == 0 && !guided_lesson_is_complete(lesson, &progress.get()) {
-                                if !lesson.prerequisites.is_empty() {
-                                    let prerequisites: Vec<AnyView> = lesson.prerequisites.iter().map(|p| view! { <li>{*p}</li> }.into_any()).collect();
-                                    views.push(view! {
-                                        <div class="python-guided-objectives">
-                                            <p class="python-guided-panel-label">"BEFORE YOU START"</p>
-                                            <ul>{prerequisites}</ul>
-                                        </div>
-                                    }.into_any());
-                                }
-                                let objectives: Vec<AnyView> = lesson.objectives.iter().map(|o| view! { <li>{*o}</li> }.into_any()).collect();
-                                views.push(view! {
-                                    <div class="python-guided-objectives">
-                                        <p class="python-guided-panel-label">"BY THE END OF THIS LESSON"</p>
-                                        <ul>{objectives}</ul>
-                                    </div>
-                                }.into_any());
-                            }
-                            views
-                        }}
-                    </div>
-                    {move || {
-                        let step = current_step();
-                        if step.hints.is_empty() {
-                            view! { <div class="python-guided-hints" hidden=true></div> }.into_any()
-                        } else {
-                            let revealed = progress.get().hint_index.get(step.id).copied().unwrap_or(0).clamp(0, step.hints.len() as i64) as usize;
-                            let step_id = step.id;
-                            let hint_items: Vec<AnyView> = step.hints.iter().take(revealed).map(|h| view! { <li>{*h}</li> }.into_any()).collect();
-                            view! {
-                                <div class="python-guided-hints">
-                                    <h3 class="python-guided-panel-title">"Hints"</h3>
-                                    {if revealed == 0 {
-                                        view! { <p class="python-guided-hint-copy">"Try the task first. Open one hint at a time when you need a nudge."</p> }.into_any()
-                                    } else {
-                                        view! { <ol class="python-guided-hint-list">{hint_items}</ol> }.into_any()
-                                    }}
-                                    {if revealed < step.hints.len() {
-                                        view! {
-                                            <button type="button" class="python-guided-hint-button" on:click=move |_| {
-                                                progress.update(|p| {
-                                                    let next = p.hint_index.get(step_id).copied().unwrap_or(0) + 1;
-                                                    p.hint_index.insert(step_id.to_string(), next);
-                                                });
-                                                persist_now();
-                                            }>
-                                                {format!("Show hint {} of {}", revealed + 1, step.hints.len())}
-                                            </button>
-                                        }.into_any()
-                                    } else {
-                                        view! { <p class="python-guided-hint-copy">"All hints for this step are visible."</p> }.into_any()
-                                    }}
-                                </div>
-                            }.into_any()
+                            });
+                            key.set(String::new());
+                            pair_value.set(String::new());
                         }
-                    }}
-                    {move || {
-                        let step = current_step();
-                        let has_support = !step.support_simpler.is_empty()
-                            || !step.support_example.is_empty()
-                            || !step.support_steps.is_empty();
-                        if !has_support {
-                            view! { <div class="python-guided-support" hidden=true></div> }.into_any()
-                        } else {
-                            view! {
-                                <div class="python-guided-support">
-                                    <h3 class="python-guided-panel-title">"Not quite clicking? Try another explanation"</h3>
-                                    <p class="python-guided-hint-copy">"These explain the same idea in a different way. Open one at a time, then return to the task."</p>
-                                    {(!step.support_simpler.is_empty()).then(|| view! {
-                                        <details class="python-guided-support-item">
-                                            <summary>"Explain it more simply"</summary>
-                                            <p class="python-guided-support-copy">{step.support_simpler}</p>
-                                        </details>
-                                    }).into_any()}
-                                    {(!step.support_example.is_empty()).then(|| view! {
-                                        <details class="python-guided-support-item">
-                                            <summary>"Show another example"</summary>
-                                            <p class="python-guided-support-copy">{step.support_example}</p>
-                                        </details>
-                                    }).into_any()}
-                                    {(!step.support_steps.is_empty()).then(|| view! {
-                                        <details class="python-guided-support-item">
-                                            <summary>"Walk me through it step by step"</summary>
-                                            <p class="python-guided-support-copy">{step.support_steps}</p>
-                                        </details>
-                                    }).into_any()}
-                                </div>
-                            }.into_any()
-                        }
-                    }}
-                    {move || {
-                        let step = current_step();
-                        let has_solution = !step.solution_code.is_empty() || !step.solution_answer.is_empty() || !step.solution_explanation.is_empty();
-                        if !has_solution {
-                            view! { <div class="python-guided-solution-panel" hidden=true></div> }.into_any()
-                        } else {
-                            let revealed = progress.get().solution_revealed.get(step.id).copied().unwrap_or(false);
-                            let step_id = step.id;
-                            if !revealed {
-                                view! {
-                                    <div class="python-guided-solution-panel">
-                                        <h3 class="python-guided-panel-title">"Stuck?"</h3>
-                                        <p class="python-guided-solution-copy">"A worked solution is available, but try the hints first. You will learn more by attempting the step before reading the answer."</p>
-                                        <button type="button" class="python-guided-solution-button" on:click=move |_| {
-                                            progress.update(|p| { p.solution_revealed.insert(step_id.to_string(), true); });
-                                            persist_now();
-                                        }>"Reveal worked solution"</button>
-                                    </div>
-                                }.into_any()
-                            } else {
-                                view! {
-                                    <div class="python-guided-solution-panel">
-                                        <h3 class="python-guided-panel-title">"Worked solution"</h3>
-                                        {(!step.solution_code.is_empty()).then(|| view! { <pre class="python-guided-solution-code"><code class="language-python">{highlight_python_view(step.solution_code)}</code></pre> }).into_any()}
-                                        {(!step.solution_answer.is_empty()).then(|| view! { <p class="python-guided-solution-answer">{step.solution_answer}</p> }).into_any()}
-                                        {(!step.solution_explanation.is_empty()).then(|| view! { <p class="python-guided-solution-answer">{step.solution_explanation}</p> }).into_any()}
-                                    </div>
-                                }.into_any()
-                            }
-                        }
-                    }}
-                    <p class="python-guided-storage-notice" hidden=move || storage_message.get().is_empty()>{move || storage_message.get()}</p>
-                    <div class="python-guided-reset-options">
-                        <p class="python-guided-hint-copy">{move || if server_completed_sig.get() {
-                            "This lesson is complete on your EduNexa account. Clearing answers does not change your course progress."
-                        } else {
-                            "Clearing answers is different from restarting the lesson."
-                        }}</p>
-                        <button
-                            type="button"
-                            class="python-guided-reset"
-                            hidden=move || !has_answers()
-                            on:click=clear_answers
-                        >"Clear my answers (keeps completion)"</button>
-                        <button
-                            type="button"
-                            class="python-guided-reset"
-                            hidden=move || server_completed_sig.get() || !has_step_progress()
-                            on:click=restart_lesson
-                        >"Restart this lesson from step 1"</button>
-                        <button
-                            type="button"
-                            class="python-guided-reset"
-                            hidden=move || !needs_reset.get()
-                            on:click=repair_storage
-                        >"Repair saved progress"</button>
-                    </div>
-                    <nav class="python-guided-navigation" aria-label="Step navigation">
-                        <button
-                            type="button"
-                            class="btn btn-outline btn-sm"
-                            disabled=move || active_index.get() == 0 || busy.get()
-                            on:click=move |_| {
-                                let idx = active_index.get_untracked();
-                                if idx > 0 {
-                                    go_to_step(idx - 1);
-                                }
-                            }
-                        >"Previous step"</button>
-                        <button
-                            type="button"
-                            class="btn btn-primary btn-sm"
-                            disabled=move || {
-                                if busy.get() {
-                                    return true;
-                                }
-                                let step = current_step();
-                                let complete = progress.get().completed_step_ids.iter().any(|id| id == step.id);
-                                match step.kind {
-                                    GuidedKind::Read | GuidedKind::Summary => false,
-                                    _ => !complete,
-                                }
-                            }
-                            on:click=move |_| advance()
-                        >
-                            {move || {
-                                let step = current_step();
-                                let p = progress.get();
-                                let complete = p.completed_step_ids.iter().any(|id| id == step.id);
-                                let all_complete = guided_lesson_is_complete(lesson, &p);
-                                match step.kind {
-                                    GuidedKind::Read | GuidedKind::Summary => {
-                                        if complete && all_complete { "Review completion" } else { "Continue" }
-                                    }
-                                    _ => {
-                                        if complete {
-                                            if all_complete { "Review completion" } else { "Continue" }
-                                        } else {
-                                            "Pass this step to continue"
-                                        }
-                                    }
-                                }
-                            }}
-                        </button>
-                    </nav>
-                </section>
+                    }
+                >
+                    "Add pair"
+                </button>
+            </div>
+            <div class="viz-pairs">
                 {move || {
-                            let step = current_step();
-                            let interactive = matches!(step.kind, GuidedKind::Choice | GuidedKind::Text | GuidedKind::Code | GuidedKind::Debug);
-                            let all_complete = guided_lesson_is_complete(lesson, &progress.get());
-                            if interactive || all_complete {
-                                view! {
-                                    <section class="python-guided-work" aria-label="Activity workspace">
-                    <header class="python-guided-work-header">
-                        <h2 class="python-guided-work-title">"Your workspace"</h2>
-                        <span class="python-guided-work-label">
-                            {move || {
-                                let step = current_step();
-                                match step.kind {
-                                    GuidedKind::Code | GuidedKind::Debug => "CODE",
-                                    GuidedKind::Choice => "KNOWLEDGE CHECK",
-                                    GuidedKind::Text => "WRITTEN ANSWER",
-                                    _ => "READING",
-                                }
-                            }}
-                        </span>
-                    </header>
-                    <div class="python-guided-activity">
-                        {move || {
-                            let step = current_step();
-                            match step.kind {
-                                GuidedKind::Code | GuidedKind::Debug => view! {
-                                    <div class="python-guided-code-activity">
-                                        <div class="python-guided-editor-actions">
-                                            <div class="python-guided-editor-header">
-                                                <p class="python-guided-editor-label">{format!("lesson_{}_step_{}.py", lesson_sort, active_index.get() + 1)}</p>
-                                                <span class="python-guided-runtime">"Python · EduNexa sandbox"</span>
-                                            </div>
-                                            <button type="button" class="btn btn-outline btn-sm" disabled=move || busy.get() on:click=move |_| run_code(false)>"Run Code"</button>
-                                            <button type="button" class="btn btn-primary btn-sm" disabled=move || busy.get() on:click=move |_| run_code(true)>"Check Solution"</button>
-                                        </div>
-                                        <div class="python-editor-shell python-guided-editor">
-                                            <pre class="python-editor-highlight" id=format!("guided-highlight-{}", step.id) aria-hidden="true">
-                                                <code class="language-python">
-                                                    {move || {
-                                                        let s = current_step();
-                                                        let src = progress.get().drafts.get(s.id).cloned().unwrap_or_else(|| s.starter_code.to_string());
-                                                        highlight_python_view(&src)
-                                                    }}
-                                                </code>
-                                            </pre>
-                                            <textarea
-                                                id=format!("guided-editor-{}", step.id)
-                                                class="python-editor-input"
-                                                aria-label="Python code editor"
-                                                spellcheck="false"
-                                                autocapitalize="off"
-                                                autocomplete="off"
-                                                wrap="off"
-                                                prop:value=move || {
-                                                    let s = current_step();
-                                                    progress.get().drafts.get(s.id).cloned().unwrap_or_else(|| s.starter_code.to_string())
-                                                }
-                                                on:input=move |ev| {
-                                                    let value = event_target_value(&ev);
-                                                    let s = current_step();
-                                                    let sid = s.id.to_string();
-                                                    progress.update(|p| {
-                                                        p.drafts.insert(sid, value.chars().take(MAX_GUIDED_DRAFT_LENGTH).collect());
-                                                    });
-                                                    persist_now();
-                                                }
-                                                on:keydown=move |ev| {
-                                                    if ev.key() == "Tab" {
-                                                        ev.prevent_default();
-                                                        if let Some(value) = guided_insert_tab() {
-                                                            let s = current_step();
-                                                            let sid = s.id.to_string();
-                                                            progress.update(|p| { p.drafts.insert(sid, value); });
-                                                            persist_now();
-                                                        }
-                                                    }
-                                                }
-                                                on:scroll=move |_| {
-                                                    let s = current_step();
-                                                    guided_sync_editor_scroll(
-                                                        &format!("guided-editor-{}", s.id),
-                                                        &format!("guided-highlight-{}", s.id),
-                                                    );
-                                                }
-                                            ></textarea>
-                                        </div>
-                                        <div class="python-guided-expected">
-                                            <p class="python-guided-panel-label">"EXPECTED"</p>
-                                            {match step.expected_output {
-                                                Some(out) => view! { <pre class="python-guided-expected-output">{out}</pre> }.into_any(),
-                                                None => {
-                                                    if step.expected_behaviour.is_empty() {
-                                                        view! { <span></span> }.into_any()
-                                                    } else {
-                                                        view! { <p class="python-guided-expected-copy">{step.expected_behaviour}</p> }.into_any()
-                                                    }
-                                                }
-                                            }}
-                                        </div>
-                                        <div class="python-guided-console">
-                                            <div class="python-guided-console-header">
-                                                <p class="python-guided-panel-label">"YOUR OUTPUT"</p>
-                                                <span class="python-guided-console-state">
-                                                    {move || if outputs.get().contains_key(current_step().id) { "Last run" } else { "Not run yet" }}
-                                                </span>
-                                            </div>
-                                            <pre class="python-guided-console-output">
-                                                {move || {
-                                                    let s = current_step();
-                                                    match outputs.get().get(s.id) {
-                                                        Some((out, _)) => if out.is_empty() { "(No output)".to_string() } else { out.clone() },
-                                                        None => "Run your code to see output.".to_string(),
-                                                    }
-                                                }}
-                                            </pre>
-                                            <pre class="python-guided-console-error">
-                                                {move || outputs.get().get(current_step().id).map(|(_, e)| e.clone()).unwrap_or_default()}
-                                            </pre>
-                                        </div>
-                                    </div>
-                                }.into_any(),
-                                GuidedKind::Choice => {
-                                    let selected = progress.get().answers.get(step.id).cloned().unwrap_or_default();
-                                    let order = progress.get().option_orders.get(step.id).cloned().unwrap_or_default();
-                                    let ordered = ordered_options(step, &order);
-                                    let feedback_state = feedback.get();
-                                    let fieldset_name = lesson_id_val.with_value(|id| format!("guided-{id}-{}", step.id));
-                                    let step_id_static = step.id;
-                                    let options: Vec<AnyView> = ordered.iter().map(|option| {
-                                        let value = option.value;
-                                        let label = option.label;
-                                        let is_selected = selected == value;
-                                        let mut cls = "python-guided-choice".to_string();
-                                        if feedback_state.0 == step_id_static && feedback_state.2 == "error" && selected == value {
-                                            cls.push_str(" incorrect");
-                                        }
-                                        if feedback_state.0 == step_id_static && feedback_state.2 == "success" && selected == value {
-                                            cls.push_str(" correct");
-                                        }
-                                        let accessible_label = if label.contains('\n') {
-                                            format!("{} (shown on separate lines)", label.replace('\n', " / "))
-                                        } else {
-                                            label.to_string()
-                                        };
-                                        view! {
-                                            <label class=cls>
-                                                <input
-                                                    type="radio"
-                                                    name=fieldset_name.clone()
-                                                    value=value
-                                                    aria-label=accessible_label
-                                                    checked=is_selected
-                                                    on:change=move |ev| {
-                                                        let v = event_target_value(&ev);
-                                                        progress.update(|p| { p.answers.insert(step_id_static.to_string(), v); });
-                                                        feedback.set((step_id_static.to_string(), String::new(), String::new()));
-                                                        persist_now();
-                                                    }
-                                                />
-                                                <span class="python-guided-choice-copy" style="white-space: pre-wrap;">{label}</span>
-                                            </label>
-                                        }.into_any()
-                                    }).collect();
-                                    view! {
-                                        <fieldset class="python-guided-choices">
-                                            <legend>"Choose one answer"</legend>
-                                            {options}
-                                            <button type="button" class="btn btn-primary btn-sm" on:click=move |_| check_choice_text(step)>"Check answer"</button>
-                                        </fieldset>
-                                    }.into_any()
-                                }
-                                GuidedKind::Text => {
-                                    let sid = step.id;
-                                    let counter = move || format!("{} characters", progress.get().answers.get(sid).cloned().unwrap_or_default().trim().chars().count());
-                                    view! {
-                                        <div class="python-guided-text-activity">
-                                            {if step.multiline || step.min_length >= 40 {
-                                                view! {
-                                                    <textarea
-                                                        class="python-guided-text-input"
-                                                        rows="6"
-                                                        placeholder=step.placeholder
-                                                        aria-label="Your answer"
-                                                        prop:value=move || progress.get().answers.get(sid).cloned().unwrap_or_default()
-                                                        on:input=move |ev| {
-                                                            let v = event_target_value(&ev);
-                                                            progress.update(|p| { p.answers.insert(sid.to_string(), v.chars().take(MAX_GUIDED_ANSWER_LENGTH).collect()); });
-                                                            feedback.set((sid.to_string(), String::new(), String::new()));
-                                                            persist_now();
-                                                        }
-                                                    ></textarea>
-                                                }.into_any()
-                                            } else {
-                                                view! {
-                                                    <input
-                                                        type="text"
-                                                        class="python-guided-text-input"
-                                                        placeholder=step.placeholder
-                                                        aria-label="Your answer"
-                                                        autocomplete="off"
-                                                        prop:value=move || progress.get().answers.get(sid).cloned().unwrap_or_default()
-                                                        on:input=move |ev| {
-                                                            let v = event_target_value(&ev);
-                                                            progress.update(|p| { p.answers.insert(sid.to_string(), v.chars().take(MAX_GUIDED_ANSWER_LENGTH).collect()); });
-                                                            feedback.set((sid.to_string(), String::new(), String::new()));
-                                                            persist_now();
-                                                        }
-                                                    />
-                                                }.into_any()
-                                            }}
-                                            <div class="python-guided-text-meta">
-                                                <span>{counter}</span>
-                                                {(step.min_length > 0).then(|| view! { <span>{format!("Minimum: {}", step.min_length)}</span> }).into_any()}
-                                            </div>
-                                            <button type="button" class="btn btn-primary btn-sm" on:click=move |_| check_choice_text(step)>"Check answer"</button>
-                                        </div>
-                                    }.into_any()
-                                }
-                                _ => {
-                                    let show_objectives = active_index.get() == 0 && !lesson.objectives.is_empty();
-                                    let objectives: Vec<AnyView> = lesson.objectives.iter().map(|o| view! { <li>{*o}</li> }.into_any()).collect();
-                                    view! {
-                                        <div class="python-guided-reading-card">
-                                            <p class="python-guided-activity-eyebrow">{if step.kind == GuidedKind::Summary { "REVIEW" } else { "READ & NOTICE" }}</p>
-                                            <h3 class="python-guided-activity-heading">{if step.kind == GuidedKind::Summary { "Check the recap, then finish" } else { "Take the idea in" }}</h3>
-                                            <p class="python-guided-activity-copy">
-                                                {if step.kind == GuidedKind::Summary {
-                                                    "Make sure the common mistakes and summary points make sense. If one is unclear, use the course outline to revisit that step."
-                                                } else {
-                                                    "Read the explanation on the left. When it makes sense, continue. If something is unclear, reveal a hint before moving on."
-                                                }}
-                                            </p>
-                                            {show_objectives.then(|| view! {
-                                                <div class="python-guided-objectives">
-                                                    <p class="python-guided-panel-label">"BY THE END OF THIS LESSON"</p>
-                                                    <ul>{objectives}</ul>
-                                                </div>
-                                            }).into_any()}
-                                            <button type="button" class="btn btn-primary btn-sm" on:click=move |_| advance()>"Continue"</button>
-                                        </div>
-                                    }.into_any()
-                                }
-                            }
-                        }}
-                    </div>
-                    {move || {
-                        let step = current_step();
-                        let (fid, msg, kind) = feedback.get();
-                        let p = progress.get();
-                        if fid == step.id && !msg.is_empty() {
-                            let cls = if kind.is_empty() {
-                                "python-guided-feedback".to_string()
-                            } else {
-                                format!("python-guided-feedback {kind}")
-                            };
-                            view! { <p class=cls role="status">{msg}</p> }.into_any()
-                        } else if p.completed_step_ids.iter().any(|id| id == step.id) {
-                            view! { <p class="python-guided-feedback success" role="status">"You already passed this step. Continue when you are ready, or review it again."</p> }.into_any()
-                        } else {
-                            view! { <p class="python-guided-feedback" role="status" hidden=true></p> }.into_any()
-                        }
-                    }}
-                    {move || {
-                        let p = progress.get();
-                        if !guided_lesson_is_complete(lesson, &p) {
-                            view! { <section class="python-guided-completion" hidden=true></section> }.into_any()
-                        } else if server_completed_sig.get() {
+                    pairs
+                        .get()
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, (k, v))| {
+                            let key_label = k.clone();
                             view! {
-                                <section class="python-guided-completion">
-                                    <p class="python-guided-activity-eyebrow">"LESSON MILESTONE"</p>
-                                    <h2 class="python-guided-completion-title" id="guidedCompletionTitle" tabindex="-1">"Every guided step is complete"</h2>
-                                    <p class="python-guided-completion-copy">"Your lesson completion is saved to your EduNexa account. You can still review any step or reset your local answers."</p>
-                                    <p class="python-guided-completion-status success">"Lesson completed and saved."</p>
-                                </section>
-                            }.into_any()
-                        } else {
-                            let busy_now = completion_busy.get();
-                            let err = completion_error.get();
-                            view! {
-                                <section class="python-guided-completion">
-                                    <p class="python-guided-activity-eyebrow">"LESSON MILESTONE"</p>
-                                    <h2 class="python-guided-completion-title" id="guidedCompletionTitle" tabindex="-1">"Every guided step is complete"</h2>
-                                    <p class="python-guided-completion-copy">"Your answers and code drafts are saved in this browser. Mark the lesson complete to save your progress to your EduNexa account."</p>
-                                    {(!err.is_empty()).then(|| view! { <p class="python-guided-completion-status error">{err.clone()}</p> }).into_any()}
-                                    <button type="button" class="btn btn-primary" disabled=busy_now on:click=finish_lesson>
-                                        {if busy_now { "Saving completion…" } else { "Mark lesson as complete" }}
+                                <span class="viz-pair">
+                                    <span class="viz-cell viz-key">{k.clone()}</span>
+                                    <span aria-hidden="true">"→"</span>
+                                    <span class="viz-cell">{v.clone()}</span>
+                                    <button
+                                        type="button"
+                                        class="icon-btn viz-remove"
+                                        aria-label=format!("Remove pair {}", key_label)
+                                        on:click=move |_| {
+                                            pairs.update(|xs| {
+                                                if idx < xs.len() {
+                                                    xs.remove(idx);
+                                                }
+                                            });
+                                        }
+                                    >
+                                        "×"
                                     </button>
-                                </section>
-                            }.into_any()
-                        }
-                    }}
-                                    </section>
-                                }.into_any()
-                            } else {
-                                view! { <span></span> }.into_any()
+                                </span>
                             }
-                        }}
+                            .into_any()
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </div>
+            <p class="caption">"Each key points at one value. Using an existing key replaces its value. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn LoopExplorer() -> impl IntoView {
+    let bound = RwSignal::new(5i32);
+    view! {
+        <section class="visual-explorer" aria-label="Interactive loop explorer">
+            <h3 class="visual-title">"Try it: change the loop range"</h3>
+            <p class="viz-code">
+                <code>{move || format!("for n in range(1, {}):", bound.get() + 1)}</code>
+            </p>
+            <div class="viz-fields">
+                <button type="button" class="btn btn-outline btn-sm" disabled=move || bound.get() <= 0 on:click=move |_| bound.update(|b| *b = (*b - 1).max(0))>"Fewer values"</button>
+                <label class="viz-field viz-field-range">
+                    <span class="caption">"Visited values"</span>
+                    <input
+                        type="range"
+                        min="0"
+                        max="10"
+                        step="1"
+                        prop:value=move || bound.get().to_string()
+                        aria-label="Number of values the loop visits"
+                        on:input=move |ev| {
+                            if let Ok(n) = event_target_value(&ev).parse::<i32>() {
+                                bound.set(n.clamp(0, 10));
+                            }
+                        }
+                    />
+                </label>
+                <button type="button" class="btn btn-outline btn-sm" disabled=move || bound.get() >= 10 on:click=move |_| bound.update(|b| *b = (*b + 1).min(10))>"More values"</button>
+            </div>
+            <div class="viz-cells">
+                {move || (1..=bound.get()).map(|n| view! { <span class="viz-cell active">{n}</span> }.into_any()).collect::<Vec<_>>()}
+            </div>
+            <p class="caption">
+                {move || {
+                    let b = bound.get();
+                    format!(
+                        "range excludes its stop, so the loop visits 1 to {}. The values add up to {}.",
+                        b,
+                        b * (b + 1) / 2
+                    )
+                }}
+            </p>
+            <p class="caption">"Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn ConditionExplorer() -> impl IntoView {
+    let score = RwSignal::new(72i32);
+    view! {
+        <section class="visual-explorer" aria-label="Interactive condition explorer">
+            <h3 class="visual-title">"Try it: change the score"</h3>
+            <p class="viz-code">
+                <code>{"if score >= 60: print(\"Pass\")  else: print(\"Retry\")"}</code>
+            </p>
+            <div class="viz-fields">
+                <label class="viz-field viz-field-range">
+                    <span class="caption">"Score"</span>
+                    <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        prop:value=move || score.get().to_string()
+                        aria-label="Score value"
+                        on:input=move |ev| {
+                            if let Ok(n) = event_target_value(&ev).parse::<i32>() {
+                                score.set(n.clamp(0, 100));
+                            }
+                        }
+                    />
+                </label>
+                <span class="viz-score">{move || score.get()}</span>
+            </div>
+            <div class="viz-branches">
+                <div class=move || { if score.get() >= 60 { "viz-branch active" } else { "viz-branch" } }>
+                    <strong>"Pass"</strong>
+                    <span class="caption">"score >= 60 is True"</span>
+                </div>
+                <div class=move || { if score.get() >= 60 { "viz-branch" } else { "viz-branch active" } }>
+                    <strong>"Retry"</strong>
+                    <span class="caption">"score >= 60 is False"</span>
+                </div>
+            </div>
+            <p class="caption">
+                {move || format!("score = {} → the condition is {}. Only one branch runs.", score.get(), if score.get() >= 60 { "True" } else { "False" })}
+            </p>
+            <p class="caption">"Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn FunctionExplorer() -> impl IntoView {
+    let input = RwSignal::new("4".to_string());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive function explorer">
+            <h3 class="visual-title">"Try it: change the function input"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"Input x"</span>
+                    <span class="control">
+                        <input type="text" value="4" aria-label="Function input" on:input=move |ev| input.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+            </div>
+            <div class="viz-flow">
+                <span class="viz-cell active">
+                    {move || format!("x = {}", if input.get().trim().is_empty() { "?".to_string() } else { input.get().trim().to_string() })}
+                </span>
+                <span aria-hidden="true">"→"</span>
+                <span class="viz-cell">"double(x) = x × 2"</span>
+                <span aria-hidden="true">"→"</span>
+                <span class="viz-cell active">
+                    {move || format!("returns {}", input.get().trim().parse::<i64>().unwrap_or(0) * 2)}
+                </span>
+            </div>
+            <p class="caption">"The function receives the input, does its one job, and returns a matching output. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn VisualExplorerView(kind: &'static str) -> impl IntoView {
+    match kind {
+        "list" => view! { <ListExplorer /> }.into_any(),
+        "dict" => view! { <DictExplorer /> }.into_any(),
+        "loop" => view! { <LoopExplorer /> }.into_any(),
+        "condition" => view! { <ConditionExplorer /> }.into_any(),
+        "function" => view! { <FunctionExplorer /> }.into_any(),
+        _ => view! { <VariableExplorer /> }.into_any(),
+    }
+}
+
+fn build_progress_bar(completed: usize, total: usize, label: &str) -> AnyView {
+    let percent = progress_percent((completed, total));
+    view! {
+        <div>
+            <p class="caption">{format!("{} of {} · {}%", completed, total, percent)}</p>
+            <div
+                class="progress"
+                role="progressbar"
+                aria-label=format!("{} completion", label)
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow=percent.to_string()
+            >
+                <span class="progress-bar" style=format!("width: {}%;", percent)></span>
             </div>
         </div>
+    }
+    .into_any()
+}
+
+/// Screen one: the course overview with exactly the course's stages (three
+/// published modules for Python Beginner) and no lesson list.
+fn build_course_overview_view(src: &LessonSource) -> Option<AnyView> {
+    let course = src.course.as_ref()?;
+    let detail = src.detail.as_ref()?;
+    let enrolled = src.catalogue.enrollments.iter().any(|e| e.course_id == course.id);
+    let course_slug = course_slug_of(course);
+    let course_title = course.title.clone().unwrap_or_else(|| "Course".to_string());
+    let mut modules: Vec<&ModuleData> = detail.modules.iter().collect();
+    modules.sort_by_key(|m| m.sort_order);
+    let mut stage_rows: Vec<(usize, &ModuleData, usize, usize, StageStatus)> = Vec::new();
+    let mut total_lessons = 0usize;
+    let mut total_completed = 0usize;
+    for (position, module) in modules.iter().enumerate() {
+        let lessons = module_student_lessons(course, module);
+        let completed = lessons.iter().filter(|l| detail.completed_ids.contains(&l.id)).count();
+        total_lessons += lessons.len();
+        total_completed += completed;
+        stage_rows.push((
+            position,
+            module,
+            completed,
+            lessons.len(),
+            stage_status(enrolled, completed, lessons.len()),
+        ));
+    }
+    let current_position = stage_rows
+        .iter()
+        .find(|(_, _, done, total, status)| {
+            *status == StageStatus::InProgress || (*status == StageStatus::NotStarted && *done == 0 && *total > 0)
+        })
+        .map(|(pos, _, _, _, _)| *pos);
+    let stage_cards: Vec<AnyView> = stage_rows
+        .iter()
+        .map(|(position, module, completed, total, status)| {
+            let description = stage_description(course, module);
+            let href = stage_href(&course_slug, module.sort_order);
+            let stage_number = position + 1;
+            let (status_text, meta_text) = match status {
+                StageStatus::Locked => (
+                    "Locked".to_string(),
+                    "Enroll to access lessons in this stage.".to_string(),
+                ),
+                StageStatus::Completed => (
+                    "Completed".to_string(),
+                    format!("{} of {} lessons complete", completed, total),
+                ),
+                StageStatus::InProgress => (
+                    "In progress".to_string(),
+                    format!("{} of {} lessons complete", completed, total),
+                ),
+                StageStatus::NotStarted => (
+                    "Not started".to_string(),
+                    format!("{} {}", total, if *total == 1 { "lesson" } else { "lessons" }),
+                ),
+            };
+            let is_current = enrolled && current_position == Some(*position);
+            let cta: AnyView = match status {
+                StageStatus::Locked => view! {
+                    <button type="button" class="btn btn-outline btn-sm" disabled=true aria-disabled="true">"Locked"</button>
+                }
+                .into_any(),
+                StageStatus::Completed => view! {
+                    <a class="btn btn-outline btn-sm" href=href.clone()>"Review stage"</a>
+                }
+                .into_any(),
+                StageStatus::InProgress => view! {
+                    <a class="btn btn-primary btn-sm" href=href.clone()>"Continue stage"</a>
+                }
+                .into_any(),
+                StageStatus::NotStarted => {
+                    if is_current {
+                        view! { <a class="btn btn-primary btn-sm" href=href.clone()>"Start stage"</a> }.into_any()
+                    } else {
+                        view! { <a class="btn btn-outline btn-sm" href=href.clone()>"Start stage"</a> }.into_any()
+                    }
+                }
+            };
+            let media_class = if *status == StageStatus::Locked {
+                "stage-media locked"
+            } else {
+                "stage-media"
+            };
+            view! {
+                <article class="course-card stage-card">
+                    <div class=media_class aria-hidden="true">{stage_illustration(*position)}</div>
+                    <div class="course-body">
+                        <div class="course-row">
+                            <span class="stat-label">{format!("STAGE {}", stage_number)}</span>
+                            <span class="badge">{status_text}</span>
+                        </div>
+                        <h3 class="course-title">{module.title.clone()}</h3>
+                        <p class="course-desc">{description}</p>
+                        <p class="course-meta">{meta_text}</p>
+                        {build_progress_bar(*completed, *total, &format!("Stage {}", stage_number))}
+                        <div class="course-foot">{cta}</div>
+                    </div>
+                </article>
+            }
+            .into_any()
+        })
+        .collect();
+    Some(view! {
+        <section class="stage-overview">
+            <nav class="stage-breadcrumb" aria-label="Course breadcrumb">
+                <a href="/courses">"Courses"</a>
+                <span aria-hidden="true">"›"</span>
+                <span aria-current="page">{course_title.clone()}</span>
+            </nav>
+            <p class="stat-label">"YOUR COURSE"</p>
+            <h2 class="heading-md stage-title">{course_title.clone()}</h2>
+            <p class="body-sm stage-description">
+                {course.description.clone().unwrap_or_else(|| "Choose a stage to see its lessons.".to_string())}
+            </p>
+            {build_progress_bar(total_completed, total_lessons, "Course")}
+            {if modules.is_empty() {
+                view! { <p class="empty-state">"No stages are available for this course yet."</p> }.into_any()
+            } else {
+                view! { <div class="stage-grid">{stage_cards}</div> }.into_any()
+            }}
+            {if !enrolled {
+                view! {
+                    <div class="panel stage-enroll">
+                        <h3 class="heading-sm">"Enroll to start learning"</h3>
+                        <p class="body-sm">"Enroll in this course to unlock every stage and lesson."</p>
+                        <form method="post" action="/courses/enroll">
+                            <input type="hidden" name="course_id" value=course.id.clone() />
+                            <button class="btn btn-primary btn-sm" type="submit">"Enroll in this course"</button>
+                        </form>
+                    </div>
+                }
+                .into_any()
+            } else {
+                view! { <span></span> }.into_any()
+            }}
+        </section>
+    }
+    .into_any())
+}
+
+/// Screen two: one stage's published lessons, derived from the same module
+/// data and completion records as the course outline.
+fn build_stage_lessons_view(src: &LessonSource, stage_param: &str) -> Option<AnyView> {
+    let course = src.course.as_ref()?;
+    let detail = src.detail.as_ref()?;
+    let wanted_sort: i64 = stage_param.parse().ok()?;
+    let enrolled = src.catalogue.enrollments.iter().any(|e| e.course_id == course.id);
+    let course_slug = course_slug_of(course);
+    let course_title = course.title.clone().unwrap_or_else(|| "Course".to_string());
+    let mut sorted_modules: Vec<&ModuleData> = detail.modules.iter().collect();
+    sorted_modules.sort_by_key(|m| m.sort_order);
+    let position = sorted_modules.iter().position(|m| m.sort_order == wanted_sort)?;
+    let module = sorted_modules[position];
+    let stage_number = position + 1;
+    let lessons = module_student_lessons(course, module);
+    let completed = lessons.iter().filter(|l| detail.completed_ids.contains(&l.id)).count();
+    let total = lessons.len();
+    let description = stage_description(course, module);
+    let current_lesson_id = if enrolled {
+        lessons
+            .iter()
+            .find(|l| !detail.completed_ids.contains(&l.id))
+            .map(|l| l.id.clone())
+    } else {
+        None
+    };
+    let lesson_rows: Vec<AnyView> = lessons
+        .iter()
+        .enumerate()
+        .map(|(idx, lesson)| {
+            let done = detail.completed_ids.contains(&lesson.id);
+            let is_current = current_lesson_id.as_deref() == Some(lesson.id.as_str());
+            let (state_text, cta_text, cta_class) = if done {
+                ("Completed", "Review", "btn btn-outline btn-sm")
+            } else if is_current {
+                ("Current lesson", "Continue", "btn btn-primary btn-sm")
+            } else {
+                ("Not started", "Start", "btn btn-outline btn-sm")
+            };
+            view! {
+                <div class="stage-lesson-row">
+                    <span class=if done { "stage-lesson-indicator completed" } else { "stage-lesson-indicator" } aria-hidden="true">
+                        {if done { "✓".to_string() } else { (idx + 1).to_string() }}
+                    </span>
+                    <div class="stage-lesson-copy">
+                        <p class="stage-lesson-title">{lesson.title.clone()}</p>
+                        <p class="caption">{state_text}</p>
+                    </div>
+                    <a class=cta_class href=lesson_url(&course_slug, lesson) aria-label=format!("{}: {}", cta_text, lesson.title)>{cta_text}</a>
+                </div>
+            }
+            .into_any()
+        })
+        .collect();
+    let project_panels: Vec<AnyView> = PROJECT_DEFS
+        .iter()
+        .filter(|def| def.module_sort_order as i64 == module.sort_order)
+        .filter_map(|def| {
+            let host = module.lessons.iter().find(|l| {
+                l.sort_order as u32 == def.lesson_sort_order
+                    && project_def_for_lesson(course.slug.as_deref(), module.sort_order, l.sort_order, &l.content)
+                        .map(|found| found.id)
+                        == Some(def.id)
+            })?;
+            Some(view! {
+                <div class="panel stage-project">
+                    <p class="stat-label">{def.sidebar_label}</p>
+                    <h3 class="heading-sm">{def.title}</h3>
+                    <p class="caption">{format!("{} coding steps", def.steps.len())}</p>
+                    <a class="btn btn-primary btn-sm" href=format!("{}?project={}", lesson_url(&course_slug, host), def.id)>"Open project"</a>
+                </div>
+            }
+            .into_any())
+        })
+        .collect();
+    let back_href = format!("/courses/{}", course_slug);
+    Some(view! {
+        <section class="stage-page">
+            <nav class="stage-breadcrumb" aria-label="Stage breadcrumb">
+                <a href="/courses">"Courses"</a>
+                <span aria-hidden="true">"›"</span>
+                <a href=back_href.clone()>{course_title.clone()}</a>
+                <span aria-hidden="true">"›"</span>
+                <span aria-current="page">{format!("Stage {}", stage_number)}</span>
+            </nav>
+            <a class="btn btn-outline btn-sm stage-back" href=back_href>"Back to course overview"</a>
+            <p class="stat-label">{format!("STAGE {}", stage_number)}</p>
+            <h2 class="heading-md stage-title">{module.title.clone()}</h2>
+            <p class="body-sm stage-description">{description}</p>
+            {build_progress_bar(completed, total, &format!("Stage {}", stage_number))}
+            <p class="caption">{format!("{} {}", total, if total == 1 { "lesson" } else { "lessons" })}</p>
+            {if !enrolled {
+                view! {
+                    <div class="panel stage-enroll">
+                        <h3 class="heading-sm">"Lessons are locked"</h3>
+                        <p class="body-sm">"Enroll in this course to access the lessons in this stage."</p>
+                        <form method="post" action="/courses/enroll">
+                            <input type="hidden" name="course_id" value=course.id.clone() />
+                            <button class="btn btn-primary btn-sm" type="submit">"Enroll in this course"</button>
+                        </form>
+                    </div>
+                }
+                .into_any()
+            } else if lessons.is_empty() {
+                view! { <p class="empty-state">"No published lessons in this stage yet."</p> }.into_any()
+            } else {
+                view! {
+                    <>
+                        <div class="panel stage-lesson-panel">{lesson_rows}</div>
+                        {project_panels}
+                    </>
+                }
+                .into_any()
+            }}
+        </section>
+    }
+    .into_any())
+}
+
+#[cfg(test)]
+mod stage_visual_tests {
+    use super::*;
+
+    fn lesson(sort_order: i64) -> LessonData {
+        LessonData {
+            id: format!("lesson-{}", sort_order),
+            title: format!("Lesson {}", sort_order),
+            content: String::new(),
+            sort_order,
+            is_published: true,
+        }
+    }
+
+    #[test]
+    fn course_route_parsing_keeps_lesson_urls_and_claims_only_stage_shape() {
+        assert_eq!(parse_course_route(""), (None, None, None));
+        assert_eq!(
+            parse_course_route("python-programming-basic"),
+            (Some("python-programming-basic".to_string()), None, None)
+        );
+        assert_eq!(
+            parse_course_route("python-programming-basic/variables-values-and-comparisons"),
+            (
+                Some("python-programming-basic".to_string()),
+                Some("variables-values-and-comparisons".to_string()),
+                None
+            )
+        );
+        assert_eq!(
+            parse_course_route("python-programming-basic/stage/2"),
+            (
+                Some("python-programming-basic".to_string()),
+                None,
+                Some("2".to_string())
+            )
+        );
+        assert_eq!(
+            parse_course_route("python-programming-basic/stage-2"),
+            (
+                Some("python-programming-basic".to_string()),
+                Some("stage-2".to_string()),
+                None
+            )
+        );
+    }
+
+    #[test]
+    fn stage_href_uses_module_sort_order() {
+        assert_eq!(
+            stage_href("python-programming-basic", 2),
+            "/courses/python-programming-basic/stage/2"
+        );
+    }
+
+    #[test]
+    fn stage_status_follows_existing_enrollment_and_completion_rules() {
+        assert_eq!(stage_status(false, 0, 7), StageStatus::Locked);
+        assert_eq!(stage_status(true, 0, 7), StageStatus::NotStarted);
+        assert_eq!(stage_status(true, 3, 7), StageStatus::InProgress);
+        assert_eq!(stage_status(true, 7, 7), StageStatus::Completed);
+        assert_eq!(stage_status(true, 0, 0), StageStatus::NotStarted);
+    }
+
+    #[test]
+    fn module_lesson_counts_exclude_only_project_only_hosts() {
+        let course = Course {
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            ..Course::default()
+        };
+        let module1 = ModuleData {
+            sort_order: 1,
+            lessons: (1..=7).map(lesson).chain(std::iter::once(lesson(10))).collect(),
+            ..ModuleData::default()
+        };
+        assert_eq!(module_student_lessons(&course, &module1).len(), 7);
+        let module2 = ModuleData {
+            sort_order: 2,
+            lessons: (1..=5).map(lesson).collect(),
+            ..ModuleData::default()
+        };
+        assert_eq!(module_student_lessons(&course, &module2).len(), 5);
+        let module3 = ModuleData {
+            sort_order: 3,
+            lessons: (1..=8).map(lesson).collect(),
+            ..ModuleData::default()
+        };
+        assert_eq!(module_student_lessons(&course, &module3).len(), 8);
+    }
+
+    #[test]
+    fn visual_kind_prefers_step_title_then_body() {
+        assert_eq!(
+            visual_kind_for("Lists and Dictionaries", ""),
+            Some(VisualKind::Dict)
+        );
+        assert_eq!(
+            visual_kind_for("Variables, Values and Comparisons", "for loop examples"),
+            Some(VisualKind::Variable)
+        );
+        assert_eq!(
+            visual_kind_for("Getting started", "A for loop repeats the work"),
+            Some(VisualKind::Loop)
+        );
+        assert_eq!(visual_kind_for("Welcome", "general words"), None);
+    }
+
+    #[test]
+    fn python_block_extraction_skips_output_fences() {
+        let body = "Text\n\n```output\nPass\n```\n\n```python\nscore = 72\nprint(score)\n```\n";
+        assert_eq!(
+            extract_python_block(body).as_deref(),
+            Some("score = 72\nprint(score)")
+        );
+        assert_eq!(extract_python_block("no fences here"), None);
+    }
+
+    #[test]
+    fn trace_watches_only_top_level_literal_assignments() {
+        let lines: Vec<String> = vec![
+            "score = 72".to_string(),
+            "name = \"Asha\"".to_string(),
+            "score += 8".to_string(),
+            "print(score)".to_string(),
+            "    hidden = 1".to_string(),
+        ];
+        assert_eq!(
+            trace_assignments(&lines, 0),
+            vec![("score".to_string(), "72".to_string())]
+        );
+        assert_eq!(
+            trace_assignments(&lines, 4),
+            vec![
+                ("score".to_string(), "80".to_string()),
+                ("name".to_string(), "\"Asha\"".to_string()),
+            ]
+        );
+        assert_eq!(trace_outputs(&lines, 3), vec!["80".to_string()]);
+    }
+
+    #[test]
+    fn overview_and_stage_pages_render_from_course_data() {
+        fn titled_lesson(id: &str, title: &str, sort_order: i64) -> LessonData {
+            LessonData {
+                id: id.to_string(),
+                title: title.to_string(),
+                content: String::new(),
+                sort_order,
+                is_published: true,
+            }
+        }
+        fn titled_module(sort_order: i64, title: &str, lessons: Vec<LessonData>) -> ModuleData {
+            ModuleData {
+                id: format!("module-{}", sort_order),
+                title: title.to_string(),
+                description: None,
+                sort_order,
+                lessons,
+            }
+        }
+        let course = Course {
+            id: "c1".to_string(),
+            title: Some("Python Beginner".to_string()),
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            description: Some("Learn Python step by step.".to_string()),
+            programming_language: Some("Python".to_string()),
+            level: Some("Basic".to_string()),
+            price_inr: None,
+        };
+        let mut m1_lessons: Vec<LessonData> = (1..=7)
+            .map(|n| {
+                let title = if n == 1 {
+                    "Alpha Lesson One".to_string()
+                } else {
+                    format!("Foundations Lesson {}", n)
+                };
+                titled_lesson(&format!("m1-l{}", n), &title, n)
+            })
+            .collect();
+        m1_lessons.push(titled_lesson("m1-host", "Project Host Title", 10));
+        let modules = vec![
+            titled_module(1, "Introduction to Python and Programming", m1_lessons),
+            titled_module(
+                2,
+                "Conditions and Loops",
+                (1..=5)
+                    .map(|n| titled_lesson(&format!("m2-l{}", n), &format!("Control Lesson {}", n), n))
+                    .collect(),
+            ),
+            titled_module(
+                3,
+                "Functions and Collections",
+                (1..=8)
+                    .map(|n| titled_lesson(&format!("m3-l{}", n), &format!("Collection Lesson {}", n), n))
+                    .collect(),
+            ),
+        ];
+        let mut completed_ids = std::collections::HashSet::new();
+        completed_ids.insert("m1-l1".to_string());
+        let src = LessonSource {
+            catalogue: CatalogueData {
+                courses: vec![course.clone()],
+                enrollments: vec![Enrollment { course_id: "c1".to_string() }],
+                progress: Default::default(),
+            },
+            course: Some(course),
+            detail: Some(CourseDetail { modules, completed_ids }),
+        };
+        let overview = leptos::tachys::view::RenderHtml::to_html(build_course_overview_view(&src).expect("overview"));
+        assert!(overview.contains("STAGE 1"), "overview missing stage 1: {}", overview);
+        assert!(overview.contains("STAGE 2"), "overview missing stage 2");
+        assert!(overview.contains("STAGE 3"), "overview missing stage 3");
+        assert!(overview.contains("Introduction to Python and Programming"));
+        assert!(overview.contains("Conditions and Loops"));
+        assert!(overview.contains("Functions and Collections"));
+        assert!(overview.contains("1 of 7 lessons complete"), "stage 1 progress missing: {}", overview);
+        assert!(overview.contains("5 lessons"), "stage 2 count missing");
+        assert!(overview.contains("8 lessons"), "stage 3 count missing");
+        assert!(overview.contains("of 20"), "course total must exclude the project host: {}", overview);
+        assert!(overview.contains("/courses/python-programming-basic/stage/1"));
+        assert!(overview.contains("/courses/python-programming-basic/stage/2"));
+        assert!(overview.contains("/courses/python-programming-basic/stage/3"));
+        assert!(!overview.contains("Alpha Lesson One"), "overview must not list lessons");
+        assert!(!overview.contains("Project Host Title"), "project host must not be a lesson card");
+        let stage = leptos::tachys::view::RenderHtml::to_html(build_stage_lessons_view(&src, "1").expect("stage page"));
+        assert!(stage.contains("Alpha Lesson One"), "stage page missing lesson: {}", stage);
+        assert!(stage.contains("/courses/python-programming-basic/alpha-lesson-one"));
+        assert!(stage.contains("1 of 7"), "stage progress missing: {}", stage);
+        assert!(stage.contains("Continue"), "first incomplete lesson should be the Continue target");
+        assert!(!stage.contains("Project Host Title"));
+        assert!(build_stage_lessons_view(&src, "99").is_none());
+        let unenrolled = LessonSource {
+            catalogue: CatalogueData {
+                courses: vec![],
+                enrollments: vec![],
+                progress: Default::default(),
+            },
+            ..src.clone()
+        };
+        let locked = leptos::tachys::view::RenderHtml::to_html(build_course_overview_view(&unenrolled).expect("locked overview"));
+        assert!(locked.contains("Locked"), "unenrolled overview must show locked stages: {}", locked);
+        assert!(locked.contains("Enroll in this course"));
+    }
+    #[test]
+    fn trace_outputs_unquotes_printed_strings_and_skips_unknowns() {
+        let lines: Vec<String> = vec![
+            "name = \"Asha\"".to_string(),
+            "print(name)".to_string(),
+            "print(f\"Hi {name}\")".to_string(),
+            "print(\"Done\")".to_string(),
+        ];
+        assert_eq!(
+            trace_outputs(&lines, 3),
+            vec!["Asha".to_string(), "Done".to_string()]
+        );
+        assert_eq!(python_type_label("72"), "integer");
+        assert_eq!(python_type_label("\"hi\""), "string");
+        assert_eq!(python_type_label("True"), "boolean");
     }
 }
 // === Final Project workspace (reactive, localStorage checkpoints) ===
@@ -12427,6 +12904,8 @@ fn build_lesson_dialog(
                                 lesson_id=lesson.id.clone()
                                 student_id=student_id.clone()
                                 module_title=module.title.clone()
+                                course_title=course_title.clone()
+                                course_slug=course_slug.clone()
                                 server_completed=is_completed
                                 completion=completion
                                 complete_url=format!("{guided_url}/complete")
@@ -12439,9 +12918,16 @@ fn build_lesson_dialog(
                 view! {
                     <main class="course-learning-main">
                         <div class="course-learning-reading">
-                            <p class="course-learning-breadcrumb">{format!("{} · Lesson {}", module.title, lesson.sort_order)}</p>
+                            <nav class="stage-breadcrumb stage-breadcrumb--lesson" aria-label="Lesson breadcrumb">
+                                <a href=format!("/courses/{}", course_slug)>{course_title.clone()}</a>
+                                <span aria-hidden="true">"›"</span>
+                                <a href=stage_href(&course_slug, module.sort_order)>{module.title.clone()}</a>
+                                <span aria-hidden="true">"›"</span>
+                                <span aria-current="page">{lesson.title.clone()}</span>
+                            </nav>
                             <h1 class="course-learning-lesson-heading" tabindex="-1" autofocus=true>{lesson.title.clone()}</h1>
                             <div class="lesson-markdown">{render_lesson_markdown(&content)}</div>
+                            {visual_kind_for(&lesson.title, "").map(|kind| view! { <StaticVisualView kind=kind.as_str() /> }.into_any()).into_any()}
                             {practice.map(|p| practice_widget(&p, &course_slug, &slugify_rust(&lesson.title), &pstate)).into_any()}
                             <nav class="course-learning-controls" aria-label="Lesson navigation">
                                 {if lesson_index > 0 {
@@ -14261,17 +14747,7 @@ fn CoursesPage() -> impl IntoView {
     let sort = query.with(|p| p.get("sort").unwrap_or_else(|| "title".to_string()));
     let route_params = leptos_router::hooks::use_params_map();
     let rest_param = route_params.with(|p| p.get("rest").unwrap_or_default());
-    let (course_slug_param, lesson_slug_param): (Option<String>, Option<String>) =
-        match rest_param.split_once('/') {
-            Some((c, l)) => (Some(c.to_string()), Some(l.to_string())),
-            None => {
-                if rest_param.is_empty() {
-                    (None, None)
-                } else {
-                    (Some(rest_param.clone()), None)
-                }
-            }
-        };
+    let (course_slug_param, lesson_slug_param, stage_param) = parse_course_route(&rest_param);
     let project_param = query.with(|p| p.get("project"));
     let resume_flag = query.with(|p| p.get("resume").as_deref() == Some("1"));
     let pstate_raw = query.with(|p| p.get("pstate").unwrap_or_default());
@@ -14316,12 +14792,17 @@ fn CoursesPage() -> impl IntoView {
         },
     );
     let lesson_slug_for_dialog_outer = lesson_slug_param.clone();
+    let stage_slug_for_page = stage_param.clone();
     let pstate_for_dialog_outer = pstate_raw.clone();
     let q_cmp = q.clone();
     let level_cmp = level.clone();
     let language_cmp = language.clone();
     let sort_cmp = sort.clone();
     let is_lesson_route = lesson_slug_param.is_some();
+    let is_course_route = course_slug_param.is_some() || stage_param.is_some();
+    let course_slug_for_guided = course_slug_param.clone();
+    let course_slug_for_fallback = course_slug_param.clone();
+    let lesson_slug_for_fallback = lesson_slug_param.clone();
     view! {
         <Title text="Courses - EduNexa" />
         <Stylesheet href="/assets/raycast/tokens.css" />
@@ -14335,35 +14816,104 @@ fn CoursesPage() -> impl IntoView {
         <Stylesheet href="/assets/motion/branched-menu.css" />
         <script src="/assets/motion/branched-menu.js" defer=true></script>
         <Stylesheet href="/edunexa-learning-ui.css" />
-        <div class="dash-layout">
-            <Sidebar active="courses" />
-            <div class="main">
-                <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
-                <main class="content">
-                    <Suspense fallback=move || {
-                        if is_lesson_route {
-                            view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading lesson..."</p></section> }.into_any()
-                        } else {
-                            view! {
-                                <section class="explore" id="courses">
-                                    <h2 class="heading-sm">"Explore Courses"</h2>
-                                    <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
-                                    <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
-                                </section>
-                            }.into_any()
-                        }
-                    }>
+        <Suspense fallback=move || {
+            if is_lesson_route
+                && guided_slides::guided_lesson_for_route(
+                    course_slug_for_fallback.as_deref(),
+                    lesson_slug_for_fallback.as_deref(),
+                )
+                .is_some()
+            {
+                // The guided lesson shell never flashes the dashboard chrome.
+                view! { <section class="lesson-slides lesson-slides--loading"><p class="lesson-slides-loading" role="status">"Loading lesson..."</p></section> }.into_any()
+            } else {
+                view! {
+                    <div class="dash-layout">
+                        <Sidebar active="courses" />
+                        <div class="main">
+                            <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
+                            <main class="content">
+                                {if is_lesson_route {
+                                    view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading lesson..."</p></section> }.into_any()
+                                } else if is_course_route {
+                                    view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading course..."</p></section> }.into_any()
+                                } else {
+                                    view! {
+                                        <section class="explore" id="courses">
+                                            <h2 class="heading-sm">"Explore Courses"</h2>
+                                            <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
+                                            <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
+                                        </section>
+                                    }.into_any()
+                                }}
+                            </main>
+                        </div>
+                    </div>
+                }.into_any()
+            }
+        }>
                         {move || {
                             data.get().map(|src| {
+                                // Guided Python lessons render as a standalone
+                                // slide experience, never inside the dashboard
+                                // dialog with its sidebar and topbar. Stage pages
+                                // keep priority over ?resume=1.
+                                if stage_slug_for_page.is_none() {
+                                if let (Some(course), Some(detail)) =
+                                    (src.course.as_ref(), src.detail.as_ref())
+                                {
+                                    if let Some((module, lesson_row, guided)) =
+                                        guided_slides::guided_lesson_for_selection(
+                                            course,
+                                            detail,
+                                            lesson_slug_for_dialog_outer.as_deref(),
+                                            resume_flag,
+                                        )
+                                    {
+                                        return guided_slides::build_guided_lesson_page(
+                                            course, detail, module, lesson_row, guided,
+                                        );
+                                    }
+                                }
+                                if guided_slides::guided_lesson_for_route(
+                                    course_slug_for_guided.as_deref(),
+                                    lesson_slug_for_dialog_outer.as_deref(),
+                                )
+                                .is_some()
+                                {
+                                    let back = course_slug_for_guided
+                                        .as_deref()
+                                        .map(|slug| format!("/courses/{slug}"))
+                                        .unwrap_or_else(|| "/courses".to_string());
+                                    return guided_slides::guided_lesson_unavailable_page(&back);
+                                }
+                                }
                                 let d = &src.catalogue;
-                                let dialog_view = build_dialog_for(
-                                    &src,
-                                    lesson_slug_for_dialog_outer.clone(),
-                                    resume_flag,
-                                    project_param.clone(),
-                                    &pstate_for_dialog_outer,
-                                    complete_error_flag,
-                                );
+                                let stage_page_view = stage_slug_for_page
+                                    .as_deref()
+                                    .and_then(|sp| build_stage_lessons_view(&src, sp));
+                                let overview_page_view = if stage_page_view.is_none()
+                                    && lesson_slug_for_dialog_outer.is_none()
+                                    && project_param.is_none()
+                                    && !resume_flag
+                                {
+                                    build_course_overview_view(&src)
+                                } else {
+                                    None
+                                };
+                                let page_view = stage_page_view.or(overview_page_view);
+                                let dialog_view = if page_view.is_some() {
+                                    None
+                                } else {
+                                    build_dialog_for(
+                                        &src,
+                                        lesson_slug_for_dialog_outer.clone(),
+                                        resume_flag,
+                                        project_param.clone(),
+                                        &pstate_for_dialog_outer,
+                                        complete_error_flag,
+                                    )
+                                };
                                 let q = q_cmp.clone();
                                 let level = level_cmp.clone();
                                 let language = language_cmp.clone();
@@ -14424,7 +14974,7 @@ fn CoursesPage() -> impl IntoView {
                                             .cmp(&b.title.clone().unwrap_or_default().to_lowercase())
                                     }),
                                 }
-                                view! {
+                                let catalogue_view = view! {
                                     <section class="explore" id="courses">
                                         <h2 class="heading-sm">"Explore Courses"</h2>
                                         <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
@@ -14476,13 +15026,23 @@ fn CoursesPage() -> impl IntoView {
                                         }}
                                     </section>
                                     {dialog_view}
-                                }
+                                };
+                                let inner: AnyView = match page_view {
+                                    Some(page) => page,
+                                    None => catalogue_view.into_any(),
+                                };
+                                view! {
+                                    <div class="dash-layout">
+                                        <Sidebar active="courses" />
+                                        <div class="main">
+                                            <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
+                                            <main class="content">{inner}</main>
+                                        </div>
+                                    </div>
+                                }.into_any()
                             })
                         }}
-                    </Suspense>
-                </main>
-            </div>
-        </div>
+        </Suspense>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
                 
         
