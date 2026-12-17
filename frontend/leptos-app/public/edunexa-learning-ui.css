@@ -1438,3 +1438,181 @@
     transition: none;
   }
 }
+
+
+/* --- Restored coding workspace: playground drawer + fullscreen ---------- */
+.lesson-slides {
+  position: relative;
+}
+
+.lesson-slides-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ash);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.lesson-slides-icon-btn:hover {
+  border-color: var(--color-smoke);
+  color: var(--color-pure-white);
+}
+
+.lesson-slide-code-head {
+  flex-wrap: wrap;
+}
+
+.lesson-slide-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.lesson-slides-playground-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  border: 0;
+  background: rgba(0, 0, 0, .5);
+  cursor: default;
+}
+
+.lesson-slides-playground {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw);
+  border-left: 1px solid var(--line);
+  background: var(--color-ink);
+  box-shadow: -20px 0 48px rgba(0, 0, 0, .35);
+  transform: translateX(105%);
+  visibility: hidden;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s var(--dur-base);
+}
+
+.lesson-slides-playground.open {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s;
+}
+
+.lesson-slides-playground-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.lesson-slides-playground-title {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-16);
+}
+
+.lesson-slides-playground-note {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.lesson-slides-playground-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-16);
+}
+
+.lesson-slides-playground-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.lesson-slides-playground-editor {
+  flex: 1;
+  min-height: 220px;
+}
+
+.lesson-slides-playground-console {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+/* Fullscreen keeps the whole experience: header, progress, stage and the
+   fixed footer stay pinned while the coding workspace grows. */
+.lesson-slides:fullscreen {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lesson-slides:fullscreen .lesson-slides-header,
+.lesson-slides:fullscreen .lesson-slides-footer {
+  flex: none;
+}
+
+.lesson-slides:fullscreen .lesson-slides-main {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lesson-slides:fullscreen .lesson-slide {
+  width: min(1100px, 100%);
+}
+
+.lesson-slides:fullscreen .lesson-slide-code {
+  max-width: none;
+}
+
+.lesson-slides:fullscreen .lesson-slide-editor {
+  min-height: 340px;
+}
+
+.lesson-slides:fullscreen .lesson-slides-playground-editor {
+  min-height: 300px;
+}
+
+@media (max-width: 640px) {
+  .lesson-slides-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .lesson-slide-code-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  .lesson-slides-playground {
+    width: 100vw;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-slides-playground,
+  .lesson-slides-playground.open,
+  .lesson-slides-icon-btn {
+    transition: none;
+  }
+}
