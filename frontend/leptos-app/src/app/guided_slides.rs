@@ -47,6 +47,88 @@ pub enum SlideVisualKind {
     Question,
     Task,
     Recap,
+    // Registry scenes: one dedicated illustration per teaching concept.
+    // Lessons map to these explicitly in explicit_visual_for_step; the
+    // older generic kinds above remain only as unreachable fallbacks.
+    AlgorithmJourney,
+    MachineInstructions,
+    PreciseInstructions,
+    AlarmAlgorithm,
+    PythonReadable,
+    StatementParts,
+    FirstStatement,
+    CaseSensitivePrint,
+    ApplicationsGrid,
+    ApplicationsFit,
+    CompilerInterpreter,
+    EditorVsEngine,
+    FileAnatomy,
+    ParenError,
+    WorkflowCycle,
+    InstallerPackage,
+    InstallerSteps,
+    TerminalRead,
+    PathRoute,
+    PrintOutput,
+    FunctionCallRequest,
+    StringsNumbers,
+    SeparatorJoin,
+    EndNewline,
+    CommentsQuality,
+    VariableAssignment,
+    GrammarSlots,
+    BooleanCompare,
+    IndentBlocks,
+    IndentError,
+    CombinedCard,
+    ComparisonOps,
+    BooleanLogic,
+    BoundaryMarker,
+    ForkPaths,
+    BranchStructure,
+    BoundaryTrace,
+    CopyPasteLines,
+    ForRangeLoop,
+    AccumulatorTotal,
+    RangeEndExclusive,
+    WhileCycle,
+    WhileParts,
+    BreakContinue,
+    InfiniteLoop,
+    AssessmentBrief,
+    AssessmentLoop,
+    FunctionRecipe,
+    DefineCall,
+    ReturnArrow,
+    ScopeLocal,
+    MissingReturn,
+    EarlyReturn,
+    DefaultsPanel,
+    ParametersArgs,
+    DefaultsKwargs,
+    CollectionsPair,
+    ListIndex,
+    DictKeys,
+    ChoosingCollections,
+    AccumulatorGauge,
+    ListAccumulator,
+    DictIteration,
+    AccumulatorShapes,
+    SafeLookup,
+    RawText,
+    StringSlice,
+    StringMethods,
+    StringSearchFormat,
+    UnpackError,
+    NestedBoxes,
+    ListOfDicts,
+    DictOfLists,
+    TracebackStack,
+    DebugIsolate,
+    BugPatterns,
+    EmptyListGuard,
+    FunctionsOverCollections,
+    FinalDesign,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +194,7 @@ pub fn build_guided_slides(lesson: &GuidedLesson) -> Vec<SlideSpec> {
             SlideKind::Overview,
             lesson.title,
             "LESSON OVERVIEW",
-            SlideVisualKind::Overview,
+            lesson_default_visual(lesson),
         );
         overview.overview = true;
         overview.aside = Some(format!("{} minutes", lesson.minutes));
@@ -120,7 +202,7 @@ pub fn build_guided_slides(lesson: &GuidedLesson) -> Vec<SlideSpec> {
     }
     for (step_index, step) in lesson.steps.iter().enumerate() {
         let eyebrow = format!("STEP {} OF {}", step_index + 1, step_count);
-        let visual = slide_visual_for_step(step);
+        let visual = slide_visual_for_step(lesson, step);
         if step.kind == GuidedKind::Read || step.kind == GuidedKind::Summary {
             let kind = if step.kind == GuidedKind::Summary {
                 SlideKind::Recap
@@ -151,7 +233,7 @@ pub fn build_guided_slides(lesson: &GuidedLesson) -> Vec<SlideSpec> {
                         SlideKind::Recap,
                         "Common mistakes and how to fix them",
                         &eyebrow,
-                        SlideVisualKind::Recap,
+                        lesson_default_visual(lesson),
                     );
                     spec.recap_mistakes = Some(range);
                     slides.push(spec);
@@ -165,7 +247,7 @@ pub fn build_guided_slides(lesson: &GuidedLesson) -> Vec<SlideSpec> {
                         SlideKind::Recap,
                         "Lesson summary",
                         &eyebrow,
-                        SlideVisualKind::Recap,
+                        lesson_default_visual(lesson),
                     );
                     spec.recap_summary = Some(range);
                     slides.push(spec);
@@ -205,7 +287,7 @@ pub fn build_guided_slides(lesson: &GuidedLesson) -> Vec<SlideSpec> {
         SlideKind::Completion,
         "Every guided step is complete",
         "LESSON MILESTONE",
-        SlideVisualKind::Recap,
+        lesson_default_visual(lesson),
     ));
     slides
 }
@@ -275,27 +357,244 @@ pub fn normalize_slide_key(lesson: &GuidedLesson, progress: &mut GuidedProgress)
     progress.active_slide_key = slides[index].key.clone();
 }
 
-pub fn slide_visual_for_step(step: &GuidedStep) -> SlideVisualKind {
-    match step.kind {
-        GuidedKind::Choice | GuidedKind::Text => return SlideVisualKind::Question,
-        GuidedKind::Code | GuidedKind::Debug => return SlideVisualKind::Task,
-        GuidedKind::Summary => return SlideVisualKind::Recap,
-        GuidedKind::Read => {}
+/// The hero illustration for a whole lesson: every published lesson has
+/// its own, so two unrelated lessons never open with the same picture.
+pub fn lesson_default_visual(lesson: &GuidedLesson) -> SlideVisualKind {
+    use SlideVisualKind::*;
+    match (lesson.module_sort_order, lesson.sort_order) {
+        (1, 1) => AlgorithmJourney,
+        (1, 2) => PythonReadable,
+        (1, 3) => InstallerSteps,
+        (1, 4) => PrintOutput,
+        (1, 5) => VariableAssignment,
+        (1, 6) => IndentBlocks,
+        (1, 7) => CombinedCard,
+        (2, 1) => ComparisonOps,
+        (2, 2) => ForkPaths,
+        (2, 3) => ForRangeLoop,
+        (2, 4) => WhileCycle,
+        (2, 5) => AssessmentLoop,
+        (3, 1) => FunctionRecipe,
+        (3, 2) => DefaultsPanel,
+        (3, 3) => CollectionsPair,
+        (3, 4) => AccumulatorGauge,
+        (3, 5) => StringSlice,
+        (3, 6) => NestedBoxes,
+        (3, 7) => TracebackStack,
+        (3, 8) => FinalDesign,
+        _ => Instructions,
     }
-    let haystack = format!("{} {} {}", step.title, step.body, step.prompt).to_lowercase();
-    slide_visual_for_text(&haystack)
+}
+
+/// Explicit per-lesson, per-step visual registry. Returns Some wherever the
+/// step teaches a named concept; steps not listed here (generic checks,
+/// reviews and coding practice) fall back to the lesson hero, which is the
+/// concept the whole lesson is about.
+fn explicit_visual_for_step(
+    module_sort: u32,
+    lesson_sort: u32,
+    step: &GuidedStep,
+) -> Option<SlideVisualKind> {
+    use SlideVisualKind::*;
+    let mapped = match (module_sort, lesson_sort) {
+        (1, 1) => match step.id {
+            "hook" => MachineInstructions,
+            "what" => PreciseInstructions,
+            "algorithm" | "marks-algorithm" | "predict" => Algorithm,
+            "execution" => Interpreter,
+            "check-algorithm" => PreciseInstructions,
+            "guided-alarm-choice" => AlarmAlgorithm,
+            "debug" => Debug,
+            "independent-task-choice" => AlgorithmJourney,
+            _ => return None,
+        },
+        (1, 2) => match step.id {
+            "hook" => PythonReadable,
+            "what" => Interpreter,
+            "syntax" | "check-parts" => StatementParts,
+            "predict" => FirstStatement,
+            "guided" => FirstStatement,
+            "debug" => CaseSensitivePrint,
+            "overview" | "check-area" | "applications-scenario" => ApplicationsGrid,
+            "fit" => ApplicationsFit,
+            "translation" | "check-translation" => CompilerInterpreter,
+            "independent-language" => PythonReadable,
+            _ => return None,
+        },
+        (1, 3) => match step.id {
+            "hook" | "setup" | "debug-interpreter" => EditorVsEngine,
+            "anatomy" | "guided" => FileAnatomy,
+            "debug" => ParenError,
+            "workflow" => WorkflowCycle,
+            "what-install" => InstallerPackage,
+            "steps" | "debug-store" => InstallerSteps,
+            "terminal" | "predict-version" | "guided-version" | "guided-run" => TerminalRead,
+            "check-path" => PathRoute,
+            "check-roles" => Interpreter,
+            _ => return None,
+        },
+        (1, 4) => match step.id {
+            "hook" => PrintOutput,
+            "function" => FunctionCallRequest,
+            "values" | "check-values" => StringsNumbers,
+            "sep" | "guided-sep" | "debug-sep" => SeparatorJoin,
+            "end" | "predict-end" => EndNewline,
+            "quality" | "guided" | "debug-comment" => CommentsQuality,
+            "independent" => PrintOutput,
+            _ => return None,
+        },
+        (1, 5) => match step.id {
+            "syntax" => GrammarSlots,
+            "variables" | "predict-variable" | "guided-variables" => VariableAssignment,
+            "booleans" => BooleanCompare,
+            "values" | "check-value-types" => StringsNumbers,
+            "debug-variable" => VariableAssignment,
+            _ => return None,
+        },
+        (1, 6) => match step.id {
+            "indentation" | "predict-indent" | "guided" | "independent-explain-choice" => IndentBlocks,
+            "errors" => GrammarSlots,
+            "check-syntax" | "debug-indent" => IndentError,
+            _ => return None,
+        },
+        (1, 7) => match step.id {
+            "putting-it-together" | "predict-mixed" | "guided-mixed" | "independent-mixed" => CombinedCard,
+            "debug-mixed" => ParenError,
+            "diagnose-error" => IndentError,
+            _ => return None,
+        },
+        (2, 1) => match step.id {
+            "hook" => ComparisonOps,
+            "recall-module-one" => BooleanCompare,
+            "comparisons" | "check-operators" | "guided-compare" => ComparisonOps,
+            "combined" | "predict-combined" | "independent-conditions" => BooleanLogic,
+            "debug-compare" => BoundaryMarker,
+            _ => return None,
+        },
+        (2, 2) => match step.id {
+            "hook" | "predict-first-true" | "guided-branch" | "independent-branch" => ForkPaths,
+            "syntax" => BranchStructure,
+            "walkthrough" | "check-boundary" | "debug-elif" => BoundaryTrace,
+            _ => return None,
+        },
+        (2, 3) => match step.id {
+            "hook" => CopyPasteLines,
+            "for-range" | "check-range" | "guided-loop" | "independent-loop" => ForRangeLoop,
+            "accumulator" | "predict-sum" => AccumulatorTotal,
+            "debug-range" => RangeEndExclusive,
+            _ => return None,
+        },
+        (2, 4) => match step.id {
+            "hook" | "guided-while" => WhileCycle,
+            "while-syntax" | "check-update" => WhileParts,
+            "break-continue" | "predict-break" | "independent-while" => BreakContinue,
+            "debug-indent-loop" => InfiniteLoop,
+            _ => return None,
+        },
+        (2, 5) => match step.id {
+            "assessment-brief" => AssessmentBrief,
+            "worked-example" | "predict-assessment" => AssessmentLoop,
+            "guided-task-a" => ForkPaths,
+            "debug-assessment" => RangeEndExclusive,
+            "independent-task-b" => AccumulatorTotal,
+            _ => return None,
+        },
+        (3, 1) => match step.id {
+            "recall-accumulator" => AccumulatorTotal,
+            "hook" | "independent-function" => FunctionRecipe,
+            "define-call" | "check-def" => DefineCall,
+            "return-value" | "predict-return" | "m3-explain-return" | "guided-function" => ReturnArrow,
+            "scope" => ScopeLocal,
+            "debug-return" => MissingReturn,
+            "safe-divide" => EarlyReturn,
+            _ => return None,
+        },
+        (3, 2) => match step.id {
+            "hook" | "check-default" => DefaultsPanel,
+            "parameters-arguments" | "independent-default" => ParametersArgs,
+            "defaults-kwargs" | "m3-explain-default" | "clamp" => DefaultsKwargs,
+            "scope" | "predict-scope" => ScopeLocal,
+            "guided-default" => DefaultsPanel,
+            "debug-comma" => ParenError,
+            _ => return None,
+        },
+        (3, 3) => match step.id {
+            "hook" => CollectionsPair,
+            "lists" | "check-index" | "guided-list" | "independent-list" => ListIndex,
+            "dicts" | "predict-dict" | "debug-key" | "student-dict" => DictKeys,
+            "choosing" | "m3-explain-collections" => ChoosingCollections,
+            _ => return None,
+        },
+        (3, 4) => match step.id {
+            "hook" | "m3-explain-accumulator" => AccumulatorGauge,
+            "list-accumulator" | "predict-average" | "guided-average" => ListAccumulator,
+            "dict-iteration" | "check-get-count" | "independent-count" => DictIteration,
+            "more-shapes" | "passing-count" => AccumulatorShapes,
+            "debug-keyerror" => SafeLookup,
+            _ => return None,
+        },
+        (3, 5) => match step.id {
+            "hook" => RawText,
+            "basics" | "check-slice" | "m3-explain-strings" => StringSlice,
+            "methods" | "predict-method" | "guided-username" | "initials" => StringMethods,
+            "search-format" | "independent-words" => StringSearchFormat,
+            "debug-unpack" => UnpackError,
+            _ => return None,
+        },
+        (3, 6) => match step.id {
+            "hook" | "check-nested-index" | "debug-nested-index" => NestedBoxes,
+            "list-of-dicts" | "guided-profile" | "independent-students" => ListOfDicts,
+            "dict-of-lists" | "predict-nested-update" | "update-nested" => DictOfLists,
+            "safe-lookups" | "m3-explain-nested" => SafeLookup,
+            _ => return None,
+        },
+        (3, 7) => match step.id {
+            "hook" | "tracebacks" | "check-error-type" => TracebackStack,
+            "isolate" | "m3-explain-debug" => DebugIsolate,
+            "common-bugs" | "predict-bug" | "debug-average" | "debug-two-bugs" | "fix-count" => BugPatterns,
+            "robust-average" => EmptyListGuard,
+            _ => return None,
+        },
+        (3, 8) => match step.id {
+            "assessment-brief" | "independent-task-b" => FinalDesign,
+            "worked-example" | "predict-assessment" => FunctionsOverCollections,
+            "guided-task-a" => AccumulatorShapes,
+            "debug-return-place" => BugPatterns,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(mapped)
+}
+
+pub fn slide_visual_for_step(lesson: &GuidedLesson, step: &GuidedStep) -> SlideVisualKind {
+    if let Some(kind) = explicit_visual_for_step(lesson.module_sort_order, lesson.sort_order, step) {
+        return kind;
+    }
+    // Fallback for steps the registry does not name (reviews, generic
+    // practice, future curriculum): the lesson hero keeps the picture tied
+    // to the topic being taught instead of a generic question/task icon.
+    // Reading steps with a strong keyword signal keep the older heuristic.
+    if step.kind == GuidedKind::Read {
+        let haystack = format!("{} {} {}", step.title, step.body, step.prompt).to_lowercase();
+        let heuristic = slide_visual_for_text(&haystack);
+        if !matches!(heuristic, SlideVisualKind::Instructions) {
+            return heuristic;
+        }
+    }
+    lesson_default_visual(lesson)
 }
 
 /// The explorer that matches a slide's diagram, when one exists.
 fn visual_kind_for_slide(kind: SlideVisualKind) -> Option<VisualKind> {
     match kind {
-        SlideVisualKind::DataTypes => Some(VisualKind::DataType),
-        SlideVisualKind::Variable => Some(VisualKind::Variable),
-        SlideVisualKind::Condition => Some(VisualKind::Condition),
-        SlideVisualKind::Loop | SlideVisualKind::WhileLoop => Some(VisualKind::Loop),
-        SlideVisualKind::Function => Some(VisualKind::Function),
-        SlideVisualKind::List => Some(VisualKind::List),
-        SlideVisualKind::Dictionary => Some(VisualKind::Dict),
+        SlideVisualKind::DataTypes | SlideVisualKind::StringsNumbers | SlideVisualKind::BooleanCompare => Some(VisualKind::DataType),
+        SlideVisualKind::Variable | SlideVisualKind::VariableAssignment => Some(VisualKind::Variable),
+        SlideVisualKind::Condition | SlideVisualKind::ComparisonOps | SlideVisualKind::BooleanLogic | SlideVisualKind::ForkPaths | SlideVisualKind::BranchStructure => Some(VisualKind::Condition),
+        SlideVisualKind::Loop | SlideVisualKind::WhileLoop | SlideVisualKind::ForRangeLoop | SlideVisualKind::WhileCycle | SlideVisualKind::WhileParts | SlideVisualKind::BreakContinue => Some(VisualKind::Loop),
+        SlideVisualKind::Function | SlideVisualKind::FunctionRecipe | SlideVisualKind::DefineCall | SlideVisualKind::ReturnArrow | SlideVisualKind::DefaultsPanel | SlideVisualKind::ParametersArgs | SlideVisualKind::DefaultsKwargs => Some(VisualKind::Function),
+        SlideVisualKind::List | SlideVisualKind::ListIndex | SlideVisualKind::ListOfDicts => Some(VisualKind::List),
+        SlideVisualKind::Dictionary | SlideVisualKind::DictKeys | SlideVisualKind::DictOfLists | SlideVisualKind::NestedBoxes => Some(VisualKind::Dict),
         _ => None,
     }
 }
@@ -1039,14 +1338,221 @@ mod slide_tests {
         .is_none());
         assert!(guided_lesson_for_route(Some(PYTHON_GUIDED_COURSE_SLUG), None).is_none());
     }
+
+    #[test]
+    fn visual_registry_gives_each_lesson_a_distinct_hero_without_generic_icons() {
+        let mut heroes: Vec<SlideVisualKind> = Vec::new();
+        for lesson in all_lessons() {
+            let slides = build_guided_slides(lesson);
+            let hero = lesson_default_visual(lesson);
+            heroes.push(hero);
+            assert_eq!(
+                slides.first().map(|slide| slide.visual),
+                Some(hero),
+                "overview hero for {}",
+                lesson.title
+            );
+            let mut distinct: Vec<SlideVisualKind> = slides.iter().map(|slide| slide.visual).collect();
+            distinct.sort_by_key(|kind| format!("{kind:?}"));
+            distinct.dedup();
+            assert!(
+                distinct.len() >= 3,
+                "{} shows only {:?} visuals",
+                lesson.title,
+                distinct
+            );
+            for slide in &slides {
+                assert!(
+                    !matches!(slide.visual, SlideVisualKind::Question | SlideVisualKind::Task),
+                    "generic activity visual in {} ({})",
+                    lesson.title,
+                    slide.key
+                );
+            }
+        }
+        let mut unique = heroes.clone();
+        unique.sort_by_key(|kind| format!("{kind:?}"));
+        unique.dedup();
+        assert_eq!(unique.len(), heroes.len(), "lesson heroes must all differ: {heroes:?}");
+        assert_eq!(heroes.len(), 20);
+    }
+
+    #[test]
+    fn every_registered_visual_renders_real_svg_markup() {
+        let mut used: Vec<SlideVisualKind> = Vec::new();
+        for lesson in all_lessons() {
+            for slide in build_guided_slides(lesson) {
+                if !used.contains(&slide.visual) {
+                    used.push(slide.visual);
+                }
+            }
+        }
+        assert!(used.len() >= 40, "expected a rich visual set, got {}", used.len());
+        for kind in used {
+            let html = Owner::new().with(|| {
+                leptos::tachys::view::RenderHtml::to_html(slide_visual_view(kind))
+            });
+            assert!(html.contains("<svg"), "visual {kind:?} rendered no svg: {html}");
+            assert!(html.len() > 200, "visual {kind:?} markup too small: {html}");
+        }
+    }
+
+    #[test]
+    fn slide_shell_restores_fullscreen_and_playground_controls() {
+        let guided = &PYTHON_MODULE_ONE_LESSONS[0];
+        let course = Course {
+            id: "db-course".to_string(),
+            title: Some("Python Programming - Basic".to_string()),
+            slug: Some(PYTHON_GUIDED_COURSE_SLUG.to_string()),
+            description: None,
+            programming_language: Some("Python".to_string()),
+            level: Some("Basic".to_string()),
+            price_inr: None,
+            ..Course::default()
+        };
+        let lesson_row = LessonData {
+            id: "db-lesson-1".to_string(),
+            title: guided.title.to_string(),
+            content: String::new(),
+            sort_order: guided.sort_order as i64,
+            is_published: true,
+        };
+        let module = ModuleData {
+            id: "db-module-1".to_string(),
+            title: "Introduction to Python and Programming".to_string(),
+            description: None,
+            sort_order: guided.module_sort_order as i64,
+            lessons: vec![lesson_row.clone()],
+        };
+        let detail = CourseDetail {
+            modules: vec![module],
+            completed_ids: Default::default(),
+        };
+        let (module_ref, lesson_ref, guided_ref) =
+            guided_lesson_for_selection(&course, &detail, Some(&slugify_rust(&lesson_row.title)), false)
+                .expect("guided lesson route");
+        let html = Owner::new().with(|| {
+            leptos::tachys::view::RenderHtml::to_html(build_guided_lesson_page(
+                &course,
+                &detail,
+                module_ref,
+                lesson_ref,
+                guided_ref,
+            ))
+        });
+        for expected in [
+            "lessonSlidesExperience",
+            "guidedFullscreenBtn",
+            "Toggle fullscreen",
+            "lesson-slides-playground",
+            "Python playground",
+            "Open Python playground",
+        ] {
+            assert!(html.contains(expected), "missing {expected} in slide shell");
+        }
+    }
 }
 
 // ---------- slide illustrations ----------
+fn registry_visual_markup(kind: SlideVisualKind) -> Option<&'static str> {
+    use SlideVisualKind::*;
+    let markup = match kind {
+        AlgorithmJourney => "<path d='M60 190 C150 190 150 120 240 120 S350 70 420 60'/><circle cx='60' cy='190' r='10'/><circle cx='240' cy='120' r='10'/><path d='M404 50l20 8-14 14'/><rect x='196' y='88' width='88' height='26' rx='13'/><text x='240' y='106' text-anchor='middle'>steps</text><text x='92' y='168' text-anchor='middle'>start</text><text x='392' y='44' text-anchor='middle'>goal</text>",
+        MachineInstructions => "<rect x='150' y='60' width='180' height='120' rx='16'/><circle cx='190' cy='100' r='14'/><circle cx='290' cy='100' r='14'/><circle cx='190' cy='145' r='14'/><circle cx='290' cy='145' r='14'/><path d='M204 100h72M204 145h72M190 114v17M290 114v17'/><text x='240' y='205' text-anchor='middle'>follow each step</text>",
+        PreciseInstructions => "<rect x='70' y='70' width='150' height='100' rx='12'/><text x='145' y='98' text-anchor='middle'>vague</text><path d='M100 118h90M100 140h60' stroke-dasharray='2 8'/><path d='M250 120h60M302 112l8 8-8 8'/><rect x='320' y='70' width='92' height='100' rx='12'/><path d='M338 104l8 8 14-14M338 132l8 8 14-14'/><text x='366' y='196' text-anchor='middle'>precise</text>",
+        AlarmAlgorithm => "<circle cx='120' cy='120' r='56'/><path d='M120 92v30l22 12'/><path d='M84 66L58 40M156 66l26-26'/><rect x='196' y='72' width='64' height='34' rx='10'/><text x='228' y='94' text-anchor='middle'>alarm</text><path d='M260 89h34M286 81l8 8-8 8'/><rect x='302' y='72' width='110' height='34' rx='10'/><text x='357' y='94' text-anchor='middle'>wake up</text><text x='240' y='166' text-anchor='middle'>set time, then compare</text>",
+        PythonReadable => "<rect x='90' y='52' width='300' height='136' rx='16'/><path d='M120 92h150M120 120h110M120 148h180'/> <text x='120' y='80'>name = 'Asha'</text><text x='120' y='110'>print(name)</text><circle cx='352' cy='92' r='18'/><path d='M344 92l6 6 11-12'/><text x='240' y='214' text-anchor='middle'>readable code</text>",
+        StatementParts => "<rect x='70' y='88' width='340' height='64' rx='14'/><text x='130' y='128' text-anchor='middle'>print</text><text x='230' y='128' text-anchor='middle'>(</text><text x='300' y='128' text-anchor='middle'>value</text><text x='368' y='128' text-anchor='middle'>)</text><path d='M130 78v-14M230 78v-14M300 78v-14M368 78v-14'/><text x='130' y='58' text-anchor='middle'>name</text><text x='230' y='58' text-anchor='middle'>open</text><text x='300' y='58' text-anchor='middle'>data</text><text x='368' y='58' text-anchor='middle'>close</text>",
+        FirstStatement => "<rect x='120' y='70' width='240' height='100' rx='14'/><text x='140' y='104'>print('hello')</text><path d='M140 130h120' stroke-dasharray='2 8'/><path d='M240 196v-20M232 168l8 8 8-8'/><text x='240' y='220' text-anchor='middle'>run it</text>",
+        CaseSensitivePrint => "<rect x='80' y='78' width='140' height='84' rx='12'/><text x='150' y='128' text-anchor='middle'>Print</text><path d='M96 102l108 56'/><rect x='260' y='78' width='140' height='84' rx='12'/><path d='M332 110l10 10 18-22'/><text x='330' y='128' text-anchor='middle'>print</text><text x='330' y='152' text-anchor='middle'>exact name</text>",
+        ApplicationsGrid => "<rect x='70' y='50' width='96' height='56' rx='12'/><rect x='192' y='50' width='96' height='56' rx='12'/><rect x='314' y='50' width='96' height='56' rx='12'/><rect x='70' y='132' width='96' height='56' rx='12'/><rect x='192' y='132' width='96' height='56' rx='12'/><rect x='314' y='132' width='96' height='56' rx='12'/><circle cx='240' cy='119' r='7'/><text x='240' y='214' text-anchor='middle'>six areas</text>",
+        ApplicationsFit => "<rect x='80' y='60' width='140' height='120' rx='14'/><path d='M104 96l10 10 18-22M104 136l10 10 18-22'/><rect x='260' y='60' width='140' height='120' rx='14'/><path d='M284 92l28 28M312 92l-28 28M284 150h48' stroke-dasharray='2 8'/><text x='150' y='204' text-anchor='middle'>fits</text><text x='330' y='204' text-anchor='middle'>not best</text>",
+        CompilerInterpreter => "<rect x='60' y='60' width='110' height='56' rx='12'/><text x='115' y='94' text-anchor='middle'>code</text><path d='M170 88h70M232 80l8 8-8 8'/><path d='M288 88l60 40M288 88l60 96' stroke-dasharray='3 6'/><rect x='352' y='100' width='76' height='44' rx='10'/><text x='390' y='128' text-anchor='middle'>all at once</text><rect x='352' y='156' width='76' height='44' rx='10'/><text x='390' y='184' text-anchor='middle'>line by line</text><text x='300' y='214' text-anchor='middle'>compiler vs interpreter</text>",
+        EditorVsEngine => "<rect x='56' y='52' width='176' height='136' rx='14'/><path d='M56 84h176'/><circle cx='76' cy='68' r='5'/><circle cx='96' cy='68' r='5'/><path d='M80 116h90M80 140h60'/><text x='144' y='214' text-anchor='middle'>editor writes</text><path d='M248 120h48M288 112l8 8-8 8'/><circle cx='352' cy='120' r='38'/><path d='M352 96v24l16 12'/><text x='352' y='186' text-anchor='middle'>engine runs</text>",
+        FileAnatomy => "<rect x='140' y='36' width='200' height='168' rx='14'/><path d='M140 72h200'/><text x='240' y='60' text-anchor='middle'>hello.py</text><path d='M166 104h120M166 130h84M166 156h140M166 182h60'/><circle cx='318' cy='104' r='6'/><circle cx='282' cy='156' r='6'/>",
+        ParenError => "<rect x='100' y='70' width='280' height='100' rx='14'/><text x='140' y='112'>print('hello'</text><path d='M316 96l36 36M352 96l-36 36'/><text x='240' y='200' text-anchor='middle'>missing closing bracket</text>",
+        WorkflowCycle => "<circle cx='240' cy='120' r='72'/><path d='M240 48a72 72 0 0 1 62 36'/><path d='M302 66v24h-24'/><rect x='196' y='66' width='88' height='30' rx='15'/><text x='240' y='86' text-anchor='middle'>write</text><rect x='268' y='140' width='88' height='30' rx='15'/><text x='312' y='160' text-anchor='middle'>run</text><rect x='124' y='140' width='88' height='30' rx='15'/><text x='168' y='160' text-anchor='middle'>fix</text><text x='240' y='124' text-anchor='middle'>save</text>",
+        InstallerPackage => "<path d='M240 44l110 36v96L240 212 130 176V80z'/><path d='M130 80l110 36 110-36M240 116v96'/><text x='240' y='150' text-anchor='middle'>Python</text><text x='240' y='224' text-anchor='middle'>installer</text>",
+        InstallerSteps => "<rect x='130' y='36' width='220' height='168' rx='14'/><path d='M160 72l10 10 18-22M160 116l10 10 18-22M160 160l10 10 18-22'/><path d='M206 72h110M206 116h84M206 160h96'/><text x='240' y='224' text-anchor='middle'>install, then verify</text>",
+        TerminalRead => "<rect x='80' y='56' width='320' height='128' rx='14'/><path d='M104 92l18 16-18 16M136 132h44'/><text x='200' y='104'>Python 3.12</text><path d='M104 154h200' stroke-dasharray='2 8'/><text x='240' y='210' text-anchor='middle'>terminal output</text>",
+        PathRoute => "<rect x='60' y='80' width='96' height='52' rx='10'/><text x='108' y='112' text-anchor='middle'>folder</text><path d='M156 106h60M208 98l8 8-8 8'/><rect x='224' y='80' width='96' height='52' rx='10'/><text x='272' y='112' text-anchor='middle'>Python</text><path d='M320 106h36M348 98l8 8-8 8'/><circle cx='392' cy='106' r='18'/><path d='M384 106l6 6 11-12'/><text x='240' y='162' text-anchor='middle'>PATH finds it</text>",
+        PrintOutput => "<rect x='80' y='58' width='210' height='84' rx='16'/><text x='105' y='94'>print('Ready')</text><path d='M105 122h120' stroke-dasharray='2 8'/><path d='M290 100h34M316 92l8 8-8 8'/><rect x='332' y='72' width='88' height='56' rx='12'/><text x='376' y='106' text-anchor='middle'>Ready</text><text x='240' y='186' text-anchor='middle'>output on screen</text>",
+        FunctionCallRequest => "<rect x='70' y='78' width='120' height='84' rx='14'/><text x='130' y='126' text-anchor='middle'>print</text><path d='M190 120h70M252 112l8 8-8 8'/><rect x='268' y='52' width='140' height='52' rx='12'/><text x='338' y='84' text-anchor='middle'>request</text><rect x='268' y='128' width='140' height='52' rx='12'/><text x='338' y='160' text-anchor='middle'>result</text><path d='M300 104v24M292 120l8 8 8-8'/>",
+        StringsNumbers => "<rect x='70' y='80' width='140' height='80' rx='14'/><text x='140' y='128' text-anchor='middle'>50</text><text x='140' y='182' text-anchor='middle'>number</text><path d='M224 120h32M248 112l8 8-8 8'/><rect x='268' y='80' width='140' height='80' rx='14'/><text x='338' y='128' text-anchor='middle'>'50'</text><text x='338' y='182' text-anchor='middle'>text</text>",
+        SeparatorJoin => "<text x='90' y='112'>print(a, b, sep='-')</text><rect x='90' y='140' width='70' height='36' rx='10'/><text x='125' y='164' text-anchor='middle'>a</text><text x='180' y='164' text-anchor='middle'>-</text><rect x='200' y='140' width='70' height='36' rx='10'/><text x='235' y='164' text-anchor='middle'>b</text><text x='290' y='164' text-anchor='middle'>-</text><rect x='310' y='140' width='70' height='36' rx='10'/><text x='345' y='164' text-anchor='middle'>c</text>",
+        EndNewline => "<rect x='80' y='70' width='320' height='100' rx='14'/><text x='104' y='106'>A</text><text x='140' y='106'>B</text><path d='M104 132h180'/><path d='M296 132l24-14' stroke-dasharray='3 6'/><circle cx='340' cy='132' r='12'/><text x='240' y='202' text-anchor='middle'>end controls the newline</text>",
+        CommentsQuality => "<rect x='80' y='54' width='320' height='132' rx='14'/><text x='104' y='92'># show the total</text><path d='M104 118h220' stroke-dasharray='2 8'/><text x='104' y='150'>total = sum(scores)</text><path d='M330 78l14 14M344 78l-14 14'/><text x='360' y='118' text-anchor='middle'>why</text><text x='240' y='212' text-anchor='middle'>comment the purpose</text>",
+        VariableAssignment => "<rect x='80' y='78' width='150' height='84' rx='14'/><text x='155' y='111' text-anchor='middle'>name</text><path d='M155 122h70' stroke-dasharray='2 8'/><path d='M240 120h44M276 112l8 8-8 8'/><rect x='292' y='78' width='120' height='84' rx='14'/><text x='352' y='128' text-anchor='middle'>'Asha'</text><text x='240' y='196' text-anchor='middle'>store a value</text>",
+        GrammarSlots => "<path d='M80 84h90v52H80zM170 84h90v52h-90zM260 84h90v52h-90z'/><path d='M350 110h40M382 102l8 8-8 8'/><rect x='120' y='160' width='240' height='34' rx='17'/><text x='240' y='182' text-anchor='middle'>valid sentence</text><text x='240' y='70' text-anchor='middle'>grammar slots</text>",
+        BooleanCompare => "<rect x='80' y='70' width='120' height='64' rx='12'/><text x='140' y='108' text-anchor='middle'>age 17</text><text x='140' y='158' text-anchor='middle'>17 &lt; 18</text><path d='M200 102h60M252 94l8 8-8 8'/><circle cx='306' cy='102' r='30'/><text x='306' y='110' text-anchor='middle'>True</text><path d='M240 170h120' stroke-dasharray='2 8'/><text x='300' y='196' text-anchor='middle'>comparison result</text>",
+        IndentBlocks => "<path d='M120 52h240v44H196v44h164v44H272v44H120z'/><path d='M196 96v44M272 140v44' stroke-dasharray='3 6'/><text x='150' y='82'>if ready:</text><text x='240' y='126'>print</text><text x='320' y='170'>nested</text>",
+        IndentError => "<path d='M100 52h280v44H176v44h204v44H252v44H100z'/><path d='M176 96v44M252 140v44' stroke-dasharray='3 6'/><path d='M300 160l44 44M344 160l-44 44'/><text x='240' y='224' text-anchor='middle'>misaligned block</text>",
+        CombinedCard => "<rect x='110' y='48' width='260' height='144' rx='16'/><path d='M110 88h260'/><text x='132' y='74'>COURSE CARD</text><path d='M132 118h140M132 144h190M132 170h90'/><circle cx='330' cy='118' r='8'/><circle cx='330' cy='144' r='8'/><text x='240' y='220' text-anchor='middle'>print + variables + blocks</text>",
+        ComparisonOps => "<rect x='90' y='66' width='300' height='108' rx='14'/><text x='130' y='104'>3 &lt; 5</text><text x='210' y='104'>4 == 4</text><text x='300' y='104'>7 != 2</text><path d='M120 142h240' stroke-dasharray='2 8'/><text x='240' y='200' text-anchor='middle'>six comparisons</text>",
+        BooleanLogic => "<rect x='80' y='70' width='110' height='56' rx='12'/><text x='135' y='104' text-anchor='middle'>ready</text><rect x='80' y='146' width='110' height='56' rx='12'/><text x='135' y='180' text-anchor='middle'>paid</text><circle cx='260' cy='174' r='34'/><text x='260' y='182' text-anchor='middle'>AND</text><path d='M190 98h36M190 174h36'/><path d='M260 140v-26'/><rect x='216' y='70' width='88' height='44' rx='12'/><text x='260' y='98' text-anchor='middle'>OR</text><path d='M330 174h60M382 166l8 8-8 8M330 98h60M382 90l8 8-8 8'/>",
+        BoundaryMarker => "<path d='M80 150h320'/><path d='M150 150v-28M210 150v-28 60' stroke-dasharray='3 6'/><path d='M270 150v-52'/><circle cx='270' cy='98' r='10'/><text x='150' y='196' text-anchor='middle'>below</text><text x='270' y='78' text-anchor='middle'>boundary</text><text x='360' y='196' text-anchor='middle'>pass</text>",
+        ForkPaths => "<path d='M90 196v-50M90 146l90-50M90 146l90 50'/><path d='M180 96h70M180 196h70'/><rect x='258' y='72' width='120' height='48' rx='12'/><text x='318' y='102' text-anchor='middle'>if</text><rect x='258' y='146' width='120' height='48' rx='12'/><text x='318' y='176' text-anchor='middle'>else</text><path d='M180 146h36'/><rect x='224' y='122' width='34' height='48' rx='10' stroke-dasharray='3 6'/><text x='241' y='152' text-anchor='middle'>elif</text>",
+        BranchStructure => "<path d='M110 44h260v48H190v48h180v48H110z'/><path d='M190 92v48M270 140v48' stroke-dasharray='3 6'/><text x='160' y='78'>if</text><text x='230' y='126'>elif</text><text x='300' y='174'>else</text>",
+        BoundaryTrace => "<path d='M70 160h340'/><circle cx='140' cy='160' r='9'/><circle cx='210' cy='160' r='9'/><circle cx='280' cy='160' r='9'/><circle cx='350' cy='160' r='9'/><path d='M140 160v-52M280 160v-52' stroke-dasharray='3 6'/><text x='140' y='92' text-anchor='middle'>70</text><text x='210' y='190' text-anchor='middle'>75</text><text x='280' y='92' text-anchor='middle'>90</text><text x='350' y='190' text-anchor='middle'>trace values</text>",
+        CopyPasteLines => "<rect x='90' y='56' width='200' height='28' rx='8'/><rect x='90' y='94' width='200' height='28' rx='8'/><rect x='90' y='132' width='200' height='28' rx='8'/><rect x='90' y='170' width='200' height='28' rx='8'/><path d='M300 56l80 60M380 56l-80 60'/><path d='M300 170h80M372 162l8 8-8 8'/><text x='340' y='196' text-anchor='middle'>one loop</text>",
+        ForRangeLoop => "<rect x='70' y='84' width='340' height='72' rx='16'/><circle cx='116' cy='120' r='16'/><circle cx='196' cy='120' r='16'/><circle cx='276' cy='120' r='16'/><circle cx='356' cy='120' r='16'/><text x='116' y='126' text-anchor='middle'>0</text><text x='196' y='126' text-anchor='middle'>1</text><text x='276' y='126' text-anchor='middle'>2</text><text x='356' y='126' text-anchor='middle'>3</text><text x='240' y='196' text-anchor='middle'>for i in range(...)</text>",
+        AccumulatorTotal => "<rect x='80' y='80' width='90' height='90' rx='12'/><text x='125' y='130' text-anchor='middle'>2</text><rect x='190' y='80' width='90' height='90' rx='12'/><text x='235' y='130' text-anchor='middle'>3</text><path d='M280 125h40M312 117l8 8-8 8'/><path d='M340 70h70v110h-70z'/><text x='375' y='132' text-anchor='middle'>total</text><text x='375' y='156' text-anchor='middle'>5</text>",
+        RangeEndExclusive => "<path d='M90 150h300'/><path d='M120 150v-36M330 150v-36' stroke-dasharray='3 6'/><path d='M330 114l14 36M316 150l14-36'/><circle cx='120' cy='150' r='8'/><text x='120' y='196' text-anchor='middle'>start</text><text x='330' y='196' text-anchor='middle'>stop excluded</text>",
+        WhileCycle => "<circle cx='220' cy='120' r='68'/><path d='M220 52a68 68 0 0 1 58 34'/><path d='M278 68v24h-24'/><rect x='286' y='96' width='110' height='48' rx='12'/><text x='341' y='126' text-anchor='middle'>still true?</text><path d='M286 120h-30'/><text x='220' y='128' text-anchor='middle'>loop</text>",
+        WhileParts => "<rect x='90' y='60' width='300' height='34' rx='10'/><text x='240' y='82' text-anchor='middle'>while ready:</text><rect x='130' y='108' width='220' height='34' rx='10'/><text x='240' y='130' text-anchor='middle'>body</text><rect x='170' y='156' width='140' height='34' rx='10'/><text x='240' y='178' text-anchor='middle'>update</text><path d='M310 173h40v-56h-55'/>",
+        BreakContinue => "<path d='M120 120h180'/><circle cx='120' cy='120' r='14'/><circle cx='210' cy='120' r='14'/><circle cx='300' cy='120' r='14'/><path d='M300 106v-40h80'/><path d='M372 58l8 8-8 8'/><text x='360' y='48' text-anchor='middle'>break</text><path d='M210 134v40h-50'/><path d='M152 166l8 8 8-8'/><text x='200' y='204' text-anchor='middle'>continue</text>",
+        InfiniteLoop => "<circle cx='240' cy='120' r='66'/><path d='M240 54a66 66 0 0 1 56 32'/><path d='M296 68v24h-24'/><path d='M216 96l48 48M264 96l-48 48'/><text x='240' y='212' text-anchor='middle'>no way out</text>",
+        AssessmentBrief => "<rect x='150' y='40' width='180' height='160' rx='14'/><path d='M150 76h180'/><path d='M176 104l8 8 14-14M176 136l8 8 14-14M176 168l8 8 14-14'/><path d='M206 108h84M206 140h64M206 172h96'/><text x='240' y='224' text-anchor='middle'>brief</text>",
+        AssessmentLoop => "<rect x='80' y='66' width='320' height='108' rx='16'/><text x='100' y='94'>for score in scores:</text><text x='130' y='124'>if score &gt;= 50:</text><text x='160' y='154'>passed += 1</text><circle cx='360' cy='94' r='16'/><path d='M352 94l6 6 11-12'/>",
+        FunctionRecipe => "<rect x='130' y='50' width='220' height='140' rx='14'/><path d='M158 86h120M158 116h160M158 146h90'/><circle cx='306' cy='86' r='7'/><path d='M286 162l44 28M330 162l-44 28'/><text x='240' y='216' text-anchor='middle'>write once</text>",
+        DefineCall => "<rect x='70' y='70' width='150' height='100' rx='14'/><text x='145' y='104' text-anchor='middle'>def</text><text x='145' y='128' text-anchor='middle'>make()</text><path d='M220 120h50M262 112l8 8-8 8'/><rect x='278' y='70' width='132' height='100' rx='14'/><text x='344' y='104' text-anchor='middle'>make()</text><path d='M344 128v24'/>",
+        ReturnArrow => "<rect x='80' y='70' width='150' height='100' rx='14'/><text x='155' y='126' text-anchor='middle'>function</text><path d='M230 100h140M362 92l8 8-8 8'/><path d='M370 140H230M238 132l-8 8 8 8'/><rect x='90' y='150' width='120' height='40' rx='10'/><text x='150' y='176' text-anchor='middle'>caller</text><text x='300' y='126' text-anchor='middle'>return value</text>",
+        ScopeLocal => "<rect x='110' y='56' width='260' height='128' rx='16'/><text x='130' y='82'>function</text><rect x='150' y='100' width='120' height='52' rx='10' stroke-dasharray='3 6'/><text x='210' y='132' text-anchor='middle'>local x</text><path d='M310 126h40'/><text x='240' y='212' text-anchor='middle'>names stay inside</text>",
+        MissingReturn => "<rect x='90' y='70' width='150' height='100' rx='14'/><text x='165' y='126' text-anchor='middle'>function</text><path d='M240 120h60M292 112l8 8-8 8'/><rect x='308' y='92' width='92' height='56' rx='12' stroke-dasharray='3 6'/><text x='354' y='126' text-anchor='middle'>None</text>",
+        EarlyReturn => "<path d='M90 70h300'/><rect x='90' y='90' width='110' height='60' rx='12'/><text x='145' y='126' text-anchor='middle'>guard?</text><path d='M200 120h60M252 112l8 8-8 8'/><rect x='268' y='90' width='120' height='60' rx='12'/><text x='328' y='126' text-anchor='middle'>return</text><path d='M145 150v40h240'/>",
+        DefaultsPanel => "<rect x='90' y='70' width='300' height='100' rx='14'/><text x='110' y='104'>greet(name)</text><path d='M110 132h170' stroke-dasharray='2 8'/><rect x='110' y='146' width='180' height='28' rx='14'/><text x='200' y='165' text-anchor='middle'>default fills in</text><text x='240' y='204' text-anchor='middle'>shorter call</text>",
+        ParametersArgs => "<rect x='70' y='78' width='120' height='84' rx='12'/><text x='130' y='126' text-anchor='middle'>caller</text><path d='M190 104h50M190 136h50'/><rect x='248' y='78' width='162' height='84' rx='12'/><text x='329' y='112' text-anchor='middle'>a, b</text><text x='329' y='136' text-anchor='middle'>values arrive</text>",
+        DefaultsKwargs => "<text x='90' y='96'>area(width=4, height=3)</text><path d='M110 120v40M300 120v40'/><rect x='196' y='120' width='88' height='52' rx='12'/><text x='240' y='152' text-anchor='middle'>keyword</text><text x='240' y='204' text-anchor='middle'>named arguments</text>",
+        CollectionsPair => "<rect x='70' y='84' width='160' height='72' rx='12'/><circle cx='100' cy='120' r='10'/><circle cx='140' cy='120' r='10'/><circle cx='180' cy='120' r='10'/><rect x='260' y='70' width='150' height='44' rx='10'/><text x='335' y='98' text-anchor='middle'>name: Asha</text><rect x='260' y='126' width='150' height='44' rx='10'/><text x='335' y='154' text-anchor='middle'>score: 9</text>",
+        ListIndex => "<rect x='80' y='88' width='320' height='64' rx='14'/><path d='M160 88v64M240 88v64M320 88v64'/><text x='120' y='128' text-anchor='middle'>0</text><text x='200' y='128' text-anchor='middle'>1</text><text x='280' y='128' text-anchor='middle'>2</text><text x='360' y='128' text-anchor='middle'>3</text><text x='240' y='190' text-anchor='middle'>ordered by index</text>",
+        DictKeys => "<rect x='80' y='64' width='150' height='48' rx='10'/><text x='155' y='94' text-anchor='middle'>'name'</text><rect x='80' y='126' width='150' height='48' rx='10'/><text x='155' y='156' text-anchor='middle'>'score'</text><path d='M230 88h50M230 150h50'/><rect x='288' y='64' width='122' height='48' rx='10'/><text x='349' y='94' text-anchor='middle'>'Asha'</text><rect x='288' y='126' width='122' height='48' rx='10'/><text x='349' y='156' text-anchor='middle'>9</text>",
+        ChoosingCollections => "<path d='M240 60v70'/><path d='M240 130l-80 50M240 130l80 50'/><rect x='100' y='180' width='120' height='40' rx='10'/><text x='160' y='206' text-anchor='middle'>by position</text><rect x='260' y='180' width='120' height='40' rx='10'/><text x='320' y='206' text-anchor='middle'>by key</text><text x='240' y='110' text-anchor='middle'>choose shape</text>",
+        AccumulatorGauge => "<path d='M110 170a130 90 0 0 1 260 0'/><path d='M240 170L310 105'/><circle cx='240' cy='170' r='10'/><path d='M90 190h300'/><text x='120' y='140'>count</text><text x='330' y='140'>sum</text><text x='240' y='220' text-anchor='middle'>start at zero, then grow</text>",
+        ListAccumulator => "<text x='90' y='84'>scores = [8, 9, 7]</text><path d='M110 120h260' stroke-dasharray='2 8'/><rect x='110' y='140' width='260' height='44' rx='12'/><text x='240' y='168' text-anchor='middle'>total then average</text>",
+        DictIteration => "<rect x='90' y='64' width='140' height='44' rx='10'/><text x='160' y='92' text-anchor='middle'>'en': 3</text><rect x='90' y='120' width='140' height='44' rx='10'/><text x='160' y='148' text-anchor='middle'>'py': 2</text><path d='M230 142h50M272 134l8 8-8 8'/><rect x='288' y='100' width='122' height='84' rx='12'/><text x='349' y='134' text-anchor='middle'>for key</text><text x='349' y='158' text-anchor='middle'>in counts</text>",
+        AccumulatorShapes => "<rect x='80' y='70' width='140' height='100' rx='14'/><text x='150' y='112' text-anchor='middle'>count</text><text x='150' y='136' text-anchor='middle'>if passes</text><rect x='260' y='70' width='140' height='100' rx='14'/><text x='330' y='112' text-anchor='middle'>maximum</text><text x='330' y='136' text-anchor='middle'>best so far</text>",
+        SafeLookup => "<rect x='110' y='60' width='180' height='120' rx='16'/><rect x='140' y='90' width='120' height='56' rx='12' stroke-dasharray='3 6'/><text x='200' y='124' text-anchor='middle'>value?</text><path d='M290 120h50M332 112l8 8-8 8'/><path d='M352 92l10 10 18-22'/><text x='240' y='210' text-anchor='middle'>check before you read</text>",
+        RawText => "<path d='M90 80h300M90 120h240M90 160h280' stroke-dasharray='4 8'/><path d='M320 80l40 40M360 80l-40 40'/><text x='240' y='210' text-anchor='middle'>messy input text</text>",
+        StringSlice => "<rect x='70' y='86' width='340' height='68' rx='14'/><text x='90' y='128'>p y t h o n</text><rect x='150' y='76' width='120' height='88' rx='10' stroke-dasharray='3 6'/><text x='210' y='196' text-anchor='middle'>slice window</text><path d='M70 170h340'/>",
+        StringMethods => "<rect x='90' y='84' width='120' height='64' rx='12'/><text x='150' y='122' text-anchor='middle'>' hi '</text><path d='M210 116h50M252 108l8 8-8 8'/><rect x='268' y='70' width='130' height='44' rx='10'/><text x='333' y='98' text-anchor='middle'>strip</text><rect x='268' y='126' width='130' height='44' rx='10'/><text x='333' y='154' text-anchor='middle'>split</text>",
+        StringSearchFormat => "<text x='90' y='100'>find 'py' in text</text><rect x='90' y='118' width='140' height='36' rx='10'/><text x='160' y='142' text-anchor='middle'>match</text><path d='M250 136h40M282 128l8 8-8 8'/><rect x='298' y='110' width='112' height='52' rx='12'/><text x='354' y='142' text-anchor='middle'>format</text>",
+        UnpackError => "<rect x='80' y='80' width='150' height='80' rx='12'/><text x='155' y='128' text-anchor='middle'>a, b</text><path d='M230 120h50'/><rect x='288' y='60' width='122' height='44' rx='10'/><text x='349' y='88' text-anchor='middle'>1</text><rect x='288' y='114' width='122' height='44' rx='10'/><text x='349' y='142' text-anchor='middle'>2</text><rect x='288' y='168' width='122' height='44' rx='10'/><text x='349' y='196' text-anchor='middle'>3 extra</text>",
+        NestedBoxes => "<rect x='100' y='44' width='280' height='152' rx='16'/><rect x='136' y='76' width='208' height='88' rx='12'/><rect x='172' y='104' width='136' height='44' rx='10'/><text x='240' y='132' text-anchor='middle'>inner value</text><text x='240' y='216' text-anchor='middle'>collections inside collections</text>",
+        ListOfDicts => "<rect x='70' y='80' width='110' height='80' rx='12'/><rect x='190' y='80' width='110' height='80' rx='12'/><rect x='310' y='80' width='110' height='80' rx='12'/><path d='M90 106h70M210 106h70M330 106h70M90 132h50M210 132h50M330 132h50'/><text x='240' y='196' text-anchor='middle'>record cards in a row</text>",
+        DictOfLists => "<rect x='80' y='84' width='110' height='72' rx='12'/><text x='135' y='126' text-anchor='middle'>'team'</text><path d='M190 120h50M232 112l8 8-8 8'/><rect x='248' y='70' width='70' height='40' rx='10'/><rect x='248' y='120' width='70' height='40' rx='10'/><rect x='328' y='95' width='70' height='40' rx='10'/><text x='240' y='196' text-anchor='middle'>one key, many values</text>",
+        TracebackStack => "<rect x='120' y='40' width='240' height='36' rx='8'/><rect x='120' y='88' width='240' height='36' rx='8'/><rect x='120' y='136' width='240' height='36' rx='8'/><path d='M240 196v-16'/><text x='240' y='216' text-anchor='middle'>traceback reads down</text><circle cx='380' cy='104' r='22'/><path d='M396 120l18 18'/>",
+        DebugIsolate => "<rect x='90' y='60' width='300' height='120' rx='14'/><rect x='190' y='92' width='100' height='56' rx='10' stroke-dasharray='3 6'/><path d='M120 92l24 24M144 92l-24 24'/><text x='240' y='210' text-anchor='middle'>shrink to the failing part</text>",
+        BugPatterns => "<rect x='80' y='70' width='100' height='100' rx='12'/><text x='130' y='128' text-anchor='middle'>reset</text><rect x='192' y='70' width='100' height='100' rx='12'/><text x='242' y='128' text-anchor='middle'>index</text><rect x='304' y='70' width='100' height='100' rx='12'/><text x='354' y='128' text-anchor='middle'>None</text><text x='240' y='204' text-anchor='middle'>common bugs</text>",
+        EmptyListGuard => "<rect x='110' y='80' width='260' height='80' rx='14'/><text x='240' y='126' text-anchor='middle'>[] empty?</text><path d='M240 160v28M232 180l8 8 8-8'/><text x='240' y='212' text-anchor='middle'>guard before average</text>",
+        FunctionsOverCollections => "<rect x='70' y='84' width='110' height='72' rx='12'/><text x='125' y='126' text-anchor='middle'>[8, 9]</text><path d='M180 120h50M222 112l8 8-8 8'/><rect x='238' y='84' width='110' height='72' rx='12'/><text x='293' y='126' text-anchor='middle'>moves</text><path d='M348 120h40M380 112l8 8-8 8'/><circle cx='414' cy='120' r='18'/><text x='240' y='196' text-anchor='middle'>functions over collections</text>",
+        FinalDesign => "<rect x='100' y='44' width='280' height='152' rx='14'/><path d='M100 92h280M100 144h280'/><text x='240' y='74' text-anchor='middle'>plan</text><text x='240' y='126' text-anchor='middle'>build</text><text x='240' y='178' text-anchor='middle'>check</text><path d='M380 92h26v52h-26'/><text x='240' y='222' text-anchor='middle'>final project blueprint</text>",
+        _ => return None,
+    };
+    Some(markup)
+}
+
 // One quiet line drawing per slide idea, drawn with the current text color so
 // it inherits the shared tokens. Existing diagrams are reused where they
 // already match the concept; the rest are simple structural sketches.
 
 pub fn slide_visual_view(kind: SlideVisualKind) -> AnyView {
+    if let Some(markup) = registry_visual_markup(kind) {
+        return view! {
+            <div class="lesson-slide-illustration">
+                <svg class="slide-visual-svg" viewBox="0 0 480 240" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" inner_html=markup></svg>
+            </div>
+        }.into_any();
+    }
     match kind {
         SlideVisualKind::DataTypes => view! { <StaticVisualView kind="datatype" /> }.into_any(),
         SlideVisualKind::Variable => view! { <StaticVisualView kind="variable" /> }.into_any(),
@@ -1240,6 +1746,8 @@ pub fn slide_visual_view(kind: SlideVisualKind) -> AnyView {
                 </svg>
             </div>
         }.into_any(),
+        // Registry kinds are handled by registry_visual_markup above.
+        _ => view! { <span></span> }.into_any(),
     }
 }
 
@@ -1294,6 +1802,18 @@ pub fn GuidedLessonView(
     let server_completed_sig = RwSignal::new(server_completed);
     let completion_busy = RwSignal::new(false);
     let completion_error = RwSignal::new(String::new());
+    let is_fullscreen = RwSignal::new(false);
+    let playground_open = RwSignal::new(false);
+    let playground_source = RwSignal::new(String::new());
+    let playground_output = RwSignal::new((String::new(), String::new()));
+    let playground_busy = RwSignal::new(false);
+    let playground_loaded = RwSignal::new(false);
+    let playground_key = student_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("edunexa:playground:v1:{id}"));
+    let playground_key_val = StoredValue::new(playground_key.clone());
 
     let slide_at = move |index: usize| -> Option<SlideSpec> {
         slides_store.with_value(|slides| slides.get(index).cloned())
@@ -1310,6 +1830,30 @@ pub fn GuidedLessonView(
         let index = step_index_of(active_slide.get()).min(lesson.steps.len().saturating_sub(1));
         &lesson.steps[index]
     };
+
+    // Restore the independent playground draft for this student, exactly
+    // as the previous lesson dialog did.
+    {
+        let key = playground_key.clone();
+        Effect::new(move |_| {
+            if playground_loaded.get_untracked() {
+                return;
+            }
+            #[cfg(feature = "hydrate")]
+            {
+                if let Some(key) = key.as_deref() {
+                    if let Some(Some(raw)) = guided_storage_get(key) {
+                        playground_source.set(raw);
+                    }
+                }
+            }
+            #[cfg(not(feature = "hydrate"))]
+            {
+                let _ = &key;
+            }
+            playground_loaded.set(true);
+        });
+    }
 
     // Load saved progress once after hydration (SSR keeps defaults so the
     // first client render matches the server HTML).
@@ -1668,6 +2212,74 @@ pub fn GuidedLessonView(
         }
     };
 
+    let playground_run = move |_| {
+        if playground_busy.get_untracked() {
+            return;
+        }
+        let src = playground_source.get_untracked();
+        playground_busy.set(true);
+        #[cfg(feature = "hydrate")]
+        {
+            wasm_bindgen_futures::spawn_local(async move {
+                let payload = serde_json::json!({ "source": src });
+                let resp = guided_post_json("/playground/run", &payload).await;
+                playground_busy.set(false);
+                let Some(resp) = resp else {
+                    playground_output.set((String::new(), "Python could not run.".to_string()));
+                    return;
+                };
+                let stdout = resp.get("stdout").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                let ok = resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let combined = [
+                    resp.get("stderr").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+                    resp.get("error").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<String>>()
+                .join("\n");
+                playground_output.set((
+                    if stdout.is_empty() && ok { "(No output)".to_string() } else { stdout },
+                    combined,
+                ));
+            });
+        }
+        #[cfg(not(feature = "hydrate"))]
+        {
+            playground_busy.set(false);
+        }
+    };
+
+    let playground_clear = move |_| {
+        playground_source.set(String::new());
+        playground_output.set((String::new(), String::new()));
+        playground_key_val.with_value(|k| {
+            if let Some(k) = k {
+                guided_storage_set(k, "");
+            }
+        });
+    };
+
+    let reset_exercise = move |_| {
+        if busy.get_untracked() {
+            return;
+        }
+        let step = current_step();
+        progress.update(|saved| {
+            saved.drafts.insert(step.id.to_string(), step.starter_code.to_string());
+            saved.hint_index.remove(step.id);
+            saved.solution_revealed.remove(step.id);
+        });
+        outputs.update(|map| {
+            map.remove(step.id);
+        });
+        failed_attempts.update(|map| {
+            map.remove(step.id);
+        });
+        feedback.set((step.id.to_string(), String::new(), String::new()));
+        persist_now();
+    };
+
     let finish_lesson = move |_| {
         if completion_busy.get_untracked() {
             return;
@@ -1719,6 +2331,8 @@ pub fn GuidedLessonView(
             saved.hint_index.clear();
             saved.solution_revealed.clear();
         });
+        outputs.update(|map| map.clear());
+        failed_attempts.update(|map| map.clear());
         let step_id = current_step().id;
         feedback.set((step_id.to_string(), String::new(), String::new()));
         persist_now();
@@ -1740,6 +2354,8 @@ pub fn GuidedLessonView(
         needs_reset.set(false);
         let first_id = lesson.steps.first().map(|step| step.id.to_string()).unwrap_or_default();
         feedback.set((first_id, String::new(), String::new()));
+        outputs.update(|map| map.clear());
+        failed_attempts.update(|map| map.clear());
         persist_now();
     };
 
@@ -1760,6 +2376,8 @@ pub fn GuidedLessonView(
         needs_reset.set(false);
         let first_id = lesson.steps.first().map(|step| step.id.to_string()).unwrap_or_default();
         feedback.set((first_id, String::new(), String::new()));
+        outputs.update(|map| map.clear());
+        failed_attempts.update(|map| map.clear());
         persist_now();
     };
 
@@ -1814,17 +2432,22 @@ pub fn GuidedLessonView(
     Effect::new(move |_| {
         #[cfg(feature = "hydrate")]
         {
+            guided_slides_install_fullscreen_sync(is_fullscreen);
             guided_slides_install_keyboard(move |direction: &str| match direction {
                 "next" => advance(),
                 "back" => go_back(),
+                "escape" => playground_open.set(false),
                 _ => {}
             });
         }
     });
-    on_cleanup(move || guided_slides_keyboard_stop());
+    on_cleanup(move || {
+        guided_slides_keyboard_stop();
+        guided_slides_fullscreen_stop();
+    });
 
     view! {
-        <div class="lesson-slides" aria-label=format!("Guided lesson: {}", lesson.title)>
+        <div class="lesson-slides" id="lessonSlidesExperience" aria-label=format!("Guided lesson: {}", lesson.title)>
             <header class="lesson-slides-header">
                 <div class="lesson-slides-bar">
                     <a class="lesson-slides-back" href=format!("/courses/{}/stage/{}", course_slug, module_sort) title=course_title.clone()>
@@ -1849,6 +2472,31 @@ pub fn GuidedLessonView(
                             {move || format!("Slide {} of {}", active_slide.get() + 1, slide_count)}
                         </p>
                     </div>
+                    <button
+                        type="button"
+                        class="lesson-slides-icon-btn"
+                        aria-label="Open Python playground"
+                        aria-expanded=move || if playground_open.get() { "true" } else { "false" }
+                        on:click=move |_| playground_open.set(!playground_open.get_untracked())
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="m8 6-5 6 5 6M16 6l5 6-5 6" />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        class="lesson-slides-icon-btn"
+                        id="guidedFullscreenBtn"
+                        aria-label="Toggle fullscreen"
+                        aria-pressed=move || if is_fullscreen.get() { "true" } else { "false" }
+                        on:click=move |_| guided_toggle_slides_fullscreen()
+                    >
+                        {move || if is_fullscreen.get() {
+                            view! { <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" /></svg> }.into_any()
+                        } else {
+                            view! { <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M3 16v5h5" /></svg> }.into_any()
+                        }}
+                    </button>
                     <details class="lesson-slides-options">
                         <summary class="lesson-slides-options-summary">"Options"</summary>
                         <div class="lesson-slides-options-body">
@@ -2125,9 +2773,17 @@ pub fn GuidedLessonView(
                                         <div class="lesson-slide-code">
                                             <div class="lesson-slide-code-head">
                                                 <p class="lesson-slide-code-label">{format!("lesson_{}_step_{}.py", lesson_sort, spec.step_index + 1)}</p>
-                                                <button type="button" class="btn btn-outline btn-sm" disabled=move || busy.get() on:click=move |_| run_code(false)>
-                                                    "Run code"
-                                                </button>
+                                                <div class="lesson-slide-code-actions">
+                                                    <button type="button" class="btn btn-outline btn-sm" disabled=move || busy.get() on:click=move |_| run_code(false)>
+                                                        "Run code"
+                                                    </button>
+                                                    <button type="button" class="btn btn-outline btn-sm" disabled=move || busy.get() on:click=move |_| reset_exercise(())>
+                                                        "Reset exercise"
+                                                    </button>
+                                                    <button type="button" class="btn btn-outline btn-sm" on:click=move |_| guided_toggle_slides_fullscreen()>
+                                                        "Fullscreen workspace"
+                                                    </button>
+                                                </div>
                                             </div>
                                             <div class="python-editor-shell lesson-slide-editor">
                                                 <pre class="python-editor-highlight" id=format!("slide-highlight-{}", step.id) aria-hidden="true">
@@ -2393,6 +3049,95 @@ pub fn GuidedLessonView(
                     }}
                 </div>
             </footer>
+            {move || {
+                if playground_open.get() {
+                    view! {
+                        <button type="button" class="lesson-slides-playground-backdrop" aria-label="Close Python playground" on:click=move |_| playground_open.set(false)></button>
+                    }.into_any()
+                } else {
+                    view! { <span></span> }.into_any()
+                }
+            }}
+            <aside
+                class=move || if playground_open.get() { "lesson-slides-playground open" } else { "lesson-slides-playground" }
+                aria-label="Python playground"
+                aria-hidden=move || if playground_open.get() { "false" } else { "true" }
+            >
+                <div class="lesson-slides-playground-header">
+                    <h3 class="lesson-slides-playground-title">"Python playground"</h3>
+                    <button type="button" class="lesson-slides-icon-btn" aria-label="Close playground" on:click=move |_| playground_open.set(false)>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                            <path d="M6 6l12 12M18 6L6 18" />
+                        </svg>
+                    </button>
+                </div>
+                <p class="lesson-slides-playground-note">
+                    "Runs the same beginner-safe Python as the lessons: values, assignments, arithmetic, conditionals, loops, functions, lists, dictionaries and the safe built-ins introduced in the course. Imports and unsafe operations are not supported here. Your playground draft is saved in this browser."
+                </p>
+                <div class="lesson-slides-playground-body">
+                    <div class="lesson-slides-playground-actions">
+                        <span class="lesson-slide-code-label">"playground.py"</span>
+                        <span class="caption">"Python - EduNexa sandbox"</span>
+                        <button type="button" class="btn btn-outline btn-sm" disabled=move || playground_busy.get() on:click=playground_run>
+                            {move || if playground_busy.get() { "Running..." } else { "Run Code" }}
+                        </button>
+                        <button type="button" class="btn btn-outline btn-sm" on:click=playground_clear>"Clear"</button>
+                    </div>
+                    <div class="python-editor-shell lesson-slides-playground-editor">
+                        <pre class="python-editor-highlight" id="slidePlaygroundHighlight" aria-hidden="true">
+                            <code class="language-python">
+                                {move || highlight_python_view(&playground_source.get())}
+                            </code>
+                        </pre>
+                        <textarea
+                            id="slidePlaygroundEditor"
+                            class="python-editor-input"
+                            aria-label="Python playground editor"
+                            spellcheck="false"
+                            autocapitalize="off"
+                            autocomplete="off"
+                            wrap="off"
+                            placeholder="Write Python, then press Run Code"
+                            prop:value=move || playground_source.get()
+                            on:input=move |ev| {
+                                let value = event_target_value(&ev);
+                                let truncated: String = value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
+                                playground_source.set(truncated.clone());
+                                playground_key_val.with_value(|k| {
+                                    if let Some(k) = k {
+                                        guided_storage_set(k, &truncated);
+                                    }
+                                });
+                            }
+                            on:keydown=move |ev| {
+                                if ev.key() == "Tab" {
+                                    ev.prevent_default();
+                                    if let Some(value) = guided_insert_tab() {
+                                        let truncated: String = value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
+                                        playground_source.set(truncated.clone());
+                                        playground_key_val.with_value(|k| {
+                                            if let Some(k) = k {
+                                                guided_storage_set(k, &truncated);
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                            on:scroll=move |_| guided_sync_editor_scroll("slidePlaygroundEditor", "slidePlaygroundHighlight")
+                        ></textarea>
+                    </div>
+                    <div class="lesson-slides-playground-console">
+                        <p class="lesson-slide-panel-label">"OUTPUT"</p>
+                        <pre class="lesson-slide-console-output" role="log" aria-live="polite">
+                            {move || {
+                                let out = playground_output.get().0;
+                                if out.is_empty() { "Run your code to see output.".to_string() } else { out }
+                            }}
+                        </pre>
+                        <pre class="lesson-slide-console-error" role="alert">{move || playground_output.get().1}</pre>
+                    </div>
+                </div>
+            </aside>
         </div>
     }
 }
@@ -2417,6 +3162,66 @@ fn guided_slides_keyboard_stop() {
 fn guided_slides_keyboard_stop() {}
 
 #[cfg(feature = "hydrate")]
+thread_local! {
+    static SLIDE_FS: std::cell::RefCell<Option<(web_sys::Document, wasm_bindgen::closure::Closure<dyn FnMut()>)>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(feature = "hydrate")]
+fn guided_toggle_slides_fullscreen() {
+    // requestFullscreen targets the standalone lesson experience itself
+    // (header, progress, slides, coding workspace and footer all stay
+    // inside it). Called synchronously from the click handler to preserve
+    // transient user activation; state syncs from fullscreenchange.
+    let Some(window) = web_sys::window() else { return };
+    let Some(document) = window.document() else { return };
+    if document.fullscreen_element().is_some() {
+        document.exit_fullscreen();
+        return;
+    }
+    let Some(el) = document.get_element_by_id("lessonSlidesExperience") else {
+        return;
+    };
+    if let Err(err) = el.request_fullscreen() {
+        web_sys::console::error_1(&err);
+    }
+}
+#[cfg(not(feature = "hydrate"))]
+fn guided_toggle_slides_fullscreen() {}
+
+#[cfg(feature = "hydrate")]
+fn guided_slides_fullscreen_stop() {
+    use wasm_bindgen::JsCast;
+    let taken = SLIDE_FS.with(|slot| slot.borrow_mut().take());
+    if let Some((document, callback)) = taken {
+        let _ = document.remove_event_listener_with_callback("fullscreenchange", callback.as_ref().unchecked_ref());
+        drop(callback);
+    }
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn guided_slides_fullscreen_stop() {}
+
+#[cfg(feature = "hydrate")]
+fn guided_slides_install_fullscreen_sync(sig: RwSignal<bool>) {
+    use wasm_bindgen::JsCast;
+    guided_slides_fullscreen_stop();
+    let Some(window) = web_sys::window() else { return };
+    let Some(document) = window.document() else { return };
+    let cb = wasm_bindgen::closure::Closure::wrap(Box::new(move || {
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            sig.set(document.fullscreen_element().is_some());
+        }
+    }) as Box<dyn FnMut()>);
+    let _ = window.add_event_listener_with_callback("fullscreenchange", cb.as_ref().unchecked_ref());
+    SLIDE_FS.with(|slot| *slot.borrow_mut() = Some((document, cb)));
+}
+
+#[cfg(not(feature = "hydrate"))]
+#[allow(dead_code)]
+fn guided_slides_install_fullscreen_sync(_sig: RwSignal<bool>) {}
+
+#[cfg(feature = "hydrate")]
 fn guided_slides_install_keyboard<F: Fn(&str) + 'static>(handler: F) {
     use wasm_bindgen::JsCast;
     guided_slides_keyboard_stop();
@@ -2424,6 +3229,10 @@ fn guided_slides_install_keyboard<F: Fn(&str) + 'static>(handler: F) {
     let Some(document) = window.document() else { return };
     let callback = wasm_bindgen::closure::Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
         if event.default_prevented() || event.meta_key() || event.ctrl_key() || event.alt_key() {
+            return;
+        }
+        if event.key() == "Escape" {
+            handler("escape");
             return;
         }
         let Some(target) = event.target() else { return };
