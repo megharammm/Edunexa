@@ -25,6 +25,7 @@ serde_json = { version = "1" }
 base64 = { version = "0.22", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"], optional = true }
 rustpython-parser = { version = "0.4", optional = true }
+ring = { version = "0.17", optional = true }
 
 [features]
 hydrate = [
@@ -44,6 +45,7 @@ ssr = [
     "dep:base64",
     "dep:chrono",
     "dep:rustpython-parser",
+    "dep:ring",
     "leptos/ssr",
     "leptos_meta/ssr",
     "leptos_router/ssr",

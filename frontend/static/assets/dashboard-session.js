@@ -95,15 +95,6 @@ function setupLogout() {
   }
 }
 
-function setupNotifications() {
-  const notificationBtn = document.getElementById("notificationBtn");
-  if (!notificationBtn) return;
-
-  notificationBtn.addEventListener("click", () => {
-    showToast("Notifications are not available yet.");
-  });
-}
-
 async function setupAdminNavigation() {
   const { data, error } = await supabase.rpc("is_course_admin");
   if (error) throw error;
@@ -191,5 +182,4 @@ async function init() {
 
 setupUserMenu();
 setupLogout();
-setupNotifications();
 init();

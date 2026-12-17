@@ -36,6 +36,9 @@
 }
 
 .chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: var(--space-6) var(--space-10);
   border: 1px solid var(--line);
   border-radius: var(--radius-8);
@@ -77,28 +80,6 @@
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: var(--space-16);
   margin-top: var(--space-16);
-}
-
-.course-card {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-16);
-  background-color: var(--color-ink);
-  box-shadow: var(--shadow-key);
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-
-.course-card:hover {
-  border-color: var(--wash-4);
-}
-
-.course-card:focus-within {
-  border-color: var(--wash-4);
-  outline: 2px solid var(--color-mist);
-  outline-offset: 3px;
 }
 
 /* ── Course media wells ──────────────────────────── */
@@ -517,25 +498,6 @@
 .course-card .price { margin-right: 0; color: #fff; font-size: 14px; }
 .course-curriculum-link { color: rgba(255, 255, 255, .8); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .course-curriculum-link:hover { color: #fff; }
-.course-arrow {
-  position: absolute;
-  right: 20px;
-  bottom: 20px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 999px;
-  background: #fff;
-  color: #111;
-  cursor: pointer;
-  transition: transform .2s ease-out, opacity .2s ease-out;
-}
-.course-arrow:hover { transform: translateX(2px); }
-.course-arrow:disabled { opacity: .45; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .course-card, .course-logo-bg { transition: none; }
   .course-card:hover, .course-card:hover .course-logo-bg { transform: none; }
@@ -546,9 +508,17 @@
 
 /* ── Course arrow: liquid-glass action droplet (arrow only) ──── */
 .course-arrow {
-  width: 40px;
-  height: 40px;
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
   border: 1px solid rgba(255, 255, 255, .15);
+  cursor: pointer;
   border-radius: 999px;
   background: rgba(255, 255, 255, .1);
   -webkit-backdrop-filter: blur(12px) saturate(160%);

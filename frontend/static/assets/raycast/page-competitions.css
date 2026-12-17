@@ -3,58 +3,6 @@
    app-ui.css. Only page-specific selectors live here; shell chrome, panels,
    badges, statuses and buttons stay in their owning layers. */
 
-/* ── Segmented filter ─────────────────────────────── */
-
-.seg-tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  justify-self: start;
-  max-width: 100%;
-  padding: var(--space-4);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-8);
-  background-color: var(--wash-1);
-}
-
-.seg-tab {
-  padding: var(--space-6) var(--space-12);
-  border: 0;
-  border-radius: var(--radius-6);
-  background-color: transparent;
-  color: var(--color-ash);
-  font-family: var(--font-inter);
-  font-size: var(--text-12);
-  font-weight: 500;
-  line-height: 1.2;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out);
-}
-
-.seg-tab:hover:not(.active) {
-  color: var(--color-pure-white);
-  background-color: var(--wash-2);
-}
-
-.seg-tab:active:not(.active) {
-  background-color: var(--wash-3);
-}
-
-.seg-tab.active {
-  background-color: var(--color-mist);
-  color: var(--color-iron);
-}
-
-.seg-tab:focus-visible {
-  outline: 2px solid var(--color-mist);
-  outline-offset: 2px;
-}
-
 /* ── Competition grid ────────────────────────────── */
 
 .comp-grid {
@@ -179,6 +127,10 @@
 .board-panel {
   min-width: 0;
   margin-top: 0;
+}
+
+.board-scroll {
+  overflow-x: auto;
 }
 
 .board-table {
@@ -498,7 +450,7 @@
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  height: 36px;
+  height: 44px;
   padding: 0 16px;
   border: 0;
   border-radius: 999px;
@@ -527,8 +479,8 @@
 
 /* ── GlassTabs demo parity: lg size, narrow sm, rolling counter ── */
 .seg-tabs { gap: 8px; }
-.seg-tab { height: 40px; padding: 0 16px; font-size: 14px; }
+.seg-tab { height: 44px; padding: 0 16px; font-size: 14px; }
 @media (max-width: 359px) {
   .seg-tabs { gap: 6px; }
-  .seg-tab { height: 28px; padding: 0 12px; font-size: 12px; }
+  .seg-tab { padding: 0 12px; font-size: 12px; }
   }

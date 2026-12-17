@@ -3644,14 +3644,14 @@ void main() {
     });
   }
   function scan(root) {
-    root.querySelectorAll("[data-glass-host]").forEach((el) => mount(el));
-    if (root instanceof HTMLElement && root.matches("[data-glass-host]"))
+    root.querySelectorAll("[data-glass-badge]").forEach((el) => mount(el));
+    if (root instanceof HTMLElement && root.matches("[data-glass-badge]"))
       mount(root);
   }
   function boot() {
     const mo = new MutationObserver((records) => {
       for (const r of records) {
-        if (r.target instanceof HTMLElement && r.target.hasAttribute("data-glass-host") && !r.target.querySelector(":scope > canvas")) {
+        if (r.target instanceof HTMLElement && r.target.hasAttribute("data-glass-badge") && !r.target.querySelector(":scope > canvas")) {
           cleanups.get(r.target)?.();
           mount(r.target);
         }
@@ -3661,7 +3661,7 @@ void main() {
         });
         r.removedNodes.forEach((n) => {
           if (n instanceof HTMLElement) {
-            [n, ...n.querySelectorAll("[data-glass-host]")].forEach((el) => cleanups.get(el)?.());
+            [n, ...n.querySelectorAll("[data-glass-badge]")].forEach((el) => cleanups.get(el)?.());
           }
         });
       }

@@ -112,6 +112,7 @@ body.dash {
 .side-link {
   display: flex;
   align-items: center;
+  min-height: 44px;
   gap: var(--space-10);
   padding: var(--space-8) var(--space-10);
   border-radius: var(--radius-8);
@@ -354,6 +355,8 @@ body.dash {
   place-items: center;
   width: 36px;
   height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   flex: none;
   padding: 0;
   border: 1px solid var(--line-soft);
@@ -401,6 +404,7 @@ body.dash {
 .user-btn {
   display: flex;
   align-items: center;
+  min-height: 44px;
   gap: var(--space-8);
   padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4);
   border: 1px solid var(--line-soft);
@@ -504,7 +508,9 @@ body.dash {
 }
 
 .user-pop-link {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   padding: var(--space-8) var(--space-10);
   border-radius: var(--radius-6);
   color: var(--color-ash);

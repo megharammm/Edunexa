@@ -81,7 +81,7 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
   --radius-12: 12px;
   --radius-pill: 9999px;
   --font-geistmono: "Cascadia Code", Consolas, "Courier New", monospace;
-  --font-inter: var(--font);
+  --font-inter: Inter, system-ui, sans-serif;
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --ease-out: ease-out;
@@ -1397,13 +1397,6 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
 label.course-learning-menu {
   cursor: pointer;
 }
-.notif-text {
-  margin: 0;
-  padding: var(--space-8) var(--space-10);
-  color: var(--color-ash);
-  font-size: var(--text-13);
-  white-space: nowrap;
-}
 /* Guided lesson workspace */
 .course-learning-main--guided {
   display: flex;
@@ -1636,7 +1629,7 @@ label.course-learning-menu {
 
 .python-guided-aside {
   margin-top: var(--space-16);
-  padding: var(--space-12) var(--space-14);
+  padding: var(--space-12) var(--space-16);
   border-left: 2px solid var(--color-mist);
   border-radius: 0 var(--radius-6) var(--radius-6) 0;
   background: var(--wash-1);
@@ -1658,7 +1651,7 @@ label.course-learning-menu {
 
 .python-guided-task {
   margin-top: var(--space-20);
-  padding: var(--space-12) var(--space-14);
+  padding: var(--space-12) var(--space-16);
   border: 1px solid var(--line);
   border-radius: var(--radius-8);
   background: var(--wash-1);
@@ -1712,7 +1705,7 @@ label.course-learning-menu {
 .python-guided-solution-panel,
 .python-guided-support {
   margin-top: var(--space-16);
-  padding: var(--space-12) var(--space-14);
+  padding: var(--space-12) var(--space-16);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-8);
   background: var(--color-obsidian);
@@ -2064,7 +2057,7 @@ label.course-learning-menu {
 
 .python-guided-feedback {
   margin: 0;
-  padding: var(--space-12) var(--space-14);
+  padding: var(--space-12) var(--space-16);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-8);
   background: var(--color-ink);
@@ -2180,7 +2173,7 @@ label.course-learning-menu {
 /* Final project brief and self-review checklist */
 .python-project-brief {
   margin: var(--space-16) 0 var(--space-12);
-  padding: var(--space-12) var(--space-14);
+  padding: var(--space-12) var(--space-16);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-8);
   background: var(--color-obsidian);

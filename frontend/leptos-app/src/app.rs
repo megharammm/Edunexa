@@ -112,7 +112,18 @@ fn percent_decode_str(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn session_json_from_cookie(header: &str) -> Option<(String, String)> {
+fn session_expiry_secs(raw: &str) -> Option<i64> {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()?
+        .get("expires_at")?
+        .as_i64()
+}
+
+/// Reads the Supabase session from the Cookie header. Supabase leaves the
+/// stale unchunked cookie in place when a session overflows into .0/.1
+/// chunks (and the reverse can happen after a small refresh), so pick the
+/// copy with the later expires_at; ties go to the chunks.
+pub fn session_json_from_cookie(header: &str) -> Option<(String, String)> {
     let mut single: Option<(String, String)> = None;
     let mut chunks: Vec<(usize, String)> = Vec::new();
     let mut base_name = String::new();
@@ -125,41 +136,105 @@ fn session_json_from_cookie(header: &str) -> Option<(String, String)> {
             single = Some((name.to_string(), value.to_string()));
         } else if let Some(dot) = name.rfind("-auth-token.") {
             if let Ok(idx) = name[dot + 12..].parse::<usize>() {
-                base_name = name[..dot + 11].to_string();
+                if base_name.is_empty() {
+                    base_name = name[..dot + 11].to_string();
+                }
                 chunks.push((idx, value.to_string()));
             }
         }
     }
-    if let Some((name, raw)) = single {
-        return Some((name, percent_decode_str(&raw)));
+    let single = single.map(|(name, raw)| (name, percent_decode_str(&raw)));
+    let chunked = if chunks.is_empty() {
+        None
+    } else {
+        chunks.sort_by_key(|(idx, _)| *idx);
+        (chunks[0].0 == 0).then(|| {
+            let joined = chunks.iter().map(|(_, v)| v.as_str()).collect::<String>();
+            (base_name, percent_decode_str(&joined))
+        })
+    };
+    match (single, chunked) {
+        (Some(single), Some(chunked)) => {
+            if session_expiry_secs(&chunked.1) >= session_expiry_secs(&single.1) {
+                Some(chunked)
+            } else {
+                Some(single)
+            }
+        }
+        (Some(single), None) => Some(single),
+        (None, Some(chunked)) => Some(chunked),
+        (None, None) => None,
     }
-    if chunks.is_empty() {
-        return None;
-    }
-    chunks.sort_by_key(|(idx, _)| *idx);
-    if chunks[0].0 != 0 {
-        return None;
-    }
-    let joined = chunks.iter().map(|(_, v)| v.as_str()).collect::<String>();
-    Some((base_name, percent_decode_str(&joined)))
 }
 
 #[cfg(feature = "ssr")]
-fn ssr_session_user() -> Option<SessionUser> {
+#[derive(Clone, Debug)]
+struct AuthJwk {
+    kid: String,
+    x: String,
+    y: String,
+}
+
+#[cfg(feature = "ssr")]
+static AUTH_JWKS: std::sync::OnceLock<Vec<AuthJwk>> = std::sync::OnceLock::new();
+
+/// Loads the Supabase ES256 verification keys (JWKS) once at startup.
+#[cfg(feature = "ssr")]
+pub fn auth_set_jwks(json: &str) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return;
+    };
+    let keys = value
+        .get("keys")
+        .and_then(|k| k.as_array())
+        .map(|keys| {
+            keys.iter()
+                .filter_map(|key| {
+                    let kty = key.get("kty")?.as_str()?;
+                    let crv = key.get("crv")?.as_str()?;
+                    if kty != "EC" || crv != "P-256" {
+                        return None;
+                    }
+                    Some(AuthJwk {
+                        kid: key.get("kid")?.as_str()?.to_string(),
+                        x: key.get("x")?.as_str()?.to_string(),
+                        y: key.get("y")?.as_str()?.to_string(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !keys.is_empty() {
+        let _ = AUTH_JWKS.set(keys);
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn decode_jwt_part(part: &str) -> Option<serde_json::Value> {
     use base64::Engine;
-    let parts = use_context::<axum::http::request::Parts>()?;
-    let cookie = parts.headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
-    let (_name, raw) = session_json_from_cookie(cookie)?;
-    let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let token = session.get("access_token")?.as_str()?.to_string();
-    let segments: Vec<&str> = token.split('.').collect();
-    if segments.len() != 3 {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(part)
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Verifies a Supabase access token (ES256 only) against the project JWKS and
+/// returns its claims. Until the keys load, falls back to decoding the payload
+/// unsigned so a Supabase outage at startup cannot lock every student out.
+#[cfg(feature = "ssr")]
+pub fn verify_access_token(token: &str) -> Option<serde_json::Value> {
+    let mut segments = token.split('.');
+    let header_b64 = segments.next()?;
+    let payload_b64 = segments.next()?;
+    let signature_b64 = segments.next()?;
+    if segments.next().is_some() {
         return None;
     }
-    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(segments[1])
-        .ok()?;
-    let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
+    let header = decode_jwt_part(header_b64)?;
+    if header.get("alg")?.as_str()? != "ES256" {
+        return None;
+    }
+    let claims = decode_jwt_part(payload_b64)?;
     let exp = claims.get("exp")?.as_i64()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -168,6 +243,46 @@ fn ssr_session_user() -> Option<SessionUser> {
     if exp <= now {
         return None;
     }
+    let Some(keys) = AUTH_JWKS.get() else {
+        return Some(claims);
+    };
+    let kid = header.get("kid").and_then(|v| v.as_str()).unwrap_or("");
+    let key = keys.iter().find(|k| k.kid == kid)?;
+    use base64::Engine;
+    let x = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&key.x)
+        .ok()?;
+    let y = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&key.y)
+        .ok()?;
+    let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(signature_b64)
+        .ok()?;
+    if x.len() != 32 || y.len() != 32 || signature.len() != 64 {
+        return None;
+    }
+    let mut point = [0u8; 65];
+    point[0] = 4;
+    point[1..33].copy_from_slice(&x);
+    point[33..65].copy_from_slice(&y);
+    let signing_input = format!("{header_b64}.{payload_b64}");
+    ring::signature::UnparsedPublicKey::new(
+        &ring::signature::ECDSA_P256_SHA256_FIXED,
+        &point[..],
+    )
+    .verify(signing_input.as_bytes(), &signature)
+    .ok()?;
+    Some(claims)
+}
+
+#[cfg(feature = "ssr")]
+fn ssr_session_user() -> Option<SessionUser> {
+    let parts = use_context::<axum::http::request::Parts>()?;
+    let cookie = parts.headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
+    let (_name, raw) = session_json_from_cookie(cookie)?;
+    let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let token = session.get("access_token")?.as_str()?.to_string();
+    let claims = verify_access_token(&token)?;
     Some(SessionUser {
         token,
         sub: claims.get("sub")?.as_str()?.to_string(),
@@ -784,12 +899,14 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
             <div class="page-head">
                 <h1 class="heading-md" id="pageTitle">{title}</h1>
                 <p class="body-sm page-sub" id="pageSub">
-                    {subtitle}<span class="dotsep">"·"</span> <Suspense fallback=|| view! { <span id="userDegree"></span> }>
+                    {subtitle}
+                    <Suspense fallback=|| view! { <span id="userDegree"></span> }>
                         {move || {
+                            let degree = chip.get().flatten().map(|c| c.1).unwrap_or_default();
+                            let has_degree = !degree.trim().is_empty();
                             view! {
-                                <span id="userDegree">
-                                    {chip.get().flatten().map(|c| c.1).unwrap_or_default()}
-                                </span>
+                                {has_degree.then(|| view! { <span class="dotsep">"·"</span> }).into_any()}
+                                <span id="userDegree">{degree}</span>
                             }
                         }}
                     </Suspense>
@@ -799,17 +916,6 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                 <form class="control global-search" method="get" action=search_action>
                     <input id="globalSearch" name="q" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search" value=search_value />
                 </form>
-                <details class="notif-menu" style="position:relative">
-                    <summary class="icon-btn" id="notificationBtn" aria-label="Notifications">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                            <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-                        </svg>
-                    </summary>
-                    <div class="user-pop" data-glass="panel">
-                        <p class="notif-text">"Notifications are not available yet."</p>
-                    </div>
-                </details>
                 <details class="user-menu">
                     <summary class="user-btn" id="userMenuBtn" aria-label="Account menu" aria-haspopup="true" aria-controls="userMenu">
                         <Suspense fallback=move || view! {
@@ -883,10 +989,11 @@ fn DashboardPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-overview.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="dashboard" />
             <div class="main">
                 <Topbar title="Dashboard" subtitle="Welcome back " search_action="/search" search_value=String::new() />
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <Suspense fallback=|| view! {
                         <p class="overview-greeting" id="greeting"></p>
                         <section class="stat-grid" aria-label="Your stats">
@@ -8452,6 +8559,38 @@ mod guided_tests {
     }
 
     #[test]
+    fn auth_cookie_uses_the_newer_expiry_when_chunks_and_base_both_exist() {
+        let stale = serde_json::json!({
+            "access_token": "old",
+            "expires_at": 100
+        })
+        .to_string();
+        let fresh = serde_json::json!({
+            "access_token": "new",
+            "expires_at": 200
+        })
+        .to_string();
+        let (first, second) = fresh.split_at(fresh.len() / 2);
+        let mixed = format!(
+            "sb-x-auth-token={stale}; sb-x-auth-token.0={first}; sb-x-auth-token.1={second}"
+        );
+        let (name, raw) = session_json_from_cookie(&mixed).expect("fresh chunks win");
+        assert_eq!(name, "sb-x-auth-token");
+        assert_eq!(raw, fresh);
+
+        let newest = serde_json::json!({
+            "access_token": "newest",
+            "expires_at": 300
+        })
+        .to_string();
+        let mixed = format!(
+            "sb-x-auth-token={newest}; sb-x-auth-token.0={first}; sb-x-auth-token.1={second}"
+        );
+        let (_, raw) = session_json_from_cookie(&mixed).expect("newer base wins");
+        assert_eq!(raw, newest);
+    }
+
+    #[test]
     fn beginner_error_explains_missing_quote_with_location() {
         let source = "print(\"Python is readable)";
         let raw = "SyntaxError: Got unexpected string at byte offset 26";
@@ -10977,8 +11116,6 @@ fn GuidedLessonView(
                                     }.into_any()
                                 }
                                 _ => {
-                                    let show_objectives = active_index.get() == 0 && !lesson.objectives.is_empty();
-                                    let objectives: Vec<AnyView> = lesson.objectives.iter().map(|o| view! { <li>{*o}</li> }.into_any()).collect();
                                     view! {
                                         <div class="python-guided-reading-card">
                                             <p class="python-guided-activity-eyebrow">{if step.kind == GuidedKind::Summary { "REVIEW" } else { "READ & NOTICE" }}</p>
@@ -10987,16 +11124,9 @@ fn GuidedLessonView(
                                                 {if step.kind == GuidedKind::Summary {
                                                     "Make sure the common mistakes and summary points make sense. If one is unclear, use the course outline to revisit that step."
                                                 } else {
-                                                    "Read the explanation on the left. When it makes sense, continue. If something is unclear, reveal a hint before moving on."
+                                                    "Read the explanation on the left. When it makes sense, use the Continue button below. If something is unclear, reveal a hint before moving on."
                                                 }}
                                             </p>
-                                            {show_objectives.then(|| view! {
-                                                <div class="python-guided-objectives">
-                                                    <p class="python-guided-panel-label">"BY THE END OF THIS LESSON"</p>
-                                                    <ul>{objectives}</ul>
-                                                </div>
-                                            }).into_any()}
-                                            <button type="button" class="btn btn-primary btn-sm" on:click=move |_| advance()>"Continue"</button>
                                         </div>
                                     }.into_any()
                                 }
@@ -12078,6 +12208,7 @@ fn PlaygroundPanel(student_id: Option<String>, open: RwSignal<bool>) -> impl Int
     view! {
         <aside
             class=move || if open.get() { "guided-playground open" } else { "guided-playground" }
+            role="region"
             aria-label="Python playground"
             aria-hidden=move || if open.get() { "false" } else { "true" }
         >
@@ -12544,7 +12675,7 @@ fn build_lesson_dialog(
                             view! { <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M3 16v5h5" /></svg> }.into_any()
                         }}
                     </button>
-                    <a class="btn btn-outline btn-sm course-learning-return" href="/courses">"Return to dashboard"</a>
+                    <a class="btn btn-outline btn-sm course-learning-return" href="/courses">"Back to courses"</a>
                 </header>
                 <div class=move || {
                         let mut cls = "course-learning-layout".to_string();
@@ -12815,7 +12946,7 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
                     }.into_any(),
                 }}
             </div>
-            {is_new.then(|| view! { <span class="course-new-badge" data-glass-host>"New"</span> })}
+            {is_new.then(|| view! { <span class="course-new-badge" data-glass-host data-glass-badge>"New"</span> })}
             <div class="course-card-main">
                 <h3 class="course-title">{title.clone()}</h3>
                 <p class="course-people">{people_text}</p>
@@ -13105,10 +13236,11 @@ fn SearchPage() -> impl IntoView {
         <Stylesheet href="/assets/raycast/glass.css" />
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="" />
             <div class="main">
                 <Topbar title="Search" subtitle="" search_action="/search" search_value=q.clone() />
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <Suspense fallback=|| view! {
                         <section class="panel">
                             <div class="panel-head"><h2>"Results"</h2></div>
@@ -14239,11 +14371,51 @@ fn install_client_effects() {
         cb.forget();
     }
 
+    // --- Closing the lesson dialog leaves its /courses/<slug>/<lesson> URL ---
+    let upgrading_dialog = Rc::new(std::cell::Cell::new(false));
+    {
+        let upgrading_in_listener = upgrading_dialog.clone();
+        let cb_close = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else { return; };
+            let Ok(el) = target.dyn_into::<web_sys::Element>() else { return; };
+            if el.get_attribute("id").as_deref() != Some("courseDialog") {
+                return;
+            }
+            // The SSR-to-modal upgrade below closes then re-opens the dialog;
+            // ignore that internal close event (sync flag or async still-open).
+            if upgrading_in_listener.replace(false) {
+                return;
+            }
+            if let Ok(dialog) = el.dyn_into::<web_sys::HtmlDialogElement>() {
+                if dialog.open() {
+                    return;
+                }
+            }
+            if let Some(window) = web_sys::window() {
+                let pathname = window.location().pathname().unwrap_or_default();
+                if pathname.starts_with("/courses/") {
+                    let _ = window.location().set_href("/courses");
+                }
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let opts = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&opts, &"capture".into(), &true.into());
+        let _ = document.add_event_listener_with_callback_and_add_event_listener_options(
+            "close",
+            cb_close.as_ref().unchecked_ref(),
+            opts.unchecked_ref(),
+        );
+        cb_close.forget();
+    }
+
     // --- Dialog upgrade: SSR-open dialogs become modal ---
     if let Ok(list) = document.query_selector_all("dialog[open]") {
         for i in 0..list.length() {
             if let Some(item) = list.item(i) {
                 if let Ok(dialog) = item.dyn_into::<web_sys::HtmlDialogElement>() {
+                    if dialog.id() == "courseDialog" {
+                        upgrading_dialog.set(true);
+                    }
                     dialog.close();
                     let _ = dialog.show_modal();
                 }
@@ -14337,10 +14509,11 @@ fn CoursesPage() -> impl IntoView {
         <script src="/assets/liquid-glass/badge.js" defer=true></script>
         <Stylesheet href="/edunexa-learning-ui.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="courses" />
             <div class="main">
-                <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
-                <main class="content">
+                <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/search" search_value=q.clone() />
+                <main class="content" id="main-content" tabindex="-1">
                     <Suspense fallback=move || {
                         if is_lesson_route {
                             view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading lesson..."</p></section> }.into_any()
@@ -14356,6 +14529,15 @@ fn CoursesPage() -> impl IntoView {
                     }>
                         {move || {
                             data.get().map(|src| {
+                                if course_slug_param.is_some() && src.course.is_none() {
+                                    return view! {
+                                        <section class="explore" id="courses">
+                                            <h2 class="heading-sm">"Course not found"</h2>
+                                            <p class="body-sm">"We couldn't find that course. It may have been unpublished or the link may be incorrect."</p>
+                                            <a class="btn btn-outline btn-sm" href="/courses">"Browse all courses"</a>
+                                        </section>
+                                    }.into_any();
+                                }
                                 let d = &src.catalogue;
                                 let dialog_view = build_dialog_for(
                                     &src,
@@ -14455,11 +14637,11 @@ fn CoursesPage() -> impl IntoView {
                                         </form>
                                         
                                         <div class="chips" id="topicChips" role="group" aria-label="Topics">
-                                            <a class=if effective_language == "all" { "chip active" } else { "chip" } href=courses_href(&q, &level, "all", &sort) aria-pressed=if effective_language == "all" { "true" } else { "false" }>"All Courses"</a>
+                                            <a class=if effective_language == "all" { "chip active" } else { "chip" } href=courses_href(&q, &level, "all", &sort) aria-current=if effective_language == "all" { "page" } else { "false" }>"All Courses"</a>
                                             {languages.iter().map(|lang| {
                                                 let active = *lang == effective_language;
                                                 view! {
-                                                    <a class=if active { "chip active" } else { "chip" } href=courses_href(&q, &level, lang, &sort) aria-pressed=if active { "true" } else { "false" }>{lang.clone()}</a>
+                                                    <a class=if active { "chip active" } else { "chip" } href=courses_href(&q, &level, lang, &sort) aria-current=if active { "page" } else { "false" }>{lang.clone()}</a>
                                                 }
                                             }).collect::<Vec<_>>()}
                                         </div>
@@ -14477,7 +14659,7 @@ fn CoursesPage() -> impl IntoView {
                                         }}
                                     </section>
                                     {dialog_view}
-                                }
+                                }.into_any()
                             })
                         }}
                     </Suspense>
@@ -14496,8 +14678,6 @@ fn CoursesPage() -> impl IntoView {
 fn LandingPage() -> impl IntoView {
     view! {
         <Title text="EduNexa - Upgrade your skills. Unlock your future." />
-        <Stylesheet href="/assets/fonts/inter-var.woff2" />
-        <Stylesheet href="/assets/fonts/geist-mono-var.woff2" />
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/nav.css" />
@@ -14558,11 +14738,11 @@ fn LandingPage() -> impl IntoView {
                         {"Unlock your future."}
                     </h1>
                     <p class="hero-sub">
-                        {"One platform to master programming, compete with talented students and build skills that matter. Designed for Indian college students chasing tech excellence."}
+                        {"One platform to learn programming, compete with talented students and build skills that matter. Designed for Indian college students chasing tech excellence."}
                     </p>
                     <div class="hero-actions">
                         <a class="btn btn-solid btn-lg" href="#tracks">
-                            {"Browse tracks "}
+                            {"Browse courses "}
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M5 12h14" />
                                 <path d="m13 6 6 6-6 6" />
@@ -14591,7 +14771,7 @@ fn LandingPage() -> impl IntoView {
                         <span class="meta-dot" aria-hidden="true">
                         </span>
                         <span>
-                            {"Mentorship"}
+                            {"Progress tracking"}
                         </span>
                     </p>
                     <div class="palette-wrap" aria-hidden="true">
@@ -14604,7 +14784,7 @@ fn LandingPage() -> impl IntoView {
                                     <path d="m16 16 4 4" />
                                 </svg>
                                 <span class="palette-placeholder">
-                                    {"Search courses, contests, mentors…"}
+                                    {"Search courses, competitions…"}
                                 </span>
                                 <span class="keycap">
                                     {"⌘"}
@@ -14627,10 +14807,10 @@ fn LandingPage() -> impl IntoView {
                                     </span>
                                     <span class="palette-copy">
                                         <strong>
-                                            {"Master C Programming"}
+                                            {"Python Programming - Basic"}
                                         </strong>
                                         <small>
-                                            {"Course · Beginner"}
+                                            {"Course · Basic"}
                                         </small>
                                     </span>
                                     <span class="palette-trail">
@@ -14649,10 +14829,10 @@ fn LandingPage() -> impl IntoView {
                                     </span>
                                     <span class="palette-copy">
                                         <strong>
-                                            {"Java & Data Structures"}
+                                            {"Browse all courses"}
                                         </strong>
                                         <small>
-                                            {"Course · Intermediate"}
+                                            {"Catalogue · 1 course"}
                                         </small>
                                     </span>
                                     <span class="palette-trail">
@@ -14671,10 +14851,10 @@ fn LandingPage() -> impl IntoView {
                                     </span>
                                     <span class="palette-copy">
                                         <strong>
-                                            {"Python & Advanced Algorithms"}
+                                            {"More courses coming soon"}
                                         </strong>
                                         <small>
-                                            {"Course · Advanced"}
+                                            {"Catalogue · Growing"}
                                         </small>
                                     </span>
                                     <span class="palette-trail">
@@ -14684,7 +14864,7 @@ fn LandingPage() -> impl IntoView {
                                     </span>
                                 </div>
                                 <p class="palette-label">
-                                    {"Arena"}
+                                    {"Competitions"}
                                 </p>
                                 <div class="palette-row">
                                     <span class="palette-icon">
@@ -14698,14 +14878,14 @@ fn LandingPage() -> impl IntoView {
                                     </span>
                                     <span class="palette-copy">
                                         <strong>
-                                            {"All-India Summer Coding Clash"}
+                                            {"Coding competitions"}
                                         </strong>
                                         <small>
-                                            {"Competition · Arena"}
+                                            {"Competition · Check back soon"}
                                         </small>
                                     </span>
                                     <span class="mono-tag">
-                                        {"Preview"}
+                                        {"Soon"}
                                     </span>
                                 </div>
                             </div>
@@ -14741,10 +14921,10 @@ fn LandingPage() -> impl IntoView {
                     <div class="section-head">
                         <div class="section-head-copy">
                             <h2 id="tracks-title">
-                                {"Master high-demand tech tracks"}
+                                {"Start with Python fundamentals"}
                             </h2>
                             <p>
-                                {"Explore your route through India's most in-demand technology stacks, guided by industry mentors and structured for placement-ready skills."}
+                                {"Start with Python Programming - Basic and build core skills step by step. More courses are coming soon."}
                             </p>
                         </div>
                         <a class="head-link" href="/courses">
@@ -14766,104 +14946,28 @@ fn LandingPage() -> impl IntoView {
                                     </svg>
                                 </span>
                                 <span class="badge">
-                                    {"Beginner"}
+                                    {"Basic"}
                                 </span>
                             </div>
                             <h3>
-                                {"Master C Programming from Scratch"}
+                                {"Python Programming - Basic"}
                             </h3>
                             <p>
-                                {"Build strong fundamentals with pointers, memory management, recursion and hands-on problem solving."}
+                                {"Learn Python syntax, built-in data types, decisions, loops, functions, and collections by writing and improving small programs."}
                             </p>
                             <ul class="track-topics">
                                 <li>
-                                    {"Pointers"}
+                                    {"Syntax"}
                                 </li>
                                 <li>
-                                    {"Memory"}
+                                    {"Loops"}
                                 </li>
                                 <li>
-                                    {"Recursion"}
+                                    {"Collections"}
                                 </li>
                             </ul>
-                            <a class="card-link" href="/courses">
-                                {"Explore track "}
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="M5 12h14" />
-                                    <path d="m13 6 6 6-6 6" />
-                                </svg>
-                            </a>
-                        </article>
-                        <article class="track-card" data-reveal=true data-reveal-delay="1">
-                            <div class="track-top">
-                                <span class="track-icon">
-                                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="m12 3 9 5-9 5-9-5 9-5Z" />
-                                        <path d="m3 12 9 5 9-5" />
-                                        <path d="m3 16 9 5 9-5" />
-                                    </svg>
-                                </span>
-                                <span class="badge">
-                                    {"Intermediate"}
-                                </span>
-                            </div>
-                            <h3>
-                                {"Java & Data Structures Mastery"}
-                            </h3>
-                            <p>
-                                {"Go from object-oriented basics to arrays, trees, graphs and the interview patterns that use them."}
-                            </p>
-                            <ul class="track-topics">
-                                <li>
-                                    {"OOP"}
-                                </li>
-                                <li>
-                                    {"Trees"}
-                                </li>
-                                <li>
-                                    {"Graphs"}
-                                </li>
-                            </ul>
-                            <a class="card-link" href="/courses">
-                                {"Explore track "}
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="M5 12h14" />
-                                    <path d="m13 6 6 6-6 6" />
-                                </svg>
-                            </a>
-                        </article>
-                        <article class="track-card" data-reveal=true data-reveal-delay="2">
-                            <div class="track-top">
-                                <span class="track-icon">
-                                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <rect x="3" y="4" width="18" height="16" rx="2" />
-                                        <path d="m7 9 3 3-3 3" />
-                                        <path d="M13 15h4" />
-                                    </svg>
-                                </span>
-                                <span class="badge">
-                                    {"Advanced"}
-                                </span>
-                            </div>
-                            <h3>
-                                {"Python & Advanced Algorithms"}
-                            </h3>
-                            <p>
-                                {"Work through dynamic programming, graph algorithms and complexity analysis with Python."}
-                            </p>
-                            <ul class="track-topics">
-                                <li>
-                                    {"DP"}
-                                </li>
-                                <li>
-                                    {"Graphs"}
-                                </li>
-                                <li>
-                                    {"Complexity"}
-                                </li>
-                            </ul>
-                            <a class="card-link" href="/courses">
-                                {"Explore track "}
+                            <a class="card-link" href="/courses/python-programming-basic">
+                                {"Explore course "}
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <path d="M5 12h14" />
                                     <path d="m13 6 6 6-6 6" />
@@ -14881,10 +14985,10 @@ fn LandingPage() -> impl IntoView {
                                 {"Think. Code. Triumph."}
                             </h2>
                             <p>
-                                {"Enter the All-India live coding arena. Solve real problems, climb the leaderboard and turn practice into placement-ready proof."}
+                                {"Enter EduNexa coding competitions. Solve real problems, climb the leaderboard and track your practice."}
                             </p>
                             <a class="btn btn-solid" href="/competitions">
-                                {"Open the arena "}
+                                {"View competitions "}
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <path d="M5 12h14" />
                                     <path d="m13 6 6 6-6 6" />
@@ -14900,14 +15004,14 @@ fn LandingPage() -> impl IntoView {
                                 </span>
                                 <div class="arena-item-copy">
                                     <strong>
-                                        {"Live contests"}
+                                        {"Scheduled contests"}
                                     </strong>
                                     <p>
-                                        {"Compete in real time against students across India."}
+                                        {"Compete against students across India when a contest is live."}
                                     </p>
                                 </div>
                                 <span class="mono-tag">
-                                    {"Arena"}
+                                    {"Live"}
                                 </span>
                             </div>
                             <div class="arena-item">
@@ -14941,14 +15045,14 @@ fn LandingPage() -> impl IntoView {
                                 </span>
                                 <div class="arena-item-copy">
                                     <strong>
-                                        {"Placement challenges"}
+                                        {"Practice challenges"}
                                     </strong>
                                     <p>
-                                        {"Practice the patterns that interviews actually test."}
+                                        {"Solve coding problems and sharpen what you learn."}
                                     </p>
                                 </div>
                                 <span class="mono-tag">
-                                    {"Open"}
+                                    {"Soon"}
                                 </span>
                             </div>
                         </div>
@@ -14984,7 +15088,7 @@ fn LandingPage() -> impl IntoView {
                         {"About EduNexa"}
                     </h2>
                     <p>
-                        {"EduNexa is a student ecosystem for Indian college students: structured programming tracks, an all-India coding arena and mentorship in one place."}
+                        {"EduNexa is a learning platform for Indian college students: structured programming courses, coding competitions and progress tracking in one place."}
                     </p>
                 </section>
                 <div class="foot-top">
@@ -15053,7 +15157,7 @@ fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize)>) -
                     <a
                         class=if tab == *f { "seg-tab active" } else { "seg-tab" }
                         href=href
-                        aria-pressed=if tab == *f { "true" } else { "false" }
+                        aria-current=if tab == *f { "page" } else { "false" }
                     >
                         {label.clone()}
                     </a>
@@ -15095,10 +15199,11 @@ fn CompetitionsPage() -> impl IntoView {
         <script src="/assets/competitions-countdown.js" defer=true></script>
         <script src="/assets/competitions-tabs.js" defer=true></script>
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="competitions" />
             <div class="main">
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/competitions" search_value=q.clone() />
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <Suspense fallback=move || view! {
                         {comp_tabs(&tab_fb, &q_fb, None)}
                         <p class="empty-state" id="compLoading" role="status">"Loading competitions..."</p>
@@ -15110,10 +15215,13 @@ fn CompetitionsPage() -> impl IntoView {
                                 <h2>"Leaderboard"</h2>
                                 <span class="caption" id="leaderboardStatus">"Loading leaderboard..."</span>
                             </div>
-                            <table class="board-table">
-                                <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
-                                <tbody id="leaderboardBody"></tbody>
-                            </table>
+                            <div class="board-scroll">
+                                <table class="board-table">
+<caption class="sr-only">"Leaderboard"</caption>
+                                    <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
+                                    <tbody id="leaderboardBody"></tbody>
+                                </table>
+                            </div>
                             <p class="caption board-note" id="leaderboardNote"></p>
                         </section>
                     }>
@@ -15133,10 +15241,13 @@ fn CompetitionsPage() -> impl IntoView {
                                                 <h2>"Leaderboard"</h2>
                                                 <span class="caption" id="leaderboardStatus">"Leaderboard unavailable"</span>
                                             </div>
-                                            <table class="board-table">
-                                                <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
-                                                <tbody id="leaderboardBody"></tbody>
-                                            </table>
+                                            <div class="board-scroll">
+                                                <table class="board-table">
+<caption class="sr-only">"Leaderboard"</caption>
+                                                    <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
+                                                    <tbody id="leaderboardBody"></tbody>
+                                                </table>
+                                            </div>
                                             <p class="caption board-note" id="leaderboardNote">"Could not load leaderboard data."</p>
                                         </section>
                                     }.into_any(),
@@ -15235,20 +15346,23 @@ fn CompetitionsPage() -> impl IntoView {
                                                     <h2>"Leaderboard"</h2>
                                                     <span class="caption" id="leaderboardStatus">"Current competition standings"</span>
                                                 </div>
-                                                <table class="board-table">
-                                                    <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
-                                                    <tbody id="leaderboardBody">
-                                                        {board.iter().map(|row| {
-                                                            view! {
-                                                                <tr class=if row.is_you { Some("me") } else { None }>
-                                                                    <td>{row.rank.to_string()}</td>
-                                                                    <td>{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</td>
-                                                                    <td>{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</td>
-                                                                </tr>
-                                                            }.into_any()
-                                                        }).collect::<Vec<_>>()}
-                                                    </tbody>
-                                                </table>
+                                                <div class="board-scroll">
+                                                    <table class="board-table">
+<caption class="sr-only">"Leaderboard"</caption>
+                                                        <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
+                                                        <tbody id="leaderboardBody">
+                                                            {board.iter().map(|row| {
+                                                                view! {
+                                                                    <tr class=if row.is_you { Some("me") } else { None }>
+                                                                        <td>{row.rank.to_string()}</td>
+                                                                        <td>{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</td>
+                                                                        <td>{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</td>
+                                                                    </tr>
+                                                                }.into_any()
+                                                            }).collect::<Vec<_>>()}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
                                                 <p class="caption board-note" id="leaderboardNote">
                                                     {match own {
                                                         Some(row) => format!("Your rank: #{} · {} points", row.rank, indian_grouped(row.total_points.round() as i64)),
@@ -15514,10 +15628,11 @@ fn ExamPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-competitions.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="competitions" />
             <div class="main">
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/search" search_value=String::new() />
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
                     <Suspense fallback=|| view! { <p class="body-sm">"Loading exam questions…"</p> }>
                         {move || {
@@ -15609,10 +15724,11 @@ fn ResultPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-competitions.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="competitions" />
             <div class="main">
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/search" search_value=String::new() />
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
                     <Suspense fallback=|| view! { <p class="body-sm">"Loading result…"</p> }>
                         {move || {
@@ -15678,10 +15794,11 @@ fn ProfilePage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-profile.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="profile" />
             <div class="main">
                 <Topbar title="Profile" subtitle="Manage your student profile " search_action="/search" search_value=String::new() />
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <Suspense fallback=|| view! { <section class="profile-head card-lite">
                         <span class="avatar avatar-xl" id="profileAvatar" aria-hidden="true">
                             {"S"}
@@ -15966,13 +16083,14 @@ fn SettingsPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-settings.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <Sidebar active="settings" />
             <div class="main">
                 <Topbar title="Settings" subtitle="Manage your account and preferences " search_action="/search" search_value=String::new() />
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <div class="settings-layout">
                         <nav class="settings-nav" aria-label="Settings sections">
-                            <a class="settings-nav-link active" href="#settings-account">
+                            <a class="settings-nav-link" aria-current="page" href="#settings-account">
                                 {"Account"}
                             </a>
                             <a class="settings-nav-link" href="#settings-notifications">
@@ -16211,8 +16329,6 @@ fn SettingsPage() -> impl IntoView {
 fn NotFoundPage() -> impl IntoView {
     view! {
         <Title text="Page not found - EduNexa" />
-        <Stylesheet href="/assets/fonts/inter-var.woff2" />
-        <Stylesheet href="/assets/fonts/geist-mono-var.woff2" />
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/app-shell.css" />
@@ -16245,8 +16361,6 @@ fn NotFoundPage() -> impl IntoView {
 fn TermsPage() -> impl IntoView {
     view! {
         <Title text="Terms and Conditions - EduNexa" />
-        <Stylesheet href="/assets/fonts/inter-var.woff2" />
-        <Stylesheet href="/assets/fonts/geist-mono-var.woff2" />
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/app-shell.css" />
@@ -16286,8 +16400,6 @@ fn TermsPage() -> impl IntoView {
 fn PrivacyPage() -> impl IntoView {
     view! {
         <Title text="Privacy Policy - EduNexa" />
-        <Stylesheet href="/assets/fonts/inter-var.woff2" />
-        <Stylesheet href="/assets/fonts/geist-mono-var.woff2" />
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/app-shell.css" />
@@ -16340,8 +16452,6 @@ fn LoginPage() -> impl IntoView {
     let toast_show = err_auth.is_some() || reset_sent;
     view! {
         <Title text="Sign in - EduNexa" />
-        <Stylesheet href="/assets/fonts/inter-var.woff2" />
-        <Stylesheet href="/assets/fonts/geist-mono-var.woff2" />
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/auth.css" />
@@ -16505,8 +16615,6 @@ fn RegisterPage() -> impl IntoView {
     let toast_show = err_auth.is_some() || check_email;
     view! {
         <Title text="Register - EduNexa" />
-        <Stylesheet href="/assets/fonts/inter-var.woff2" />
-        <Stylesheet href="/assets/fonts/geist-mono-var.woff2" />
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/auth.css" />
@@ -16758,6 +16866,7 @@ fn AdminCompetitionsPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-admin.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
                 <div class="side-brand">
                     <a href="/dashboard" aria-label="EduNexa dashboard">
@@ -16786,7 +16895,7 @@ fn AdminCompetitionsPage() -> impl IntoView {
                         <p class="body-sm page-sub">"Set the dates, points and optional prize in rupees, and upload the card image."</p>
                     </div>
                 </header>
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <Suspense fallback=|| view! {
                         <p class="empty-state" role="status">"Verifying administrator access..."</p>
                     }>
@@ -16898,6 +17007,7 @@ fn AdminCoursesPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-admin.css" />
         <div class="dash-layout">
+            <a class="skip-link" href="#main-content">"Skip to content"</a>
             <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
                 <div class="side-brand">
                     <a href="/dashboard" aria-label="EduNexa dashboard">
@@ -16941,7 +17051,7 @@ fn AdminCoursesPage() -> impl IntoView {
                         </details>
                     </div>
                 </header>
-                <main class="content">
+                <main class="content" id="main-content" tabindex="-1">
                     <section class="panel admin-panel" aria-labelledby="adminCoursesTitle">
                         <div class="panel-head admin-panel-head">
                             <div>

@@ -27,7 +27,9 @@
 }
 
 .settings-nav-link {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   padding: var(--space-8) var(--space-10);
   border-radius: var(--radius-6);
   color: var(--color-ash);

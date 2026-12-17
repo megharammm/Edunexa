@@ -199,6 +199,8 @@ body {
   place-items: center;
   width: 28px;
   height: 28px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border-radius: var(--radius-circle);
   background-color: transparent;

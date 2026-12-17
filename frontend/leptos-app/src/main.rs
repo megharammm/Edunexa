@@ -1122,6 +1122,43 @@ async fn main() {
     const SUPABASE_URL: &str = "https://yloagrmcpgpaxeohinzh.supabase.co";
     const SUPABASE_PUBLISHABLE_KEY: &str = "sb_publishable_si6qPzCE5_q8wZ-W1EaxsA_S9lhBCJX";
 
+    if let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        if let Ok(resp) = client
+            .get(format!("{SUPABASE_URL}/auth/v1/.well-known/jwks.json"))
+            .send()
+            .await
+        {
+            if let Ok(text) = resp.text().await {
+                edunexa::app::auth_set_jwks(&text);
+            }
+        }
+    }
+
+    fn same_origin_post(headers: &axum::http::HeaderMap) -> bool {
+        let host = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let source = headers
+            .get(axum::http::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .or_else(|| headers.get(axum::http::header::REFERER).and_then(|v| v.to_str().ok()));
+        let Some(src) = source else { return true; };
+        let authority = src
+            .split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        !authority.is_empty() && authority == host
+    }
+
     fn percent_decode(input: &str) -> String {
         let bytes = input.as_bytes();
         let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -1154,62 +1191,14 @@ async fn main() {
         out
     }
 
-    fn session_json_from_cookie(header: &str) -> Option<(String, String)> {
-        let mut single: Option<(String, String)> = None;
-        let mut chunks: Vec<(usize, String)> = Vec::new();
-        let mut base_name = String::new();
-        for part in header.split(';') {
-            let part = part.trim();
-            let Some(eq) = part.find('=') else { continue; };
-            let name = &part[..eq];
-            let value = &part[eq + 1..];
-            if name.ends_with("-auth-token") {
-                single = Some((name.to_string(), value.to_string()));
-            } else if let Some(dot) = name.rfind("-auth-token.") {
-                if let Ok(idx) = name[dot + 12..].parse::<usize>() {
-                    base_name = name[..dot + 11].to_string();
-                    chunks.push((idx, value.to_string()));
-                }
-            }
-        }
-        if let Some((name, raw)) = single {
-            return Some((name, percent_decode(&raw)));
-        }
-        if chunks.is_empty() {
-            return None;
-        }
-        chunks.sort_by_key(|(idx, _)| *idx);
-        if chunks[0].0 != 0 {
-            return None;
-        }
-        let joined = chunks.iter().map(|(_, v)| v.as_str()).collect::<String>();
-        Some((base_name, percent_decode(&joined)))
-    }
-
     fn session_from_headers(
         headers: &axum::http::HeaderMap,
     ) -> Option<(String, String, String)> {
-        use base64::Engine;
         let cookie_header = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
-        let (cookie_name, raw) = session_json_from_cookie(cookie_header)?;
+        let (cookie_name, raw) = edunexa::app::session_json_from_cookie(cookie_header)?;
         let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
         let token = session.get("access_token")?.as_str()?.to_string();
-        let segments: Vec<&str> = token.split('.').collect();
-        if segments.len() != 3 {
-            return None;
-        }
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(segments[1])
-            .ok()?;
-        let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
-        let exp = claims.get("exp")?.as_i64()?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_secs() as i64;
-        if exp <= now {
-            return None;
-        }
+        let claims = edunexa::app::verify_access_token(&token)?;
         let sub = claims.get("sub")?.as_str()?.to_string();
         Some((token, sub, cookie_name))
     }
@@ -3219,6 +3208,12 @@ async fn main() {
                 .into_response();
         }
         if req.method() == axum::http::Method::POST {
+            if !same_origin_post(req.headers()) {
+                return json_response(
+                    axum::http::StatusCode::FORBIDDEN,
+                    &serde_json::json!({"ok": false, "error": "Cross-site request blocked"}),
+                );
+            }
             match segments.as_slice() {
                 ["login"] => {
                     return login_handler(req).await;
