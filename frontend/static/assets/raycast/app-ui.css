@@ -438,7 +438,7 @@
   bottom: 24px;
   left: 50%;
   z-index: 80;
-  max-width: min(90vw, 420px);
+  max-width: min(calc(90vw / var(--site-zoom, 1)), 420px);
   margin: 0;
   padding: 10px var(--space-16);
   border: 1px solid var(--line);

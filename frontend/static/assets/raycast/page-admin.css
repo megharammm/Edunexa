@@ -204,9 +204,9 @@
 }
 
 .admin-dialog {
-  width: min(94vw, 980px);
+  width: min(calc(94vw / var(--site-zoom, 1)), 980px);
   max-width: 980px;
-  max-height: 90vh;
+  max-height: calc(90vh / var(--site-zoom, 1));
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -225,7 +225,7 @@
 .admin-dialog-inner {
   display: grid;
   gap: var(--space-12);
-  max-height: 90vh;
+  max-height: calc(90vh / var(--site-zoom, 1));
   padding: var(--space-20);
   overflow: auto;
 }
