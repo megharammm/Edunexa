@@ -91,10 +91,12 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
   position: fixed;
   z-index: 60;
   inset: 0;
-  width: 100vw;
+  /* 100% of the fixed containing block, not 100vw/100vh: under the root
+     zoom (base.css) viewport units render at 69% and leave the dialog
+     covering only part of the screen. */
+  width: 100%;
   max-width: none;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
   max-height: none;
   margin: 0;
   padding: 0;
@@ -1297,7 +1299,7 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
     position: absolute;
     z-index: 4;
     inset: 0 auto 0 0;
-    width: min(86vw, 340px);
+    width: min(calc(86vw / var(--site-zoom, 1)), 340px);
     border-right: 1px solid var(--line);
     background: var(--color-ink);
     box-shadow: 20px 0 48px rgba(0, 0, 0, .35);

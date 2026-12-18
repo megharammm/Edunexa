@@ -500,9 +500,9 @@
 dialog,
 .course-dialog,
 .competition-dialog {
-  width: min(92vw, 720px);
+  width: min(calc(92vw / var(--site-zoom, 1)), 720px);
   max-width: 720px;
-  max-height: min(86vh, 820px);
+  max-height: min(calc(86vh / var(--site-zoom, 1)), 820px);
   margin: auto;
   padding: 0;
   overflow: hidden;
@@ -523,7 +523,7 @@ dialog::backdrop {
 .competition-dialog-inner {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  max-height: min(86vh, 820px);
+  max-height: min(calc(86vh / var(--site-zoom, 1)), 820px);
 }
 
 .course-dialog-head {
@@ -551,8 +551,8 @@ dialog::backdrop {
 
 @media (max-width: 420px) {
   dialog {
-    width: calc(100vw - 24px);
-    max-height: calc(100dvh - 48px);
+    width: calc(100vw / var(--site-zoom, 1) - 24px);
+    max-height: calc(100dvh / var(--site-zoom, 1) - 48px);
   }
 
   .course-dialog-head {

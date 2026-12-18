@@ -71,6 +71,8 @@ main {
 
 /* Document */
 html {
+  /* Mirrors the root zoom below so viewport-unit sizing can divide by it. */
+  --site-zoom: 1;
   color-scheme: dark;
   scroll-behavior: smooth;
   scroll-padding-top: 96px;
@@ -80,8 +82,18 @@ html {
   scrollbar-color: var(--color-slate) var(--color-void-black);
 }
 
+/* Default site size: 69%. CSS zoom does not change media queries and scales
+   viewport units too, so rules that must keep spanning the real window divide
+   by --site-zoom. Browsers without zoom keep --site-zoom: 1. */
+@supports (zoom: 0.69) {
+  html {
+    zoom: 0.69;
+    --site-zoom: 0.69;
+  }
+}
+
 body {
-  min-height: 100vh;
+  min-height: calc(100vh / var(--site-zoom));
   background-color: var(--color-void-black);
   color: var(--color-pure-white);
   font-family: var(--font-inter);

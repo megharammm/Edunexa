@@ -1,6 +1,11 @@
 /* EduNexa Raycast auth - login and register.
    Tokens and shared resets come from tokens.css and base.css. */
 
+/* The hidden attribute must always win over component display rules. */
+[hidden] {
+  display: none !important;
+}
+
 /* ---------- Page canvas ---------- */
 
 body {
@@ -17,8 +22,8 @@ body {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  min-height: 100vh;
-  min-height: 100dvh;
+  min-height: calc(100vh / var(--site-zoom));
+  min-height: calc(100dvh / var(--site-zoom));
   padding: var(--space-24);
 }
 
