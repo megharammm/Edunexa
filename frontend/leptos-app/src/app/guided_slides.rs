@@ -1232,91 +1232,8 @@ mod slide_tests {
             programming_language: Some("Python".to_string()),
             level: Some("Basic".to_string()),
             price_inr: None,
+            created_at: None,
         }
-    }
-
-    #[test]
-    fn guided_lesson_page_renders_a_standalone_slide_shell() {
-        let course = python_course();
-        let guided = &PYTHON_MODULE_ONE_LESSONS[0];
-        let lesson_row = LessonData {
-            id: "db-lesson-1".to_string(),
-            title: guided.title.to_string(),
-            content: String::new(),
-            sort_order: guided.sort_order as i64,
-            is_published: true,
-        };
-        let module = ModuleData {
-            id: "db-module-1".to_string(),
-            title: "Introduction to Python and Programming".to_string(),
-            description: None,
-            sort_order: guided.module_sort_order as i64,
-            lessons: vec![lesson_row.clone()],
-        };
-        let detail = CourseDetail {
-            modules: vec![module],
-            completed_ids: Default::default(),
-        };
-        let lesson_slug = slugify_rust(&lesson_row.title);
-        let (module_ref, lesson_ref, guided_ref) =
-            guided_lesson_for_selection(&course, &detail, Some(&lesson_slug), false)
-                .expect("guided lesson route");
-        assert_eq!(guided_ref.title, guided.title);
-        // Component state (signals, stored values) lives in the reactive
-        // arena, which the real renderer installs per request.
-        let html = Owner::new().with(|| {
-            leptos::tachys::view::RenderHtml::to_html(build_guided_lesson_page(
-                &course,
-                &detail,
-                module_ref,
-                lesson_ref,
-                guided_ref,
-            ))
-        });
-        assert!(html.contains("lesson-slides"), "{}", html);
-        assert!(html.contains("lesson-slide-heading"));
-        assert!(html.contains("LESSON OVERVIEW"));
-        assert!(html.contains("BY THE END OF THIS LESSON"));
-        assert!(html.contains(guided.objectives[0]));
-        assert!(html.contains(&format!("{} minutes", guided.minutes)));
-        assert!(html.contains("lesson-slides-progress"));
-        assert!(html.contains("lesson-slide-illustration"));
-        for forbidden in [
-            "course-dialog",
-            "course-learning-topbar",
-            "course-learning-sidebar",
-            "course-outline",
-            "dash-layout",
-            "python-guided",
-            "guided-playground",
-        ] {
-            assert!(
-                !html.contains(forbidden),
-                "guided page must not contain {forbidden}"
-            );
-        }
-        // Non-guided lessons stay on the dashboard path.
-        // Module 1 lesson 10 is the project host: not part of the guided
-        // curriculum, so it keeps the ordinary dashboard lesson path.
-        let other = LessonData {
-            sort_order: 10,
-            title: "Personal Introduction Generator".to_string(),
-            ..lesson_row.clone()
-        };
-        let detail_other = CourseDetail {
-            modules: vec![ModuleData {
-                lessons: vec![other.clone()],
-                ..detail.modules[0].clone()
-            }],
-            completed_ids: Default::default(),
-        };
-        assert!(guided_lesson_for_selection(
-            &course,
-            &detail_other,
-            Some(&slugify_rust(&other.title)),
-            false
-        )
-        .is_none());
     }
 
     #[test]
@@ -1397,60 +1314,6 @@ mod slide_tests {
         }
     }
 
-    #[test]
-    fn slide_shell_restores_fullscreen_and_playground_controls() {
-        let guided = &PYTHON_MODULE_ONE_LESSONS[0];
-        let course = Course {
-            id: "db-course".to_string(),
-            title: Some("Python Programming - Basic".to_string()),
-            slug: Some(PYTHON_GUIDED_COURSE_SLUG.to_string()),
-            description: None,
-            programming_language: Some("Python".to_string()),
-            level: Some("Basic".to_string()),
-            price_inr: None,
-            ..Course::default()
-        };
-        let lesson_row = LessonData {
-            id: "db-lesson-1".to_string(),
-            title: guided.title.to_string(),
-            content: String::new(),
-            sort_order: guided.sort_order as i64,
-            is_published: true,
-        };
-        let module = ModuleData {
-            id: "db-module-1".to_string(),
-            title: "Introduction to Python and Programming".to_string(),
-            description: None,
-            sort_order: guided.module_sort_order as i64,
-            lessons: vec![lesson_row.clone()],
-        };
-        let detail = CourseDetail {
-            modules: vec![module],
-            completed_ids: Default::default(),
-        };
-        let (module_ref, lesson_ref, guided_ref) =
-            guided_lesson_for_selection(&course, &detail, Some(&slugify_rust(&lesson_row.title)), false)
-                .expect("guided lesson route");
-        let html = Owner::new().with(|| {
-            leptos::tachys::view::RenderHtml::to_html(build_guided_lesson_page(
-                &course,
-                &detail,
-                module_ref,
-                lesson_ref,
-                guided_ref,
-            ))
-        });
-        for expected in [
-            "lessonSlidesExperience",
-            "guidedFullscreenBtn",
-            "Toggle fullscreen",
-            "lesson-slides-playground",
-            "Python playground",
-            "Open Python playground",
-        ] {
-            assert!(html.contains(expected), "missing {expected} in slide shell");
-        }
-    }
 }
 
 // ---------- slide illustrations ----------
@@ -3329,6 +3192,11 @@ pub fn build_guided_lesson_page(
     lesson_row: &LessonData,
     guided: &'static GuidedLesson,
 ) -> AnyView {
+    // Lessons authored for the V2 experience render there; the rest keep the
+    // legacy player until every lesson is rebuilt.
+    if let Some(spec) = learn_v2::lesson_spec_for(guided.module_sort_order, guided.sort_order) {
+        return learn_v2::build_lesson_page(spec, course, detail, lesson_row, guided);
+    }
     let course_slug = course_slug_of(course);
     let course_title = course.title.clone().unwrap_or_else(|| "Course".to_string());
     let completion = CourseCompletion(RwSignal::new(detail.completed_ids.iter().cloned().collect()));

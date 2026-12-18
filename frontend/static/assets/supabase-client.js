@@ -1,9 +1,42 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 
-const SUPABASE_URL = "https://yloagrmcpgpaxeohinzh.supabase.co";
+const PRODUCTION_SUPABASE_URL = "https://yloagrmcpgpaxeohinzh.supabase.co";
+const PRODUCTION_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_si6qPzCE5_q8wZ-W1EaxsA_S9lhBCJX";
+const STAGING_SUPABASE_URL = "https://xdamlrvffgywbxwhacsv.supabase.co";
 
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_si6qPzCE5_q8wZ-W1EaxsA_S9lhBCJX";
+// SSR injects the verified runtime project before hydration. Legacy static
+// pages without that object keep the production defaults. Staging never falls
+// back to production: mismatched or secret keys are refused.
+function resolveSupabaseConfig() {
+  const runtime = typeof window !== "undefined" ? window.__EDUNEXA_RUNTIME_CONFIG__ : null;
+  if (!runtime) {
+    return {
+      url: PRODUCTION_SUPABASE_URL,
+      key: PRODUCTION_SUPABASE_PUBLISHABLE_KEY,
+    };
+  }
+  const environment = String(runtime.environment || "");
+  const url = String(runtime.supabaseUrl || "").replace(/\/+$/, "");
+  const key = String(runtime.supabasePublishableKey || "");
+  if (!url || !key || !key.startsWith("sb_publishable_")) {
+    throw new Error("EduNexa runtime configuration is missing or invalid.");
+  }
+  if (environment === "staging") {
+    if (url !== STAGING_SUPABASE_URL || key === PRODUCTION_SUPABASE_PUBLISHABLE_KEY) {
+      throw new Error("Refusing non-staging Supabase configuration in staging mode.");
+    }
+  } else if (environment === "production") {
+    if (url !== PRODUCTION_SUPABASE_URL || key !== PRODUCTION_SUPABASE_PUBLISHABLE_KEY) {
+      throw new Error("Unexpected production Supabase configuration.");
+    }
+  } else {
+    throw new Error("Unknown EduNexa runtime environment.");
+  }
+  return { url, key };
+}
+
+const { url: SUPABASE_URL, key: SUPABASE_PUBLISHABLE_KEY } = resolveSupabaseConfig();
 
 function fetchWithTimeout(input, init = {}) {
   const method = String(

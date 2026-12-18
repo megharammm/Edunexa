@@ -937,17 +937,14 @@ mod guided_lesson {
 
         #[test]
         fn logout_clears_every_chunked_auth_cookie() {
-            let header = "theme=dark; sb-yloagrmcpgpaxeohinzh-auth-token.0=abc; sb-yloagrmcpgpaxeohinzh-auth-token.1=def; sb-yloagrmcpgpaxeohinzh-auth-loggedout=1";
+            let header = "theme=dark; sb-x-auth-token.0=abc; sb-x-auth-token.1=def; sb-x-auth-loggedout=1";
             let names = crate::auth_cookie_names(header);
             assert_eq!(
                 names,
-                vec![
-                    "sb-yloagrmcpgpaxeohinzh-auth-token.0".to_string(),
-                    "sb-yloagrmcpgpaxeohinzh-auth-token.1".to_string(),
-                ]
+                vec!["sb-x-auth-token.0".to_string(), "sb-x-auth-token.1".to_string()]
             );
-            let single = crate::auth_cookie_names("sb-yloagrmcpgpaxeohinzh-auth-token=xyz");
-            assert_eq!(single, vec!["sb-yloagrmcpgpaxeohinzh-auth-token".to_string()]);
+            let single = crate::auth_cookie_names("sb-x-auth-token=xyz");
+            assert_eq!(single, vec!["sb-x-auth-token".to_string()]);
             assert!(crate::auth_cookie_names("theme=dark").is_empty());
         }
 
@@ -1109,6 +1106,18 @@ async fn main() {
     use leptos_axum::{generate_route_list, LeptosRoutes};
     use edunexa::app::*;
 
+    fn supabase_url() -> &'static str {
+        edunexa::runtime_config::supabase_url()
+    }
+
+    fn supabase_key() -> &'static str {
+        edunexa::runtime_config::supabase_publishable_key()
+    }
+
+    fn auth_cookie_base() -> String {
+        edunexa::runtime_config::auth_cookie_base()
+    }
+
     fn is_slug(segment: &str) -> bool {
         !segment.is_empty()
             && segment.split('-').all(|part| {
@@ -1118,9 +1127,6 @@ async fn main() {
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             })
     }
-
-    const SUPABASE_URL: &str = "https://yloagrmcpgpaxeohinzh.supabase.co";
-    const SUPABASE_PUBLISHABLE_KEY: &str = "sb_publishable_si6qPzCE5_q8wZ-W1EaxsA_S9lhBCJX";
 
     fn percent_decode(input: &str) -> String {
         let bytes = input.as_bytes();
@@ -1228,19 +1234,19 @@ async fn main() {
         let logout_form = parse_form(&String::from_utf8_lossy(&body_bytes));
         let scope_global = logout_form.get("scope").map(|v| v == "global").unwrap_or(false);
         let mut clear_cookies = auth_cookie_names(&cookie_header);
-        clear_cookies.push("sb-yloagrmcpgpaxeohinzh-auth-token".to_string());
+        clear_cookies.push(auth_cookie_base());
         if let Some((token, _sub, cookie_name)) = session_from_headers(&headers_clone) {
             if !clear_cookies.contains(&cookie_name) {
                 clear_cookies.push(cookie_name);
             }
             let logout_url = if scope_global {
-                format!("{SUPABASE_URL}/auth/v1/logout?scope=global")
+                format!("{}/auth/v1/logout?scope=global", supabase_url())
             } else {
-                format!("{SUPABASE_URL}/auth/v1/logout")
+                format!("{}/auth/v1/logout", supabase_url())
             };
             let _ = reqwest::Client::new()
                 .post(&logout_url)
-                .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                .header("apikey", supabase_key())
                 .bearer_auth(token)
                 .send()
                 .await;
@@ -1260,7 +1266,10 @@ async fn main() {
         }
         response.headers_mut().append(
             axum::http::header::SET_COOKIE,
-            "sb-yloagrmcpgpaxeohinzh-auth-loggedout=1; path=/; max-age=1800; SameSite=Lax"
+            format!(
+                "{}-loggedout=1; path=/; max-age=1800; SameSite=Lax",
+                auth_cookie_base()
+            )
                 .parse()
                 .expect("valid marker cookie"),
         );
@@ -1285,8 +1294,8 @@ async fn main() {
             return redirect("/courses");
         };
         let _ = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/rest/v1/enrollments"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/rest/v1/enrollments", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .header("Prefer", "return=minimal")
             .json(&serde_json::json!({ "student_id": sub, "course_id": course_id }))
@@ -1322,8 +1331,8 @@ async fn main() {
 
     async fn sb_get_value(token: &str, path: &str) -> Option<serde_json::Value> {
         reqwest::Client::new()
-            .get(format!("{SUPABASE_URL}{path}"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .get(format!("{}{path}", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .send()
             .await
@@ -1437,9 +1446,10 @@ async fn main() {
             || form.get("format").map(|v| v == "json").unwrap_or(false);
         let saved = reqwest::Client::new()
             .post(format!(
-                "{SUPABASE_URL}/rest/v1/lesson_progress?on_conflict=student_id,lesson_id"
+                "{}/rest/v1/lesson_progress?on_conflict=student_id,lesson_id",
+                supabase_url()
             ))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .header("Prefer", "resolution=merge-duplicates,return=minimal")
             .json(&serde_json::json!({
@@ -1507,7 +1517,7 @@ async fn main() {
             }
         };
         let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        if !matches!(kind, "guided" | "project") {
+        if !matches!(kind, "guided" | "project" | "v2") {
             return json_response(
                 axum::http::StatusCode::BAD_REQUEST,
                 &serde_json::json!({ "ok": false, "error": "Unknown learning state kind." }),
@@ -1517,11 +1527,12 @@ async fn main() {
         let client = reqwest::Client::new();
         if action == "load" {
             let url = format!(
-                "{SUPABASE_URL}/rest/v1/learning_state?select=state&student_id=eq.{sub}&lesson_id=eq.{lesson_id}&kind=eq.{kind}"
+                "{}/rest/v1/learning_state?select=state&student_id=eq.{sub}&lesson_id=eq.{lesson_id}&kind=eq.{kind}",
+                supabase_url()
             );
             let result = client
                 .get(url)
-                .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                .header("apikey", supabase_key())
                 .bearer_auth(&token)
                 .send()
                 .await;
@@ -1539,10 +1550,22 @@ async fn main() {
                         &serde_json::json!({ "ok": true, "state": state }),
                     )
                 }
-                _ => json_response(
-                    axum::http::StatusCode::BAD_GATEWAY,
-                    &serde_json::json!({ "ok": false, "error": "Could not load saved progress." }),
-                ),
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    eprintln!("learning-state load failed: upstream {status}: {body}");
+                    json_response(
+                        axum::http::StatusCode::BAD_GATEWAY,
+                        &serde_json::json!({ "ok": false, "error": "Could not load saved progress." }),
+                    )
+                }
+                Err(error) => {
+                    eprintln!("learning-state load failed: {error}");
+                    json_response(
+                        axum::http::StatusCode::BAD_GATEWAY,
+                        &serde_json::json!({ "ok": false, "error": "Could not load saved progress." }),
+                    )
+                }
             };
         }
         if action != "save" {
@@ -1569,9 +1592,10 @@ async fn main() {
         }
         let result = client
             .post(format!(
-                "{SUPABASE_URL}/rest/v1/learning_state?on_conflict=student_id,lesson_id,kind"
+                "{}/rest/v1/learning_state?on_conflict=student_id,lesson_id,kind",
+                supabase_url()
             ))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .header("apikey", supabase_key())
             .bearer_auth(&token)
             .header("Prefer", "resolution=merge-duplicates,return=minimal")
             .json(&serde_json::json!({
@@ -1588,10 +1612,22 @@ async fn main() {
                 axum::http::StatusCode::OK,
                 &serde_json::json!({ "ok": true }),
             ),
-            _ => json_response(
-                axum::http::StatusCode::BAD_GATEWAY,
-                &serde_json::json!({ "ok": false, "error": "Could not save progress." }),
-            ),
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                eprintln!("learning-state save failed: upstream {status}: {body}");
+                json_response(
+                    axum::http::StatusCode::BAD_GATEWAY,
+                    &serde_json::json!({ "ok": false, "error": "Could not save progress." }),
+                )
+            }
+            Err(error) => {
+                eprintln!("learning-state save failed: {error}");
+                json_response(
+                    axum::http::StatusCode::BAD_GATEWAY,
+                    &serde_json::json!({ "ok": false, "error": "Could not save progress." }),
+                )
+            }
         }
     }
 
@@ -1835,7 +1871,7 @@ async fn main() {
 
     fn append_session_cookies(headers: &mut axum::http::HeaderMap, session_json: &str) {
         let encoded = percent_encode(session_json);
-        let base = "sb-yloagrmcpgpaxeohinzh-auth-token";
+        let base = auth_cookie_base();
         let mut append = |name: &str, value: &str| {
             let cookie = format!("{name}={value}; path=/; max-age=2592000; SameSite=Lax");
             if let Ok(v) = cookie.parse() {
@@ -1843,7 +1879,7 @@ async fn main() {
             }
         };
         if encoded.len() <= 3000 {
-            append(base, &encoded);
+            append(&base, &encoded);
         } else {
             let mut idx = 0;
             let mut rest = encoded.as_str();
@@ -2054,8 +2090,8 @@ async fn main() {
             return json_response(axum::http::StatusCode::UNAUTHORIZED, &unauthorized_body);
         };
         let verified = reqwest::Client::new()
-            .get(format!("{SUPABASE_URL}/auth/v1/user"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .get(format!("{}/auth/v1/user", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(&token)
             .send()
             .await;
@@ -2091,8 +2127,8 @@ async fn main() {
                 return redirect_to("/login?mode=recovery&err_pw=1");
             };
             let result = reqwest::Client::new()
-                .put(format!("{SUPABASE_URL}/auth/v1/user"))
-                .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                .put(format!("{}/auth/v1/user", supabase_url()))
+                .header("apikey", supabase_key())
                 .bearer_auth(token)
                 .json(&serde_json::json!({ "password": password }))
                 .send()
@@ -2125,8 +2161,8 @@ async fn main() {
             ));
         }
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=password"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/token?grant_type=password", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({ "email": email, "password": password }))
             .send()
             .await;
@@ -2189,8 +2225,8 @@ async fn main() {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("127.0.0.1:3000");
         let _ = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/recover"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/recover", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({
                 "email": email,
                 "redirect_to": format!("http://{host}/login?mode=recovery")
@@ -2246,8 +2282,8 @@ async fn main() {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("127.0.0.1:3000");
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/signup"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/signup", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({
                 "email": email,
                 "password": password,
@@ -2302,8 +2338,8 @@ async fn main() {
         body: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let resp = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/rest/v1/rpc/{name}"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/rest/v1/rpc/{name}", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .json(&body)
             .send()
@@ -2388,8 +2424,8 @@ async fn main() {
             return redirect_to(&format!("/profile?{}&{}", errs.join("&"), preserved));
         }
         let result = reqwest::Client::new()
-            .patch(format!("{SUPABASE_URL}/rest/v1/student_profiles?id=eq.{sub}"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .patch(format!("{}/rest/v1/student_profiles?id=eq.{sub}", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(&token)
             .header("Prefer", "return=representation")
             .json(&serde_json::json!({
@@ -2477,8 +2513,8 @@ async fn main() {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("127.0.0.1:3000");
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/recover"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/recover", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({
                 "email": email,
                 "redirect_to": format!("http://{host}/login")
@@ -2511,8 +2547,8 @@ async fn main() {
         };
         let competition_id = form.get("competition_id").cloned().unwrap_or_default();
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/rest/v1/competition_registrations"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/rest/v1/competition_registrations", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(&token)
             .header("Prefer", "return=minimal")
             .json(&serde_json::json!({
@@ -3023,7 +3059,7 @@ async fn main() {
 
     fn session_cookie_strings(session_json: &str) -> Vec<String> {
         let encoded = percent_encode(session_json);
-        let base = "sb-yloagrmcpgpaxeohinzh-auth-token";
+        let base = auth_cookie_base();
         let mut out = Vec::new();
         if encoded.len() <= 3000 {
             out.push(format!("{base}={encoded}; path=/; max-age=2592000; SameSite=Lax"));
@@ -3087,8 +3123,8 @@ async fn main() {
             Some(cookies) => cookies,
             None => {
                 let resp = reqwest::Client::new()
-                    .post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token"))
-                    .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                    .post(format!("{}/auth/v1/token?grant_type=refresh_token", supabase_url()))
+                    .header("apikey", supabase_key())
                     .json(&serde_json::json!({ "refresh_token": refresh_token.clone() }))
                     .send()
                     .await
@@ -3159,7 +3195,7 @@ async fn main() {
             }
         }
         // Fixed-name wasm/js/css must revalidate so new builds are never masked by heuristic cache.
-        if path.starts_with("/pkg/") || path.starts_with("/assets/") || path == "/edunexa-learning-ui.css" {
+        if path.starts_with("/pkg/") || path.starts_with("/assets/") || path == "/edunexa-learning-ui.css" || path == "/learn-v2.css" {
             response.headers_mut().insert(
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("no-cache"),
@@ -3337,6 +3373,14 @@ async fn main() {
         response
     }
 
+    if let Err(message) = edunexa::runtime_config::try_current() {
+        eprintln!("EduNexa configuration error: {message}");
+        std::process::exit(1);
+    }
+    log!(
+        "runtime environment: {}",
+        edunexa::runtime_config::current().environment.as_str()
+    );
     let conf = get_configuration(None).unwrap();
     let addr = conf.leptos_options.site_addr;
     let leptos_options = conf.leptos_options;
