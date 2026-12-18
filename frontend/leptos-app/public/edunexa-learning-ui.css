@@ -158,7 +158,7 @@
   bottom: 0;
   display: flex;
   flex-direction: column;
-  width: min(560px, 100vw);
+  width: min(560px, calc(100vw / var(--site-zoom, 1)));
   border-left: 1px solid var(--line);
   background: var(--color-ink);
   box-shadow: -20px 0 48px rgba(0, 0, 0, .35);
@@ -278,6 +278,34 @@
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: var(--space-16);
   margin-top: var(--space-24);
+}
+
+/* Stage cards reuse .course-card, but the catalogue SocialCard skin
+   (aspect-ratio, 24px padding, 28px title) clamps them and squashes
+   .stage-media to nothing. Restore the stage layout. */
+.stage-card {
+  aspect-ratio: auto;
+  max-width: none;
+  justify-content: flex-start;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+.stage-card .stage-media {
+  flex: none;
+}
+
+.stage-card .course-title {
+  font-size: 16px;
+  letter-spacing: normal;
+  line-height: 1.3;
+}
+
+.stage-card .course-meta {
+  font-size: var(--text-11);
 }
 
 .stage-media {
@@ -621,7 +649,7 @@
   --slide-max: 860px;
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-height: calc(100vh / var(--site-zoom, 1));
   background-color: var(--color-void-black);
   color: var(--color-mist);
 }
@@ -629,7 +657,7 @@
 .lesson-slides--loading {
   display: grid;
   place-items: center;
-  min-height: 100vh;
+  min-height: calc(100vh / var(--site-zoom, 1));
   padding: var(--space-24);
 }
 
@@ -759,7 +787,7 @@
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-8);
-  width: min(320px, calc(100vw - 32px));
+  width: min(320px, calc(100vw / var(--site-zoom, 1) - 32px));
   margin-top: var(--space-8);
   padding: var(--space-16);
   border: 1px solid var(--line);
@@ -1492,7 +1520,7 @@
   bottom: 0;
   display: flex;
   flex-direction: column;
-  width: min(560px, 100vw);
+  width: min(560px, calc(100vw / var(--site-zoom, 1)));
   border-left: 1px solid var(--line);
   background: var(--color-ink);
   box-shadow: -20px 0 48px rgba(0, 0, 0, .35);
@@ -1605,7 +1633,7 @@
   }
 
   .lesson-slides-playground {
-    width: 100vw;
+    width: calc(100vw / var(--site-zoom, 1));
   }
 }
 

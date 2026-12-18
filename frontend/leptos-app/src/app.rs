@@ -13019,7 +13019,7 @@ fn build_lesson_dialog(
                     <button
                         type="button"
                         class="icon-btn course-learning-fullscreen-btn"
-                        id="guidedFullscreenBtn"
+                        id="courseLearningFullscreenBtn"
                         aria-label="Toggle fullscreen"
                         aria-pressed=move || if is_fullscreen.get() { "true" } else { "false" }
                         on:click=move |_| guided_toggle_fullscreen()
@@ -13593,7 +13593,7 @@ fn SearchPage() -> impl IntoView {
         <div class="dash-layout">
             <Sidebar active="" />
             <div class="main">
-                <Topbar title="Search" subtitle="" search_action="/search" search_value=q.clone() />
+                <Topbar title="Search" subtitle="Find courses, competitions and pages " search_action="/search" search_value=q.clone() />
                 <main class="content">
                     <Suspense fallback=|| view! {
                         <section class="panel">
@@ -14402,6 +14402,16 @@ fn install_client_effects() {
 
     // --- Glass pointer tracking (port of raycast/glass.js) ---
     if fine_pointer && !reduced_motion {
+        // Pointer coordinates and rects are in zoomed (visual) px, but --glass-x/y
+        // are consumed inside the zoomed element's own layout space: divide by
+        // the root zoom (base.css) so the highlight lands under the cursor.
+        let site_zoom = document
+            .document_element()
+            .and_then(|el| window.get_computed_style(&el).ok().flatten())
+            .and_then(|cs| cs.get_property_value("--site-zoom").ok())
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|z| *z > 0.0)
+            .unwrap_or(1.0);
         let current: Rc<RefCell<Option<web_sys::Element>>> = Rc::new(RefCell::new(None));
         let cur = current.clone();
         let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -14420,8 +14430,8 @@ fn install_client_effects() {
                         }
                     }
                     let rect = s.get_bounding_client_rect();
-                    let x = (pe.client_x() as f64 - rect.x()).round() as i64;
-                    let y = (pe.client_y() as f64 - rect.y()).round() as i64;
+                    let x = ((pe.client_x() as f64 - rect.x()) / site_zoom).round() as i64;
+                    let y = ((pe.client_y() as f64 - rect.y()) / site_zoom).round() as i64;
                     let html_el: web_sys::HtmlElement = s.clone().unchecked_into();
                     let style = html_el.style();
                     let _ = style.set_property("--glass-x", &format!("{x}px"));

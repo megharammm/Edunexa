@@ -10,7 +10,7 @@
 /* ── Page frame ─────────────────────────────────────── */
 
 body.dash {
-  min-height: 100vh;
+  min-height: calc(100vh / var(--site-zoom));
   background-color: var(--color-void-black);
   background-image:
     radial-gradient(ellipse 58% 42% at 78% 4%, rgba(20, 60, 163, .32), transparent 70%),
@@ -24,7 +24,7 @@ body.dash {
 .dash-layout {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
-  min-height: 100vh;
+  min-height: calc(100vh / var(--site-zoom));
 }
 
 .main {
@@ -51,7 +51,7 @@ body.dash {
   display: flex;
   flex-direction: column;
   gap: var(--space-24);
-  height: 100vh;
+  height: calc(100vh / var(--site-zoom));
   padding: var(--space-16) var(--space-12);
   overflow-y: auto;
   background-color: var(--color-ink);
@@ -264,7 +264,7 @@ body.dash {
 
 .global-search {
   flex: 1 1 auto;
-  width: min(340px, 30vw);
+  width: min(340px, calc(30vw / var(--site-zoom, 1)));
   max-width: 340px;
   min-width: 0;
 }
@@ -279,7 +279,7 @@ body.dash {
   z-index: 10;
   display: grid;
   gap: 1px;
-  max-height: min(420px, 60vh);
+  max-height: min(420px, calc(60vh / var(--site-zoom, 1)));
   padding: var(--space-6);
   overflow-y: auto;
   border: 1px solid var(--line);
@@ -553,6 +553,9 @@ body.dash {
 @media (max-width: 960px) {
   .dash-layout {
     grid-template-columns: minmax(0, 1fr);
+    /* Stacked rows must not stretch to fill min-height: that inserts an
+       empty band between the nav strip and the topbar. */
+    align-content: start;
   }
 
   .sidebar {
