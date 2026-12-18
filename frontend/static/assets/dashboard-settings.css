@@ -193,7 +193,7 @@
   box-shadow: var(--shadow-md);
   transition: .2s;
   z-index: 60;
-  max-width: min(90vw, 420px);
+  max-width: min(calc(90vw / var(--site-zoom, 1)), 420px);
 }
 
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
