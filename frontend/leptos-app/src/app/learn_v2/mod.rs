@@ -22,6 +22,30 @@ use model::LessonSpec;
 use player::V2LessonView;
 
 pub use home::build_course_home;
+#[allow(unused_imports)] // Re-exported for lesson modules that define typed test cases.
+pub use model::{
+    AuthoredCodeSpec, AuthoredInputValue, AuthoredOutputRule, AuthoredTestCase,
+    AuthoredTypedTestCase, AuthoredTypedTestInput,
+};
+
+/// Finds a V2-authored coding activity by its stable lesson and activity ids.
+/// The guided-run endpoint uses this registry after the same session and
+/// enrollment checks used for existing curriculum activities.
+pub fn authored_code_activity(
+    module_sort: u32,
+    lesson_sort: u32,
+    activity_id: &str,
+) -> Option<&'static AuthoredCodeSpec> {
+    let spec = lesson_spec_for(module_sort, lesson_sort)?;
+    spec.scenes.iter().find_map(|scene| match scene.kind {
+        model::SceneKind::Code(model::CodeSpec::Authored(activity))
+            if activity.id == activity_id =>
+        {
+            Some(activity)
+        }
+        _ => None,
+    })
+}
 
 /// Returns the V2 lesson for a curriculum position, if one is authored.
 pub fn lesson_spec_for(module_sort: u32, lesson_sort: u32) -> Option<&'static LessonSpec> {
@@ -48,6 +72,13 @@ pub fn build_lesson_page(
     let completion = CourseCompletion(RwSignal::new(detail.completed_ids.iter().cloned().collect()));
     let server_completed = detail.completed_ids.contains(&lesson_row.id);
     let guided_url = lesson_url(&course_slug, lesson_row);
+    let project_href = project_def_for_lesson(
+        course.slug.as_deref(),
+        guided.module_sort_order as i64,
+        guided.sort_order as i64,
+        &lesson_row.content,
+    )
+    .map(|project| format!("{guided_url}?project={}", project.id));
     let next = next_lesson(&course_slug, detail, &lesson_row.id);
     view! {
         <V2LessonView
@@ -61,6 +92,7 @@ pub fn build_lesson_page(
             complete_url=format!("{guided_url}/complete")
             state_url=format!("{guided_url}/learning-state")
             run_url=format!("{guided_url}/guided-run")
+            project_href=project_href
             next_lesson=next
             legacy=guided
         />
@@ -79,7 +111,11 @@ fn next_lesson(
     let mut modules: Vec<&ModuleData> = detail.modules.iter().collect();
     modules.sort_by_key(|module| module.sort_order);
     for module in modules {
-        let mut lessons: Vec<&LessonData> = module.lessons.iter().collect();
+        let course = Course {
+            slug: Some(course_slug.to_string()),
+            ..Course::default()
+        };
+        let mut lessons = module_student_lessons(&course, module);
         lessons.sort_by_key(|lesson| lesson.sort_order);
         for lesson in lessons {
             rows.push((module.sort_order, lesson));
@@ -110,7 +146,7 @@ fn next_lesson(
 pub fn lesson_minutes(module_sort: u32, lesson_sort: u32) -> Option<u32> {
     let spec = lesson_spec_for(module_sort, lesson_sort)?;
     let legacy = guided_lesson_in_module(module_sort, lesson_sort)?;
-    let practice = player::practice_steps(legacy).len() as u32;
+    let practice = player::practice_steps(spec, legacy).len() as u32;
     let explains = spec
         .scenes
         .iter()
@@ -143,17 +179,55 @@ mod tests {
         for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
             for lesson in 1..=count {
                 let guided = guided_lesson_in_module(module, lesson).unwrap();
-                let practice = player::practice_steps(guided);
-                assert!(practice.len() <= 3);
+                let spec = lesson_spec_for(module, lesson).unwrap();
+                let practice = player::practice_steps(spec, guided);
                 let has_hands_on = guided
                     .steps
                     .iter()
                     .any(|step| matches!(step.kind, GuidedKind::Code | GuidedKind::Debug));
                 if has_hands_on {
-                    assert!(
-                        !practice.is_empty(),
-                        "M{module} L{lesson} has code steps but no practice"
+                    let mut expected: Vec<&str> = guided
+                        .steps
+                        .iter()
+                        .filter(|step| matches!(step.kind, GuidedKind::Code | GuidedKind::Debug))
+                        .map(|step| step.id)
+                        .collect();
+                    let embedded: Vec<&str> = spec
+                        .scenes
+                        .iter()
+                        .filter_map(|scene| match scene.kind {
+                            model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) => {
+                                Some(step_id)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    expected.retain(|id| !embedded.contains(id));
+                    let actual: Vec<&str> = practice.iter().map(|step| step.id).collect();
+                    assert_eq!(
+                        actual, expected,
+                        "M{module} L{lesson} dropped or reordered practice"
                     );
+                    let surfaced: Vec<&str> = spec
+                        .scenes
+                        .iter()
+                        .filter_map(|scene| match scene.kind {
+                            model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) => {
+                                Some(step_id)
+                            }
+                            _ => None,
+                        })
+                        .chain(actual.iter().copied())
+                        .collect();
+                    let authored_order: Vec<&str> = guided
+                        .steps
+                        .iter()
+                        .filter(|step| matches!(step.kind, GuidedKind::Code | GuidedKind::Debug))
+                        .map(|step| step.id)
+                        .collect();
+                    for id in authored_order {
+                        assert!(surfaced.contains(&id), "M{module} L{lesson} lost {id}");
+                    }
                 }
                 for step in practice {
                     assert!(
@@ -164,6 +238,195 @@ mod tests {
                 }
                 assert!(lesson_minutes(module, lesson).unwrap() >= 5);
             }
+        }
+    }
+
+    #[test]
+    fn next_lesson_skips_project_only_host_and_never_routes_to_project() {
+        let detail = CourseDetail {
+            modules: vec![ModuleData {
+                sort_order: 1,
+                lessons: vec![
+                    LessonData { id: "m1-7".to_string(), title: "Lesson 7".to_string(), content: String::new(), sort_order: 7, is_published: true },
+                    LessonData { id: "m1-project".to_string(), title: "Project".to_string(), content: "# Final Project -- Personal Introduction Generator".to_string(), sort_order: 10, is_published: true },
+                ],
+                ..ModuleData::default()
+            }],
+            ..CourseDetail::default()
+        };
+        assert!(next_lesson(PYTHON_COURSE_SLUG, &detail, "m1-7").is_none());
+    }
+
+    #[test]
+    fn previously_omitted_independent_and_debug_activities_are_now_surfaced() {
+        let restored = [
+            (1, 4, "guided"),
+            (1, 4, "debug-comment"),
+            (3, 1, "independent-function"),
+            (3, 2, "independent-default"),
+            (3, 3, "independent-list"),
+            (3, 4, "independent-count"),
+            (3, 5, "independent-words"),
+            (3, 6, "independent-students"),
+            (3, 7, "fix-count"),
+        ];
+        for (module, lesson, step_id) in restored {
+            let spec = lesson_spec_for(module, lesson).unwrap();
+            let guided = guided_lesson_in_module(module, lesson).unwrap();
+            let ids = player::activity_ids(spec, guided);
+            let stable_id = model::step_activity_id(spec.id, step_id);
+            assert_eq!(
+                ids.iter().filter(|id| *id == &stable_id).count(),
+                1,
+                "M{module} L{lesson} did not surface restored step {step_id} exactly once"
+            );
+        }
+    }
+
+    #[test]
+    fn batch_four_keeps_every_module_three_code_and_debug_step_in_order() {
+        let expected: &[(u32, &[&str])] = &[
+            (
+                1,
+                &[
+                    "guided-function",
+                    "debug-return",
+                    "independent-function",
+                    "safe-divide",
+                ],
+            ),
+            (
+                2,
+                &[
+                    "guided-default",
+                    "debug-comma",
+                    "independent-default",
+                    "clamp",
+                ],
+            ),
+            (
+                3,
+                &[
+                    "guided-list",
+                    "debug-key",
+                    "independent-list",
+                    "student-dict",
+                ],
+            ),
+            (
+                4,
+                &[
+                    "guided-average",
+                    "debug-keyerror",
+                    "independent-count",
+                    "passing-count",
+                ],
+            ),
+            (
+                5,
+                &[
+                    "guided-username",
+                    "debug-unpack",
+                    "independent-words",
+                    "initials",
+                ],
+            ),
+            (
+                6,
+                &[
+                    "guided-profile",
+                    "debug-nested-index",
+                    "independent-students",
+                    "update-nested",
+                ],
+            ),
+            (
+                7,
+                &[
+                    "debug-average",
+                    "debug-two-bugs",
+                    "fix-count",
+                    "robust-average",
+                ],
+            ),
+            (
+                8,
+                &["guided-task-a", "debug-return-place", "independent-task-b"],
+            ),
+        ];
+
+        for (lesson, expected_ids) in expected {
+            let spec = lesson_spec_for(3, *lesson).expect("Module 3 lesson spec");
+            let guided = guided_lesson_in_module(3, *lesson).expect("Module 3 curriculum lesson");
+            let curriculum_ids: Vec<&str> = guided
+                .steps
+                .iter()
+                .filter(|step| matches!(step.kind, GuidedKind::Code | GuidedKind::Debug))
+                .map(|step| step.id)
+                .collect();
+            let practice = player::practice_steps(spec, guided);
+            let practice_ids: Vec<&str> = practice.iter().map(|step| step.id).collect();
+            assert_eq!(
+                curriculum_ids, *expected_ids,
+                "M3 L{lesson} curriculum order"
+            );
+            assert_eq!(practice_ids, *expected_ids, "M3 L{lesson} surfaced order");
+            for step in practice {
+                assert!(
+                    step.check.is_some(),
+                    "M3 L{lesson} {} has no server check",
+                    step.id
+                );
+            }
+            let activity_ids = player::activity_ids(spec, guided);
+            for step_id in *expected_ids {
+                let stable_id = model::step_activity_id(spec.id, step_id);
+                assert_eq!(
+                    activity_ids.iter().filter(|id| **id == stable_id).count(),
+                    1,
+                    "M3 L{lesson} stable activity id {step_id} must occur once"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn module_three_saved_attempts_and_drafts_restore_without_passing_unchecked_steps() {
+        for lesson in 1..=8 {
+            let spec = lesson_spec_for(3, lesson).expect("Module 3 lesson spec");
+            let guided = guided_lesson_in_module(3, lesson).expect("Module 3 curriculum lesson");
+            let steps = player::practice_steps(spec, guided);
+            let ids = player::activity_ids(spec, guided);
+            let step_ids: Vec<String> = steps
+                .iter()
+                .map(|step| model::step_activity_id(spec.id, step.id))
+                .collect();
+            let mut saved = progress::V2Progress::new();
+            saved.scene = ids.len().saturating_sub(1);
+            saved.scene_id = ids.last().cloned();
+            saved.code_attempts = step_ids.clone();
+            saved.done = step_ids.first().cloned().into_iter().collect();
+            for (index, id) in step_ids.iter().enumerate() {
+                saved
+                    .drafts
+                    .insert(id.clone(), format!("# saved M3 L{lesson} draft {index}"));
+            }
+
+            let json = progress::v2_progress_to_json(&saved).expect("saved progress JSON");
+            let restored = progress::parse_v2_progress(&json, &ids, false)
+                .expect("Module 3 saved progress restores");
+            let mut sorted_step_ids = step_ids.clone();
+            sorted_step_ids.sort();
+            assert_eq!(
+                restored.scene_id, saved.scene_id,
+                "M3 L{lesson} current activity"
+            );
+            assert_eq!(
+                restored.code_attempts, sorted_step_ids,
+                "M3 L{lesson} attempts"
+            );
+            assert_eq!(restored.done, saved.done, "M3 L{lesson} passed gates");
+            assert_eq!(restored.drafts, saved.drafts, "M3 L{lesson} code drafts");
         }
     }
 
@@ -181,17 +444,21 @@ mod tests {
                         "M{module} L{lesson}: duplicate authored scene id {}",
                         scene.id
                     );
-                    let id = model::scene_activity_id(spec.id, scene.id);
-                    assert!(id.starts_with(&format!("{}:scene:", spec.id)));
+                    let id = match scene.kind {
+                        model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) => {
+                            model::step_activity_id(spec.id, step_id)
+                        }
+                        _ => model::scene_activity_id(spec.id, scene.id),
+                    };
+                    assert!(id.starts_with(&format!("{}:", spec.id)));
                 }
-                for step in player::practice_steps(guided) {
+                for step in player::practice_steps(spec, guided) {
                     assert!(!step.id.trim().is_empty());
                     let id = model::step_activity_id(spec.id, step.id);
                     assert!(id.starts_with(&format!("{}:step:", spec.id)));
                 }
                 let ids = player::activity_ids(spec, guided);
-                let expected_len =
-                    spec.scenes.len() + player::practice_steps(guided).len();
+                let expected_len = spec.scenes.len() + player::practice_steps(spec, guided).len();
                 assert_eq!(ids.len(), expected_len, "M{module} L{lesson}");
                 let unique: std::collections::BTreeSet<&String> = ids.iter().collect();
                 assert_eq!(
@@ -206,7 +473,12 @@ mod tests {
                     .scenes
                     .iter()
                     .rev()
-                    .map(|scene| model::scene_activity_id(spec.id, scene.id))
+                    .map(|scene| match scene.kind {
+                        model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) => {
+                            model::step_activity_id(spec.id, step_id)
+                        }
+                        _ => model::scene_activity_id(spec.id, scene.id),
+                    })
                     .collect();
                 for id in ids.iter().take(spec.scenes.len()) {
                     assert!(reversed_scene_ids.contains(id));
@@ -243,20 +515,50 @@ mod tests {
     }
 
     #[test]
+    fn restoring_practice_keeps_saved_step_progress_without_auto_passing_new_steps() {
+        let spec = lesson_spec_for(3, 1).unwrap();
+        let guided = guided_lesson_in_module(3, 1).unwrap();
+        let activities = player::activity_ids(spec, guided);
+        let old_done = vec![
+            model::step_activity_id(spec.id, "guided-function"),
+            model::step_activity_id(spec.id, "safe-divide"),
+        ];
+        let saved = progress::V2Progress {
+            done: old_done.clone(),
+            ..progress::V2Progress::new()
+        };
+        let json = progress::v2_progress_to_json(&saved).expect("serialize");
+        let restored = progress::parse_v2_progress(&json, &activities, false).expect("restore");
+
+        for id in old_done {
+            assert!(
+                restored.done.contains(&id),
+                "existing progress was lost: {id}"
+            );
+        }
+        let new_activity = model::step_activity_id(spec.id, "independent-function");
+        assert!(activities.contains(&new_activity));
+        assert!(!restored.done.contains(&new_activity));
+    }
+
+    #[test]
     fn every_guided_lesson_has_a_valid_v2_spec() {
         for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
             for lesson in 1..=count {
                 let spec = lesson_spec_for(module, lesson)
                     .unwrap_or_else(|| panic!("missing V2 lesson for M{module} L{lesson}"));
+                let valid_scene_count = (3..=8).contains(&spec.scenes.len());
                 assert!(
-                    (3..=5).contains(&spec.scenes.len()),
+                    valid_scene_count,
                     "M{module} L{lesson} has {} scenes",
                     spec.scenes.len()
                 );
                 assert!(!spec.takeaways.is_empty());
                 assert!(
-                    matches!(spec.scenes.last().map(|scene| &scene.kind), Some(model::SceneKind::Quiz(_))),
-                    "M{module} L{lesson} must end with a knowledge check"
+                    spec.scenes
+                        .iter()
+                        .any(|scene| matches!(scene.kind, model::SceneKind::Quiz(_))),
+                    "M{module} L{lesson} must include a knowledge check"
                 );
                 for scene in spec.scenes {
                     assert!(!scene.title.is_empty());
@@ -274,5 +576,360 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn m1_l1_authored_code_activity_is_server_checkable_and_stable() {
+        let spec = lesson_spec_for(1, 1).unwrap();
+        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total")
+            .expect("registered approved code activity");
+        assert!(matches!(
+            activity.output_rule,
+            model::AuthoredOutputRule::IncrementCurrent {
+                variable: "number",
+                amount: 2
+            }
+        ));
+        assert_eq!(activity.hints.len(), 3);
+        let ids = player::activity_ids(spec, guided_lesson_in_module(1, 1).unwrap());
+        assert!(ids.contains(&model::scene_activity_id(
+            spec.id,
+            "plan-to-program-profile-total"
+        )));
+    }
+
+    #[test]
+    fn batch_two_authored_activities_have_stable_ids_and_behavior_rules() {
+        let expected = [
+            (2, "say-something-with-print"),
+            (4, "join-output-with-end"),
+            (5, "compare-a-score-at-the-boundary"),
+            (7, "write-a-score-decision"),
+        ];
+        for (lesson, activity_id) in expected {
+            let spec = lesson_spec_for(1, lesson).unwrap();
+            let activity = authored_code_activity(1, lesson, activity_id)
+                .expect("Batch 2 activity is registered");
+            assert_eq!(activity.id, activity_id);
+            assert_eq!(activity.hints.len(), 3);
+            let ids = player::activity_ids(spec, guided_lesson_in_module(1, lesson).unwrap());
+            assert!(ids.contains(&model::scene_activity_id(spec.id, activity_id)));
+        }
+
+        assert!(matches!(
+            authored_code_activity(1, 2, "say-something-with-print")
+                .unwrap()
+                .output_rule,
+            model::AuthoredOutputRule::NonEmptyOutput
+        ));
+        assert!(matches!(
+            authored_code_activity(1, 5, "compare-a-score-at-the-boundary")
+                .unwrap()
+                .output_rule,
+            model::AuthoredOutputRule::ComparisonBoundary {
+                variable: "score",
+                threshold: 60
+            }
+        ));
+        assert!(matches!(
+            authored_code_activity(1, 7, "write-a-score-decision")
+                .unwrap()
+                .output_rule,
+            model::AuthoredOutputRule::DecisionBoundary {
+                variable: "score",
+                threshold: 60,
+                pass_output: "Pass",
+                fail_output: "Try again",
+            }
+        ));
+    }
+
+    #[test]
+    fn batch_three_module_two_activities_are_registered_with_stable_ids() {
+        let expected = [
+            (1, "write-a-boolean-boundary-check"),
+            (2, "test-score-bands-at-boundaries"),
+            (3, "independent-range-bounds"),
+            (3, "accumulate-a-changed-range"),
+            (4, "trace-break-and-continue"),
+            (4, "repair-while-loop-progress"),
+            (5, "assessment-condition-behavior"),
+            (5, "assessment-decision-boundaries"),
+            (5, "assessment-loop-accumulator"),
+        ];
+        for (lesson, activity_id) in expected {
+            let activity = authored_code_activity(2, lesson, activity_id)
+                .expect("Batch 3 authored activity is registered");
+            assert_eq!(activity.id, activity_id);
+            assert_eq!(activity.hints.len(), 3);
+            let spec = lesson_spec_for(2, lesson).unwrap();
+            let ids = player::activity_ids(spec, guided_lesson_in_module(2, lesson).unwrap());
+            assert!(ids.contains(&model::scene_activity_id(spec.id, activity_id)));
+        }
+        assert!(matches!(
+            authored_code_activity(2, 1, "write-a-boolean-boundary-check")
+                .unwrap()
+                .output_rule,
+            model::AuthoredOutputRule::ComparisonBoundary {
+                variable: "score",
+                threshold: 60
+            }
+        ));
+        for (lesson, activity_id) in [
+            (2, "test-score-bands-at-boundaries"),
+            (3, "independent-range-bounds"),
+            (3, "accumulate-a-changed-range"),
+            (4, "trace-break-and-continue"),
+            (4, "repair-while-loop-progress"),
+            (5, "assessment-condition-behavior"),
+            (5, "assessment-decision-boundaries"),
+            (5, "assessment-loop-accumulator"),
+        ] {
+            assert!(matches!(
+                authored_code_activity(2, lesson, activity_id)
+                    .unwrap()
+                    .output_rule,
+                model::AuthoredOutputRule::InputCases { cases } if !cases.is_empty()
+            ));
+        }
+    }
+
+    #[test]
+    fn batch_three_keeps_module_two_scene_practice_progress_and_drafts() {
+        let lesson_scenes: &[(u32, &[&str], &str, &[&str])] = &[
+            (
+                1,
+                &[
+                    "comparisons-produce-true-or-false",
+                    "and-or-and-not-combine-answers",
+                    "some-values-count-as-false",
+                    "quick-check",
+                ],
+                "quick-check",
+                &["guided-compare", "debug-compare", "independent-conditions"],
+            ),
+            (
+                2,
+                &[
+                    "one-condition-at-a-time-top-to-bottom",
+                    "specific-rules-first",
+                    "else-catches-what-is-left",
+                    "quick-check",
+                ],
+                "quick-check",
+                &["guided-branch", "debug-elif", "independent-branch"],
+            ),
+            (
+                3,
+                &[
+                    "a-for-loop-repeats-a-block",
+                    "range-start-stop-step",
+                    "first-value-last-value",
+                    "quick-check",
+                ],
+                "quick-check",
+                &["guided-loop", "debug-range", "independent-loop"],
+            ),
+            (
+                4,
+                &[
+                    "repeat-until-the-condition-fails",
+                    "break-leaves-continue-skips",
+                    "for-or-while",
+                    "quick-check",
+                ],
+                "quick-check",
+                &["guided-while", "debug-indent-loop", "independent-while"],
+            ),
+            (
+                5,
+                &[
+                    "module-2-readiness",
+                    "trace-a-loop",
+                    "accumulate",
+                    "choose-a-condition",
+                ],
+                "trace-a-loop",
+                &["guided-task-a", "debug-assessment", "independent-task-b"],
+            ),
+        ];
+
+        for (lesson, old_scenes, quiz_scene, old_steps) in lesson_scenes {
+            let spec = lesson_spec_for(2, *lesson).unwrap();
+            let guided = guided_lesson_in_module(2, *lesson).unwrap();
+            let ids = player::activity_ids(spec, guided);
+            let scene_ids: Vec<String> = old_scenes
+                .iter()
+                .map(|scene| model::scene_activity_id(spec.id, scene))
+                .collect();
+            let step_ids: Vec<String> = old_steps
+                .iter()
+                .map(|step| model::step_activity_id(spec.id, step))
+                .collect();
+            for id in scene_ids.iter().chain(&step_ids) {
+                assert!(ids.contains(id), "M2 L{lesson} lost existing activity {id}");
+            }
+
+            let quiz_id = model::scene_activity_id(spec.id, quiz_scene);
+            let saved = progress::V2Progress {
+                scene: old_scenes
+                    .iter()
+                    .position(|scene| *scene == *quiz_scene)
+                    .unwrap_or(0),
+                scene_id: Some(quiz_id.clone()),
+                done: scene_ids.iter().chain(&step_ids).cloned().collect(),
+                quiz: [(quiz_id.clone(), "saved-answer".to_string())]
+                    .into_iter()
+                    .collect(),
+                quiz_ok: [(quiz_id.clone(), true)].into_iter().collect(),
+                drafts: step_ids
+                    .iter()
+                    .map(|id| (id.clone(), format!("saved draft for {id}")))
+                    .collect(),
+                layout: 1,
+                ..progress::V2Progress::new()
+            };
+            let json = progress::v2_progress_to_json(&saved).expect("serialize old progress");
+            let restored =
+                progress::parse_v2_progress(&json, &ids, false).expect("restore old progress");
+            assert_eq!(restored.scene_id.as_deref(), Some(quiz_id.as_str()));
+            assert_eq!(
+                restored.quiz.get(&quiz_id),
+                Some(&"saved-answer".to_string())
+            );
+            assert_eq!(restored.quiz_ok.get(&quiz_id), Some(&true));
+            for id in scene_ids.iter().chain(&step_ids) {
+                assert!(
+                    restored.done.contains(id),
+                    "M2 L{lesson} lost completion {id}"
+                );
+            }
+            for id in &step_ids {
+                assert_eq!(
+                    restored.drafts.get(id),
+                    saved.drafts.get(id),
+                    "M2 L{lesson} lost draft {id}"
+                );
+            }
+            assert!(
+                spec.scenes
+                    .iter()
+                    .filter_map(|scene| match scene.kind {
+                        model::SceneKind::Code(model::CodeSpec::Authored(activity)) => {
+                            Some(model::scene_activity_id(spec.id, activity.id))
+                        }
+                        _ => None,
+                    })
+                    .all(|id| !restored.done.contains(&id)),
+                "new M2 assessment activities must not be auto-passed"
+            );
+        }
+    }
+
+    #[test]
+    fn batch_two_embedded_curriculum_steps_preserve_saved_progress_and_drafts() {
+        for (lesson, step_ids) in [
+            (4, ["guided", "debug-comment"]),
+            (6, ["guided", "debug-indent"]),
+        ] {
+            let spec = lesson_spec_for(1, lesson).unwrap();
+            let guided = guided_lesson_in_module(1, lesson).unwrap();
+            let ids = player::activity_ids(spec, guided);
+            let practice = player::practice_steps(spec, guided);
+            let stable_ids: Vec<String> = step_ids
+                .iter()
+                .map(|step_id| model::step_activity_id(spec.id, step_id))
+                .collect();
+            for step_id in step_ids {
+                let stable_id = model::step_activity_id(spec.id, step_id);
+                assert!(
+                    ids.contains(&stable_id),
+                    "missing stable step key {step_id}"
+                );
+                assert!(!practice.iter().any(|step| step.id == step_id));
+            }
+            let saved = progress::V2Progress {
+                done: stable_ids.clone(),
+                drafts: stable_ids
+                    .iter()
+                    .map(|id| (id.clone(), format!("draft for {id}")))
+                    .collect(),
+                ..progress::V2Progress::new()
+            };
+            let json = progress::v2_progress_to_json(&saved).expect("serialize progress");
+            let restored =
+                progress::parse_v2_progress(&json, &ids, false).expect("restore progress");
+            for id in stable_ids {
+                assert!(restored.done.contains(&id), "completed step was lost: {id}");
+                assert_eq!(restored.drafts.get(&id), saved.drafts.get(&id));
+            }
+        }
+    }
+
+    #[test]
+    fn m1_l3_embedded_practice_keeps_legacy_step_ids_and_progress() {
+        let spec = lesson_spec_for(1, 3).unwrap();
+        let guided = guided_lesson_in_module(1, 3).unwrap();
+        let ids = player::activity_ids(spec, guided);
+        for step_id in ["guided", "debug"] {
+            let stable_id = model::step_activity_id(spec.id, step_id);
+            assert!(ids.contains(&stable_id), "missing stable id {step_id}");
+            assert!(!player::practice_steps(spec, guided)
+                .iter()
+                .any(|step| step.id == step_id));
+        }
+        let saved = progress::V2Progress {
+            done: vec![model::step_activity_id(spec.id, "debug")],
+            ..progress::V2Progress::new()
+        };
+        let json = progress::v2_progress_to_json(&saved).expect("serialize");
+        let restored = progress::parse_v2_progress(&json, &ids, false).expect("restore");
+        assert!(restored
+            .done
+            .contains(&model::step_activity_id(spec.id, "debug")));
+    }
+
+    #[test]
+    fn embedded_code_scene_aliases_restore_old_progress_and_drafts() {
+        let mut aliases_seen = 0usize;
+        for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
+            for lesson in 1..=count {
+                let spec = lesson_spec_for(module, lesson).unwrap();
+                let guided = guided_lesson_in_module(module, lesson).unwrap();
+                let ids = player::activity_ids(spec, guided);
+                let aliases = player::activity_aliases(spec);
+                for (legacy, current) in &aliases {
+                    aliases_seen += 1;
+                    assert!(ids.contains(current), "current id missing: {current}");
+                    let saved = progress::V2Progress {
+                        scene: 0,
+                        scene_id: Some(legacy.clone()),
+                        done: vec![legacy.clone()],
+                        code_attempts: vec![legacy.clone()],
+                        drafts: [(legacy.clone(), "saved draft".to_string())]
+                            .into_iter()
+                            .collect(),
+                        layout: 1,
+                        ..progress::V2Progress::new()
+                    };
+                    let json = progress::v2_progress_to_json(&saved).expect("serialize");
+                    let restored =
+                        progress::parse_v2_progress_with_aliases(&json, &ids, false, &aliases)
+                            .expect("restore aliased progress");
+                    assert!(
+                        restored.done.contains(current),
+                        "done lost for {}",
+                        legacy
+                    );
+                    assert!(restored.code_attempts.contains(current));
+                    assert_eq!(
+                        restored.drafts.get(current).map(String::as_str),
+                        Some("saved draft")
+                    );
+                    assert_eq!(restored.scene_id.as_deref(), Some(current.as_str()));
+                }
+            }
+        }
+        assert_eq!(aliases_seen, 7, "all embedded code scenes need an alias");
     }
 }

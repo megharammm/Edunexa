@@ -33,6 +33,10 @@ pub struct V2Progress {
     /// Stable activity ids whose gate (interaction or quiz) was satisfied.
     #[serde(default)]
     pub done: Vec<String>,
+    /// Stable code activity ids the student has tried with Run or Check.
+    /// Older records omit this field and remain readable.
+    #[serde(default)]
+    pub code_attempts: Vec<String>,
     /// Chosen option value per stable activity id.
     #[serde(default)]
     pub quiz: BTreeMap<String, String>,
@@ -110,6 +114,14 @@ impl V2Progress {
         done.sort();
         done.dedup();
         self.done = done;
+        let mut code_attempts: Vec<String> = self
+            .code_attempts
+            .into_iter()
+            .filter(|id| known.contains(id.as_str()))
+            .collect();
+        code_attempts.sort();
+        code_attempts.dedup();
+        self.code_attempts = code_attempts;
         self.quiz.retain(|key, _| known.contains(key.as_str()));
         self.quiz_ok.retain(|key, _| known.contains(key.as_str()));
         self.drafts.retain(|key, draft| {
@@ -132,6 +144,8 @@ struct RawV2Progress {
     scene_id: Option<String>,
     #[serde(default)]
     done: Vec<serde_json::Value>,
+    #[serde(default)]
+    code_attempts: Vec<String>,
     #[serde(default)]
     quiz: BTreeMap<String, String>,
     #[serde(default)]
@@ -157,22 +171,39 @@ pub fn legacy_scene_index(key: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
+fn activity_alias_target<'a>(aliases: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    aliases
+        .iter()
+        .find(|(legacy, _)| legacy == key)
+        .map(|(_, current)| current.as_str())
+}
+
 fn migrate_key_map<T>(
     raw: BTreeMap<String, T>,
     activities: &[String],
     shift_offset: usize,
+    aliases: &[(String, String)],
 ) -> BTreeMap<String, T> {
     let known: BTreeSet<&str> = activities.iter().map(String::as_str).collect();
     let mut migrated = BTreeMap::new();
+    let mut legacy = Vec::new();
     for (key, value) in raw {
-        let mapped = match legacy_scene_index(&key) {
-            Some(index) => activities.get(index.saturating_add(shift_offset)).cloned(),
-            None if known.contains(key.as_str()) => Some(key),
-            None => None,
-        };
-        if let Some(mapped_key) = mapped {
-            migrated.insert(mapped_key, value);
+        if let Some(index) = legacy_scene_index(&key) {
+            if let Some(mapped) = activities.get(index.saturating_add(shift_offset)) {
+                legacy.push((mapped.clone(), value));
+            }
+        } else if known.contains(key.as_str()) {
+            migrated.insert(key, value);
+        } else if let Some(target) = activity_alias_target(aliases, &key) {
+            if known.contains(target) {
+                legacy.push((target.to_string(), value));
+            }
         }
+    }
+    // Stable ids saved by the current format always win over a legacy alias
+    // for the same activity, so a newer draft or answer is never overwritten.
+    for (key, value) in legacy {
+        migrated.entry(key).or_insert(value);
     }
     migrated
 }
@@ -190,6 +221,18 @@ pub fn parse_v2_progress(
     raw: &str,
     activities: &[String],
     shift_legacy_layout: bool,
+) -> Option<V2Progress> {
+    parse_v2_progress_with_aliases(raw, activities, shift_legacy_layout, &[])
+}
+
+/// Like [`parse_v2_progress`], but also maps legacy activity ids (for
+/// example an embedded code scene's old scene id) onto their current stable
+/// ids. New-format entries take precedence over aliased legacy entries.
+pub fn parse_v2_progress_with_aliases(
+    raw: &str,
+    activities: &[String],
+    shift_legacy_layout: bool,
+    aliases: &[(String, String)],
 ) -> Option<V2Progress> {
     if activities.is_empty() {
         return None;
@@ -224,7 +267,9 @@ pub fn parse_v2_progress(
                 } else if known.contains(id.as_str()) {
                     Some(id)
                 } else {
-                    None
+                    activity_alias_target(aliases, &id)
+                        .filter(|target| known.contains(target))
+                        .map(str::to_string)
                 }
             }
             _ => None,
@@ -237,11 +282,31 @@ pub fn parse_v2_progress(
     }
     done.sort();
 
-    let saved_scene_id = parsed
-        .scene_id
-        .as_deref()
-        .filter(|id| known.contains(id))
-        .map(str::to_string);
+    let mut code_attempts: Vec<String> = parsed
+        .code_attempts
+        .into_iter()
+        .filter_map(|id| {
+            if known.contains(id.as_str()) {
+                Some(id)
+            } else {
+                activity_alias_target(aliases, &id)
+                    .filter(|target| known.contains(target))
+                    .map(str::to_string)
+            }
+        })
+        .collect();
+    code_attempts.sort();
+    code_attempts.dedup();
+
+    let saved_scene_id = parsed.scene_id.as_deref().and_then(|id| {
+        if known.contains(id) {
+            Some(id.to_string())
+        } else {
+            activity_alias_target(aliases, id)
+                .filter(|target| known.contains(target))
+                .map(str::to_string)
+        }
+    });
     let (scene, scene_id) = match saved_scene_id {
         Some(id) => {
             let position = activities
@@ -259,9 +324,9 @@ pub fn parse_v2_progress(
         }
     };
 
-    let quiz = migrate_key_map(parsed.quiz, activities, shift_offset);
-    let quiz_ok = migrate_key_map(parsed.quiz_ok, activities, shift_offset);
-    let mut drafts = migrate_key_map(parsed.drafts, activities, shift_offset);
+    let quiz = migrate_key_map(parsed.quiz, activities, shift_offset, aliases);
+    let quiz_ok = migrate_key_map(parsed.quiz_ok, activities, shift_offset, aliases);
+    let mut drafts = migrate_key_map(parsed.drafts, activities, shift_offset, aliases);
     drafts.retain(|_, draft| draft.chars().count() <= MAX_DRAFT_CHARS);
 
     Some(V2Progress {
@@ -269,6 +334,7 @@ pub fn parse_v2_progress(
         scene,
         scene_id: Some(scene_id),
         done,
+        code_attempts,
         quiz,
         quiz_ok,
         drafts,
@@ -486,6 +552,97 @@ mod tests {
         assert!(sanitized.drafts.contains_key("lesson:scene:s1"));
         assert!(!sanitized.drafts.contains_key("lesson:scene:gone"));
         assert!(!sanitized.drafts.contains_key("lesson:scene:s2"));
+    }
+
+    #[test]
+    fn code_attempts_round_trip_by_stable_id_and_old_records_still_load() {
+        let list = vec![
+            "lesson:scene:reading".to_string(),
+            "lesson:step:guided-code".to_string(),
+            "lesson:step:debug-code".to_string(),
+        ];
+        let raw = r#"{"version":1,"scene":2,"sceneId":"lesson:step:debug-code","done":["lesson:step:guided-code"],"codeAttempts":["lesson:step:debug-code","lesson:step:guided-code","lesson:step:debug-code","lesson:step:removed"],"drafts":{"lesson:step:debug-code":"print(\"saved draft\")"}}"#;
+        let parsed = parse_v2_progress(raw, &list, false).expect("record with attempts");
+        assert_eq!(
+            parsed.code_attempts,
+            vec![
+                "lesson:step:debug-code".to_string(),
+                "lesson:step:guided-code".to_string(),
+            ]
+        );
+        assert_eq!(parsed.done, vec!["lesson:step:guided-code".to_string()]);
+        assert_eq!(
+            parsed
+                .drafts
+                .get("lesson:step:debug-code")
+                .map(String::as_str),
+            Some("print(\"saved draft\")")
+        );
+        let saved = v2_progress_to_json(&parsed).expect("serialized progress");
+        assert_eq!(parse_v2_progress(&saved, &list, false), Some(parsed));
+
+        let old = r#"{"version":1,"scene":1,"done":[1],"drafts":{"s1":"print(1)"}}"#;
+        let parsed_old = parse_v2_progress(old, &list, false).expect("legacy record");
+        assert!(parsed_old.code_attempts.is_empty());
+        assert_eq!(parsed_old.done, vec![list[1].clone()]);
+        assert_eq!(
+            parsed_old.drafts.get(&list[1]).map(String::as_str),
+            Some("print(1)")
+        );
+    }
+
+    #[test]
+    fn legacy_scene_aliases_restore_progress_and_newer_entries_win() {
+        let list = vec![
+            "lesson:step:guided".to_string(),
+            "lesson:scene:reading".to_string(),
+        ];
+        let aliases = vec![(
+            "lesson:scene:guided-code".to_string(),
+            "lesson:step:guided".to_string(),
+        )];
+        let old = r#"{"version":1,"scene":0,"sceneId":"lesson:scene:guided-code","done":["lesson:scene:guided-code"],"codeAttempts":["lesson:scene:guided-code"],"drafts":{"lesson:scene:guided-code":"old draft"},"quiz":{"lesson:scene:guided-code":"old answer"}}"#;
+        let parsed =
+            parse_v2_progress_with_aliases(old, &list, false, &aliases).expect("aliased record");
+        assert_eq!(parsed.scene_id.as_deref(), Some("lesson:step:guided"));
+        assert_eq!(parsed.done, vec!["lesson:step:guided".to_string()]);
+        assert_eq!(
+            parsed.code_attempts,
+            vec!["lesson:step:guided".to_string()]
+        );
+        assert_eq!(
+            parsed.drafts.get("lesson:step:guided").map(String::as_str),
+            Some("old draft")
+        );
+        assert_eq!(
+            parsed.quiz.get("lesson:step:guided").map(String::as_str),
+            Some("old answer")
+        );
+
+        // Without the alias the old scene key is unknown and dropped; the
+        // alias is what makes the migration possible.
+        let plain = parse_v2_progress(old, &list, false).expect("plain record");
+        assert!(plain.done.is_empty());
+        assert!(plain.drafts.is_empty());
+
+        // A record written by the current format and an older one for the
+        // same activity: the newer stable-id entries must win.
+        let both = r#"{"version":1,"scene":1,"sceneId":"lesson:step:guided","done":["lesson:scene:guided-code","lesson:step:guided"],"codeAttempts":["lesson:scene:guided-code","lesson:step:guided"],"drafts":{"lesson:scene:guided-code":"old draft","lesson:step:guided":"new draft"},"quiz":{"lesson:scene:guided-code":"old answer","lesson:step:guided":"new answer"}}"#;
+        let parsed =
+            parse_v2_progress_with_aliases(both, &list, false, &aliases).expect("mixed record");
+        assert_eq!(parsed.done, vec!["lesson:step:guided".to_string()]);
+        assert_eq!(
+            parsed.code_attempts,
+            vec!["lesson:step:guided".to_string()]
+        );
+        assert_eq!(
+            parsed.drafts.get("lesson:step:guided").map(String::as_str),
+            Some("new draft")
+        );
+        assert_eq!(
+            parsed.quiz.get("lesson:step:guided").map(String::as_str),
+            Some("new answer")
+        );
     }
 
     #[test]

@@ -1,9 +1,9 @@
 //! Module 1, Lesson 1: Understanding Programming and Algorithms.
 //!
-//! Five scenes: a first real Python run, three animated explanations and a
-//! knowledge check. The objectives of the legacy lesson are preserved: what
-//! programming is, why instructions must be precise, input/processing/output,
-//! and algorithm versus program.
+//! Six scenes: a first real Python run, three animated explanations, an
+//! algorithm-to-code exercise and a knowledge check. The objectives of the
+//! legacy lesson are preserved: what programming is, why instructions must
+//! be precise, input/processing/output, and algorithm versus program.
 
 use super::model::*;
 
@@ -70,8 +70,65 @@ pub const LESSON: LessonSpec = LessonSpec {
             },
         },
         SceneSpec {
+            id: "plan-to-program-profile-total",
+            eyebrow: "SCENE 5 · TURN THE PLAN INTO CODE",
+            title: "Turn a plan into a program",
+            body: &[
+                "A plan describes the work without choosing Python syntax. A program expresses each step as executable statements: start with a value, process it, then display the result.",
+                "Before you run the code, predict what it will display. After it works, change only the starting value and run it again.",
+            ],
+            kind: SceneKind::Code(CodeSpec::Authored(&AuthoredCodeSpec {
+                id: "plan-to-program-profile-total",
+                prompt: "Complete the program: start with 6, add 2 to the stored value, then display the result.",
+                instructions: &[
+                    "Write your expected output before running.",
+                    "Update the value using its current value; do not print a typed-in answer.",
+                    "After the first check passes, change only the starting value to 10 and run again.",
+                ],
+                starter: "number = 6\n# Add 2 to number\n# Display number\n",
+                expected_output: "",
+                expected_behaviour: "Display the updated value on one line. Change the starting value and confirm the displayed value changes by the same amount.",
+                hints: &[
+                    "The algorithm’s second step changes the value stored in number.",
+                    "Assignment can update from the current value: number = number + ...",
+                    "The final step needs print(number); do not print a number typed directly.",
+                ],
+                explanation: "The update reads the current value, adds 2, and stores the result back in number. print displays that stored result, so changing the starting value from 6 to 10 changes the output from 8 to 12.",
+                #[cfg(feature = "ssr")]
+                output_rule: AuthoredOutputRule::IncrementCurrent {
+                    variable: "number",
+                    amount: 2,
+                },
+                #[cfg(feature = "ssr")]
+                check: super::super::CodeCheck {
+                    exact_output: None,
+                    example_output: "",
+                    output_pattern: "",
+                    output_pattern_flags: "",
+                    pattern_message: "",
+                    min_output_lines: 0,
+                    min_comments: 0,
+                    min_print_calls: 1,
+                    source_requires: &[
+                        super::super::SourceRule {
+                            pattern: "^\\s*number\\s*=\\s*number\\s*\\+\\s*2\\s*(?:#.*)?$",
+                            flags: "m",
+                            message: "Update number using its current value, then add 2.",
+                        },
+                        super::super::SourceRule {
+                            pattern: "\\bprint\\s*\\(\\s*number\\s*\\)",
+                            flags: "",
+                            message: "Display the stored result with print(number).",
+                        },
+                    ],
+                    source_forbids: &[],
+                    failure: "Follow the plan: update number by adding 2, then display the stored value.",
+                },
+            })),
+        },
+        SceneSpec {
             id: "quick-check",
-            eyebrow: "SCENE 5 · YOUR TURN",
+            eyebrow: "SCENE 6 · YOUR TURN",
             title: "Quick check",
             body: &[],
             kind: SceneKind::Quiz(QuizSpec {
@@ -111,7 +168,7 @@ mod tests {
 
     #[test]
     fn lesson_opens_with_a_first_run_and_ends_with_a_quiz() {
-        assert_eq!(LESSON.scenes.len(), 5);
+        assert_eq!(LESSON.scenes.len(), 6);
         assert!(matches!(
             LESSON.scenes[0].kind,
             SceneKind::Code(CodeSpec::FirstRun { .. })
@@ -121,7 +178,11 @@ mod tests {
             assert!(!scene.body.is_empty());
             assert!(scene.body.iter().all(|paragraph| paragraph.len() < 400));
         }
-        let SceneKind::Quiz(quiz) = LESSON.scenes[4].kind else {
+        assert!(matches!(
+            LESSON.scenes[4].kind,
+            SceneKind::Code(CodeSpec::Authored(_))
+        ));
+        let SceneKind::Quiz(quiz) = LESSON.scenes[5].kind else {
             panic!("last scene must be the knowledge check");
         };
         assert!(quiz.options.iter().any(|option| option.value == quiz.correct));

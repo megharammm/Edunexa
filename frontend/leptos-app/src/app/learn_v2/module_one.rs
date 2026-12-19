@@ -62,6 +62,48 @@ const LESSON_2: LessonSpec = LessonSpec {
                 explanation: "Python is a high-level, general-purpose, interpreted language - the interpreter executes your .py source code.",
             }),
         },
+        SceneSpec {
+            id: "say-something-with-print",
+            eyebrow: "SCENE 5 · FIRST STATEMENT",
+            title: "Let your program say something",
+            body: &[
+                "Choose a short message of your own. Python's print() function displays the text you put inside it, and the console shows what the interpreter ran.",
+            ],
+            kind: SceneKind::Code(CodeSpec::Authored(&AuthoredCodeSpec {
+                id: "say-something-with-print",
+                prompt: "Write a print() statement that displays a short message of your choice about something you want to learn or build with Python.",
+                instructions: &[
+                    "Choose your own words; a greeting or a goal is fine.",
+                    "Put the message inside matching quotes and call print().",
+                    "Run it, read the console, and check that your message appeared.",
+                ],
+                starter: "# Write your own short Python message\n",
+                expected_output: "",
+                expected_behaviour: "Your program runs and displays at least one non-empty line that you chose.",
+                hints: &[
+                    "Start with the lowercase function name print.",
+                    "Put an opening and closing parenthesis around the message.",
+                    "Text needs matching quotes, for example: print(\"I want to learn Python\").",
+                ],
+                explanation: "print() displays the value passed to it. The message can be your own: the important part is that your Python statement really prints it.",
+                #[cfg(feature = "ssr")]
+                output_rule: AuthoredOutputRule::NonEmptyOutput,
+                #[cfg(feature = "ssr")]
+                check: super::super::CodeCheck {
+                    exact_output: None,
+                    example_output: "",
+                    output_pattern: "",
+                    output_pattern_flags: "",
+                    pattern_message: "",
+                    min_output_lines: 0,
+                    min_comments: 0,
+                    min_print_calls: 1,
+                    source_requires: &[],
+                    source_forbids: &[],
+                    failure: "",
+                },
+            })),
+        },
     ],
 };
 
@@ -98,8 +140,22 @@ const LESSON_3: LessonSpec = LessonSpec {
             kind: SceneKind::Explain { visual: None },
         },
         SceneSpec {
+            id: "run-inspect-repair-guided-program",
+            eyebrow: "SCENE 3 · RUN AND INSPECT",
+            title: "Run a program and inspect the result",
+            body: &["Start with a complete program, run it, and compare the console with the intended output. Then try a small change before repairing a deliberate syntax error."],
+            kind: SceneKind::Code(CodeSpec::Curriculum { step_id: "guided" }),
+        },
+        SceneSpec {
+            id: "repair-the-syntax-error",
+            eyebrow: "SCENE 4 · REPAIR",
+            title: "Read the error, then repair the call",
+            body: &["Python reports a syntax error because the function call is unfinished. Use the message and punctuation in the code to make one repair, then run it again."],
+            kind: SceneKind::Code(CodeSpec::Curriculum { step_id: "debug" }),
+        },
+        SceneSpec {
             id: "install-python-on-your-computer",
-            eyebrow: "SCENE 3 · OPTIONAL APPENDIX",
+            eyebrow: "SCENE 5 · OPTIONAL APPENDIX",
             title: "Install Python on your computer",
             body: &[],
             kind: SceneKind::Appendix(AppendixSpec {
@@ -114,7 +170,7 @@ const LESSON_3: LessonSpec = LessonSpec {
         },
         SceneSpec {
             id: "quick-check",
-            eyebrow: "SCENE 4 · YOUR TURN",
+            eyebrow: "SCENE 6 · YOUR TURN",
             title: "Quick check",
             body: &[],
             kind: SceneKind::Quiz(QuizSpec {
@@ -195,6 +251,72 @@ const LESSON_4: LessonSpec = LessonSpec {
                 explanation: "Good comments explain why, not what. Python ignores them when running.",
             }),
         },
+        SceneSpec {
+            id: "guided-comment-practice",
+            eyebrow: "SCENE 5 · WRITE A COMMENT",
+            title: "Explain the purpose, then print",
+            body: &[
+                "Try the original guided comment activity here. The comment belongs in your source code, while the console should show only the greeting.",
+            ],
+            kind: SceneKind::Code(CodeSpec::Curriculum { step_id: "guided" }),
+        },
+        SceneSpec {
+            id: "repair-comment-marker",
+            eyebrow: "SCENE 6 · DEBUG A COMMENT",
+            title: "Repair the comment marker",
+            body: &[
+                "Read the syntax error, identify the comment style Python expects, and run the repaired program.",
+            ],
+            kind: SceneKind::Code(CodeSpec::Curriculum {
+                step_id: "debug-comment",
+            }),
+        },
+        SceneSpec {
+            id: "join-output-with-end",
+            eyebrow: "SCENE 7 · KEEP OUTPUT ON ONE LINE",
+            title: "Use end to join two print calls",
+            body: &[
+                "print() normally ends with a newline. Use its end argument to keep the first message on the same line as the next print() call.",
+            ],
+            kind: SceneKind::Code(CodeSpec::Authored(&AuthoredCodeSpec {
+                id: "join-output-with-end",
+                prompt: "Use two print() calls to display exactly `Loading... done` on one line. Use end= in the first call so the second call continues that line.",
+                instructions: &[
+                    "The first call prints Loading and ends with three dots and a space, not a newline.",
+                    "The second call prints done.",
+                    "Run the program and compare the exact console output.",
+                ],
+                starter: "# Keep the two print calls on one output line\n",
+                expected_output: "Loading... done",
+                expected_behaviour: "The console contains one line: Loading... done.",
+                hints: &[
+                    "print() accepts a keyword argument named end.",
+                    "Set the first call's end value to three dots followed by a space.",
+                    "Call print(\"done\") on the next line; the first call must not end with the default newline.",
+                ],
+                explanation: "The end argument replaces print()'s usual newline. The first call leaves the cursor after `Loading... `, so the second call adds `done` on the same line.",
+                #[cfg(feature = "ssr")]
+                output_rule: AuthoredOutputRule::CheckDefinition,
+                #[cfg(feature = "ssr")]
+                check: super::super::CodeCheck {
+                    exact_output: Some("Loading... done"),
+                    example_output: "Loading... done",
+                    output_pattern: "",
+                    output_pattern_flags: "",
+                    pattern_message: "",
+                    min_output_lines: 1,
+                    min_comments: 0,
+                    min_print_calls: 2,
+                    source_requires: &[super::super::SourceRule {
+                        pattern: "\\bend\\s*=",
+                        flags: "",
+                        message: "Use print()'s end= argument to keep the next print call on the same line.",
+                    }],
+                    source_forbids: &[],
+                    failure: "",
+                },
+            })),
+        },
     ],
 };
 
@@ -260,6 +382,55 @@ const LESSON_5: LessonSpec = LessonSpec {
                 explanation: ">= includes the boundary value, so 5 >= 5 is True.",
             }),
         },
+        SceneSpec {
+            id: "compare-a-score-at-the-boundary",
+            eyebrow: "SCENE 5 · TEST THE BOUNDARY",
+            title: "Check the exact boundary value",
+            body: &[
+                "A comparison uses the current value, so changing score should change the result. The checker re-runs your code with 59, 60 and 61 to make sure it is really evaluating the comparison.",
+            ],
+            kind: SceneKind::Code(CodeSpec::Authored(&AuthoredCodeSpec {
+                id: "compare-a-score-at-the-boundary",
+                prompt: "Set score to 60 and print whether score is greater than or equal to 60. Before checking, predict the result for 59, 60 and 61.",
+                instructions: &[
+                    "Assign a whole number to the variable score.",
+                    "Print the comparison score >= 60 so Python displays True or False.",
+                    "Check your prediction: the server tests the code at 59, 60 and 61, not just your starting value.",
+                ],
+                starter: "score = 60\n# Print whether score is at least 60\n",
+                expected_output: "",
+                expected_behaviour: "For score 59 the result is False; for 60 and 61 it is True. The checker changes score and runs your program for each case.",
+                hints: &[
+                    "A comparison produces a Boolean value: True or False.",
+                    "Use the variable score in the comparison, not the word inside quotes.",
+                    "The boundary operator is >=, which includes 60 itself.",
+                ],
+                explanation: "The comparison reads the current score each time the program runs. Because >= includes equality, 59 gives False while both 60 and 61 give True.",
+                #[cfg(feature = "ssr")]
+                output_rule: AuthoredOutputRule::ComparisonBoundary {
+                    variable: "score",
+                    threshold: 60,
+                },
+                #[cfg(feature = "ssr")]
+                check: super::super::CodeCheck {
+                    exact_output: None,
+                    example_output: "True",
+                    output_pattern: "",
+                    output_pattern_flags: "",
+                    pattern_message: "",
+                    min_output_lines: 1,
+                    min_comments: 0,
+                    min_print_calls: 1,
+                    source_requires: &[super::super::SourceRule {
+                        pattern: "\\bscore\\s*>=\\s*60\\b",
+                        flags: "",
+                        message: "Compare the score variable with 60 using >=.",
+                    }],
+                    source_forbids: &[],
+                    failure: "",
+                },
+            })),
+        },
     ],
 };
 
@@ -321,6 +492,20 @@ const LESSON_6: LessonSpec = LessonSpec {
                 correct: "true",
                 explanation: "if runs its indented block only when the condition evaluates to True.",
             }),
+        },
+        SceneSpec {
+            id: "guided-indented-block-practice",
+            eyebrow: "SCENE 5 · BUILD A BLOCK",
+            title: "Write an indented if block",
+            body: &["Put the score check and its indented print() call together. The colon opens the block; indentation shows which statement belongs to it."],
+            kind: SceneKind::Code(CodeSpec::Curriculum { step_id: "guided" }),
+        },
+        SceneSpec {
+            id: "repair-the-indentation",
+            eyebrow: "SCENE 6 · DEBUG THE BLOCK",
+            title: "Repair the indentation",
+            body: &["Use the IndentationError as a clue. Move the print() line into the if block, then run the repaired code."],
+            kind: SceneKind::Code(CodeSpec::Curriculum { step_id: "debug-indent" }),
         },
     ],
 };
@@ -389,6 +574,65 @@ const LESSON_7: LessonSpec = LessonSpec {
                 correct: "elif",
                 explanation: "The chain checks in order: 82 fails >= 90, passes >= 60, so Pass prints and else is skipped.",
             }),
+        },
+        SceneSpec {
+            id: "write-a-score-decision",
+            eyebrow: "SCENE 5 · PUT IT TOGETHER",
+            title: "Write and test a score decision",
+            body: &[
+                "Combine a variable, a comparison and an if/else block. The server changes score to values below, at and above 60, so your decision must use the variable rather than a hard-coded answer.",
+            ],
+            kind: SceneKind::Code(CodeSpec::Authored(&AuthoredCodeSpec {
+                id: "write-a-score-decision",
+                prompt: "Start with score = 60. Use if/else to print Pass when score is at least 60 and Try again otherwise. Predict what should happen at 59, 60 and 61 before checking.",
+                instructions: &[
+                    "Store a whole number in score.",
+                    "Write an if line that compares score with 60 and ends with a colon.",
+                    "Indent print(\"Pass\") under if; put print(\"Try again\") under else.",
+                    "Check your answer; the server runs your code with 59, 60 and 61.",
+                ],
+                starter: "score = 60\n# Add an if/else decision below\n",
+                expected_output: "",
+                expected_behaviour: "At 59 the program prints Try again. At 60 and 61 it prints Pass. The checker changes score and runs each case.",
+                hints: &[
+                    "The condition should use the variable: score >= 60.",
+                    "An if line ends with a colon, and its print() line is indented.",
+                    "else: handles the below-boundary case; it also needs an indented print() call.",
+                ],
+                explanation: "The if/else chooses one branch from the current value of score. The >= operator includes 60, so 60 and 61 print Pass while 59 takes the else branch.",
+                #[cfg(feature = "ssr")]
+                output_rule: AuthoredOutputRule::DecisionBoundary {
+                    variable: "score",
+                    threshold: 60,
+                    pass_output: "Pass",
+                    fail_output: "Try again",
+                },
+                #[cfg(feature = "ssr")]
+                check: super::super::CodeCheck {
+                    exact_output: None,
+                    example_output: "Pass",
+                    output_pattern: "",
+                    output_pattern_flags: "",
+                    pattern_message: "",
+                    min_output_lines: 1,
+                    min_comments: 0,
+                    min_print_calls: 2,
+                    source_requires: &[
+                        super::super::SourceRule {
+                            pattern: "\\bif\\s+score\\s*>=\\s*60\\s*:",
+                            flags: "",
+                            message: "Use an if statement with the condition score >= 60:.",
+                        },
+                        super::super::SourceRule {
+                            pattern: "\\belse\\s*:",
+                            flags: "",
+                            message: "Add an else: branch for scores below 60.",
+                        },
+                    ],
+                    source_forbids: &[],
+                    failure: "",
+                },
+            })),
         },
     ],
 };
