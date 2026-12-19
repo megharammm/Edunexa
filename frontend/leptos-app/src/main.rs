@@ -359,6 +359,43 @@ mod guided_lesson {
                 ),
             );
         };
+        if let Some(activity) = edunexa::app::authored_code_activity(
+            module_sort,
+            lesson_sort,
+            &parsed.step_id,
+        ) {
+            let run = edunexa::app::run_python_sandbox(&parsed.source).await;
+            let (passed, feedback) = if parsed.action == "run" {
+                let feedback = if run.ok {
+                    "Code ran. Review the output, then check your answer."
+                } else {
+                    "Your code reported an error. Read the output above and fix it."
+                };
+                (false, feedback.to_string())
+            } else if !run.ok || !run.error.is_empty() {
+                edunexa::app::validate_authored_code(activity, &parsed.source, &run)
+            } else {
+                match edunexa::app::authored_code_test_sources(activity, &parsed.source) {
+                    Ok(test_sources) => {
+                        let mut test_runs = Vec::with_capacity(test_sources.len());
+                        for test_source in test_sources {
+                            test_runs.push(edunexa::app::run_python_sandbox(&test_source).await);
+                        }
+                        edunexa::app::validate_authored_code_with_test_runs(
+                            activity,
+                            &parsed.source,
+                            &run,
+                            &test_runs,
+                        )
+                    }
+                    Err(feedback) => (false, feedback),
+                }
+            };
+            return json_response(
+                StatusCode::OK,
+                &sandbox_result_json(&run, passed, &feedback),
+            );
+        }
         let Some(step) = lesson.steps.iter().find(|step| step.id == parsed.step_id) else {
             return json_response(
                 StatusCode::NOT_FOUND,
@@ -376,13 +413,15 @@ mod guided_lesson {
                     };
                     (run, false, feedback.to_string())
                 } else {
-                    let (passed, feedback) = edunexa::app::validate_guided_activity(
+                    let (passed, feedback) = edunexa::app::validate_guided_activity_with_behavior(
+                        module_sort,
                         lesson_sort,
                         step,
                         &parsed.answer,
                         &parsed.source,
                         &run,
-                    );
+                    )
+                    .await;
                     (run, passed, feedback)
                 }
             }
@@ -507,18 +546,13 @@ mod guided_lesson {
             for (index, step_code) in completed.iter().enumerate() {
                 let run = edunexa::app::run_python_sandbox(step_code).await;
                 last_stdout = run.stdout.clone();
-                let error_text = if run.ok {
-                    String::new()
-                } else {
-                    run.error.clone()
-                };
-                let (passed, feedback) = edunexa::app::validate_project_step_for(
+                let (passed, feedback) = edunexa::app::validate_project_step_for_with_behavior(
                     project,
                     index,
                     step_code,
-                    &run.stdout,
-                    &error_text,
-                );
+                    &run,
+                )
+                .await;
                 if !passed {
                     return json_response(
                         StatusCode::OK,
@@ -562,12 +596,7 @@ mod guided_lesson {
             };
             (false, feedback.to_string())
         } else {
-            let error_text = if run.ok {
-                String::new()
-            } else {
-                run.error.clone()
-            };
-            edunexa::app::validate_project_step_for(project, step_index, &code, &run.stdout, &error_text)
+            edunexa::app::validate_project_step_for_with_behavior(project, step_index, &code, &run).await
         };
         json_response(
             StatusCode::OK,
@@ -958,6 +987,16 @@ mod guided_lesson {
                 ok_resolver(1),
             ));
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        #[test]
+        fn sandbox_request_ignores_client_supplied_assessment_data() {
+            let payload = r#"{"action":"check","step_id":"guided-function","answer":"","source":"print(1)","expected_output":"25","test_cases":[{"inputs":[{"variable":"side","value":5}],"expected_output":"25"}],"passed":true}"#;
+            let parsed = run(parse_sandbox_request(post(payload))).expect("request parses");
+            assert_eq!(parsed.action, "check");
+            assert_eq!(parsed.step_id, "guided-function");
+            assert_eq!(parsed.source, "print(1)");
+            assert!(parsed.answer.is_empty());
         }
 
         #[test]

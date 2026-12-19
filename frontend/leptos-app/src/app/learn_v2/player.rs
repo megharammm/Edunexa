@@ -21,13 +21,14 @@ pub fn V2LessonView(
     complete_url: String,
     state_url: String,
     run_url: String,
+    project_href: Option<String>,
     next_lesson: Option<NextLesson>,
     legacy: &'static GuidedLesson,
 ) -> impl IntoView {
     // The lesson the student experiences: the authored scenes, then hands-on
     // practice reused from the same curriculum lesson. Persistence uses each
     // scene's or practice step's stable id, never its position in this list.
-    let practice = StoredValue::new(practice_steps(legacy));
+    let practice = StoredValue::new(practice_steps(spec, legacy));
     let practice_count = practice.with_value(|steps| steps.len());
     let scene_count = spec.scenes.len() + practice_count;
     let activities = StoredValue::new(activity_ids(spec, legacy));
@@ -42,12 +43,14 @@ pub fn V2LessonView(
     let legacy_key_val = StoredValue::new(guided_storage_key(student_id.as_deref(), &lesson_id));
     let complete_url_val = StoredValue::new(complete_url);
     let state_url_val = StoredValue::new(state_url);
+    let project_href_val = StoredValue::new(project_href);
 
     // Independent signals per concern: the animated scene only depends on
     // `scene`, so saving progress or answering a gate elsewhere never
     // re-creates a visual and resets its animation state.
     let scene = RwSignal::new(0usize);
     let done = RwSignal::new(Vec::<String>::new());
+    let code_attempts = RwSignal::new(Vec::<String>::new());
     let quiz_answers = RwSignal::new(std::collections::BTreeMap::<String, String>::new());
     let quiz_ok = RwSignal::new(std::collections::BTreeMap::<String, bool>::new());
     let drafts = RwSignal::new(std::collections::BTreeMap::<String, String>::new());
@@ -66,6 +69,7 @@ pub fn V2LessonView(
         &legacy_key_val,
         &complete_url_val,
         &state_url_val,
+        &project_href_val,
         &loaded,
     );
     // Import metadata survives every save unchanged.
@@ -78,7 +82,10 @@ pub fn V2LessonView(
     // first-lesson layout shift) migrate in memory to stable activity ids;
     // the returned record is already sanitized against this activity list.
     let parse_saved = move |raw: &str| {
-        activities.with_value(|ids| parse_v2_progress(raw, ids, is_first_lesson))
+        activities.with_value(|ids| {
+            let aliases = activity_aliases(spec);
+            parse_v2_progress_with_aliases(raw, ids, is_first_lesson, &aliases)
+        })
     };
     #[cfg(not(feature = "hydrate"))]
     let _ = &parse_saved;
@@ -89,6 +96,7 @@ pub fn V2LessonView(
             let apply = move |saved: V2Progress| {
                 scene.set(saved.scene);
                 done.set(saved.done);
+                code_attempts.set(saved.code_attempts);
                 quiz_answers.set(saved.quiz);
                 quiz_ok.set(saved.quiz_ok);
                 drafts.set(saved.drafts);
@@ -152,6 +160,7 @@ pub fn V2LessonView(
             scene: current_scene,
             scene_id: activities.with_value(|ids| ids.get(current_scene).cloned()),
             done: done.get(),
+            code_attempts: code_attempts.get(),
             quiz: quiz_answers.get(),
             quiz_ok: quiz_ok.get(),
             completed: completed.get(),
@@ -263,6 +272,7 @@ pub fn V2LessonView(
                                 run_url=run_url.clone()
                                 drafts=drafts
                                 done=done
+                                code_attempts=code_attempts
                             />
                         </div>
                     }
@@ -271,7 +281,12 @@ pub fn V2LessonView(
                 .unwrap_or_else(|| ().into_any());
         }
         let current: &'static SceneSpec = &spec.scenes[index];
-        let activity_id = scene_activity_id(spec.id, current.id);
+        let activity_id = match current.kind {
+            SceneKind::Code(CodeSpec::Curriculum { step_id }) => {
+                step_activity_id(spec.id, step_id)
+            }
+            _ => scene_activity_id(spec.id, current.id),
+        };
         let visual_view = match &current.kind {
             SceneKind::Explain { visual } => match visual {
                 None => ().into_any(),
@@ -343,6 +358,7 @@ pub fn V2LessonView(
                     run_url=run_url.clone()
                     drafts=drafts
                     done=done
+                    code_attempts=code_attempts
                 />
             }
             .into_any(),
@@ -356,6 +372,7 @@ pub fn V2LessonView(
                             run_url=run_url.clone()
                             drafts=drafts
                             done=done
+                            code_attempts=code_attempts
                         />
                     }
                     .into_any(),
@@ -365,6 +382,18 @@ pub fn V2LessonView(
                     .into_any(),
                 }
             }
+            SceneKind::Code(CodeSpec::Authored(activity)) => view! {
+                <CodePractice
+                    index=index
+                    activity_id=activity_id.clone()
+                    task=CodeTask::Authored(activity)
+                    run_url=run_url.clone()
+                    drafts=drafts
+                    done=done
+                    code_attempts=code_attempts
+                />
+            }
+            .into_any(),
             _ => ().into_any(),
         };
         let appendix_view = match &current.kind {
@@ -381,6 +410,25 @@ pub fn V2LessonView(
             .into_any(),
             _ => ().into_any(),
         };
+        let objective_view = if index == 0
+            && matches!(spec.id, "module-2-assessment" | "module-3-assessment")
+        {
+            view! {
+                <section class="lv-assessment-objectives" aria-label="Assessment objectives">
+                    <h2 class="lv-eyebrow">"WHAT THIS ASSESSMENT CHECKS"</h2>
+                    <ul>
+                        {legacy
+                            .objectives
+                            .iter()
+                            .map(|objective| view! { <li>{*objective}</li> })
+                            .collect_view()}
+                    </ul>
+                </section>
+            }
+            .into_any()
+        } else {
+            ().into_any()
+        };
         view! {
             <div class="lv-scene">
                 <p class="lv-eyebrow">{current.eyebrow}</p>
@@ -390,6 +438,7 @@ pub fn V2LessonView(
                     .iter()
                     .map(|paragraph| view! { <p class="lv-body">{*paragraph}</p> })
                     .collect_view()}
+                {objective_view}
                 {visual_view}
                 {code_view}
                 {quiz_view}
@@ -422,18 +471,35 @@ pub fn V2LessonView(
         let is_completed = completed.get();
         let done_now = done.get();
         let code_total = code_indexes.with_value(|indexes| indexes.len());
-        let code_done = code_indexes.with_value(|indexes| {
+        let code_activity_ids = code_indexes.with_value(|indexes| {
             indexes
                 .iter()
-                .filter(|index| done_now.contains(&activity_id_at(**index)))
-                .count()
+                .map(|index| activity_id_at(*index))
+                .collect::<Vec<_>>()
         });
+        let code_attempts_now = code_attempts.get();
+        let (code_attempted, code_done) =
+            code_attempt_counts(&code_activity_ids, &code_attempts_now, &done_now);
         let quiz_done = quiz_ok
             .get()
             .values()
             .filter(|passed| **passed)
             .count()
             .min(quiz_total);
+        let assessment_result = if spec.id == "module-2-assessment" {
+            let (title, message) =
+                module_two_assessment_result(code_done, code_total, quiz_done, quiz_total);
+            view! {
+                <section class="lv-assessment-result" role="status" aria-label="Module 2 assessment result">
+                    <p class="lv-eyebrow">"ASSESSMENT RESULT"</p>
+                    <h2 class="lv-next-title">{title}</h2>
+                    <p class="lv-body">{message}</p>
+                </section>
+            }
+            .into_any()
+        } else {
+            ().into_any()
+        };
         view! {
             <section class="lv-complete">
                 <div class="lv-check" aria-hidden="true">"✓"</div>
@@ -446,11 +512,14 @@ pub fn V2LessonView(
                         .map(|takeaway| view! { <li>{*takeaway}</li> })
                         .collect_view()}
                 </ul>
-                {(code_total > 0).then(|| view! {
-                    <p class="lv-body lv-complete-summary">
-                        {format!("You passed {code_done} of {code_total} coding exercises and {quiz_done} of {quiz_total} knowledge checks.")}
-                    </p>
-                })}
+                <p class="lv-body lv-complete-summary">
+                    {if code_total > 0 {
+                        format!("You attempted {code_attempted} of {code_total} coding exercises and passed {code_done} of {code_total}. You passed {quiz_done} of {quiz_total} knowledge checks.")
+                    } else {
+                        format!("You passed {quiz_done} of {quiz_total} knowledge checks.")
+                    }}
+                </p>
+                {assessment_result}
                 {if is_completed {
                     view! {
                         <a class="lv-btn lv-btn-primary" href=back_href_val.get_value()>
@@ -486,6 +555,13 @@ pub fn V2LessonView(
                     .into_any(),
                     None => ().into_any(),
                 }}
+                {project_href_val.get_value().map(|href| view! {
+                    <div class="lv-next lv-project-next">
+                        <p class="lv-eyebrow">"PUT IT INTO PRACTICE"</p>
+                        <p class="lv-body">"Apply this module's ideas in the project. You can start it now or return to it later."</p>
+                        <a class="lv-btn lv-btn-primary" href=href>"Open module project"</a>
+                    </div>
+                })}
                 <button
                     type="button"
                     class="lv-btn lv-btn-ghost"
@@ -562,6 +638,48 @@ pub fn V2LessonView(
                 </div>
             </footer>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod assessment_result_tests {
+    use super::{code_attempt_counts, module_two_assessment_result};
+
+    #[test]
+    fn module_two_result_reports_readiness_only_after_every_gate_passes() {
+        let (title, message) = module_two_assessment_result(6, 6, 3, 3);
+        assert!(title.contains("Assessment passed"));
+        assert!(title.contains("Study Session Tracker"));
+        assert!(message.contains("boundary reasoning"));
+        assert!(message.contains("branch selection"));
+        assert!(message.contains("loop tracing"));
+        assert!(message.contains("project progress"));
+
+        let (title, message) = module_two_assessment_result(4, 6, 2, 3);
+        assert!(title.contains("need practice"));
+        assert!(message.contains("2 coding exercises"));
+        assert!(message.contains("1 knowledge check remain"));
+        assert!(message.contains("completion status are preserved"));
+    }
+
+    #[test]
+    fn code_attempt_summary_counts_distinct_known_activities_and_keeps_old_passes_honest() {
+        let code_ids = vec![
+            "lesson:step:first".to_string(),
+            "lesson:step:second".to_string(),
+        ];
+        let attempts = vec![
+            "lesson:step:second".to_string(),
+            "lesson:step:second".to_string(),
+            "unrelated:step:activity".to_string(),
+        ];
+        let passed = vec!["lesson:step:first".to_string()];
+        assert_eq!(code_attempt_counts(&code_ids, &attempts, &passed), (2, 1));
+
+        // An older record may contain a pass but no attempt ledger. Passing
+        // necessarily implies an attempt, so the displayed count stays true.
+        assert_eq!(code_attempt_counts(&code_ids, &[], &passed), (1, 1));
+        assert_eq!(code_attempt_counts(&code_ids, &[], &[]), (0, 0));
     }
 }
 
@@ -661,41 +779,73 @@ pub struct NextLesson {
     pub preview: String,
 }
 
-/// Hands-on practice for a lesson, taken from its own curriculum steps: at
-/// most one guided exercise, one debug exercise and one independent exercise,
-/// in curriculum order. The exercises are never duplicated here.
-pub(super) fn practice_steps(legacy: &'static GuidedLesson) -> Vec<&'static GuidedStep> {
-    let codes: Vec<&'static GuidedStep> = legacy
-        .steps
-        .iter()
-        .filter(|step| step.kind == GuidedKind::Code)
-        .collect();
-    let debugs: Vec<&'static GuidedStep> = legacy
-        .steps
-        .iter()
-        .filter(|step| step.kind == GuidedKind::Debug)
-        .collect();
-    let mut picked: Vec<&'static GuidedStep> = Vec::new();
-    for candidate in [
-        codes.first().copied(),
-        debugs.first().copied(),
-        codes.last().copied(),
-    ] {
-        if let Some(step) = candidate {
-            if !picked.iter().any(|chosen| chosen.id == step.id) {
-                picked.push(step);
-            }
-        }
+fn module_two_assessment_result(
+    code_done: usize,
+    code_total: usize,
+    quiz_done: usize,
+    quiz_total: usize,
+) -> (String, String) {
+    if code_done == code_total && quiz_done == quiz_total {
+        (
+            "Assessment passed · ready for the Study Session Tracker".to_string(),
+            format!(
+                "You passed {code_done} coding exercises and {quiz_done} knowledge checks. You demonstrated boundary reasoning, correct branch selection, loop tracing, and accumulation. The Study Session Tracker has its own project progress and does not change this lesson's completion status."
+            ),
+        )
+    } else {
+        (
+            "Assessment checks still need practice".to_string(),
+            format!(
+                "{} coding exercise{} and {} knowledge check{} remain. Review the feedback on those activities to see what to try next. Any saved activity progress and existing lesson-completion status are preserved.",
+                code_total.saturating_sub(code_done),
+                if code_total.saturating_sub(code_done) == 1 { "" } else { "s" },
+                quiz_total.saturating_sub(quiz_done),
+                if quiz_total.saturating_sub(quiz_done) == 1 { "" } else { "s" }
+            ),
+        )
     }
-    picked.sort_by_key(|step| {
-        legacy
-            .steps
-            .iter()
-            .position(|candidate| candidate.id == step.id)
-            .unwrap_or(usize::MAX)
-    });
-    picked.truncate(3);
-    picked
+}
+
+fn code_attempt_counts(
+    code_activity_ids: &[String],
+    attempts: &[String],
+    passed: &[String],
+) -> (usize, usize) {
+    let attempted = code_activity_ids
+        .iter()
+        .filter(|id| attempts.contains(id) || passed.contains(id))
+        .count();
+    let passed_count = code_activity_ids
+        .iter()
+        .filter(|id| passed.contains(id))
+        .count();
+    (attempted, passed_count)
+}
+
+/// Hands-on practice for a lesson, taken from every Code and Debug step in
+/// that lesson's curriculum, in author-defined order. This preserves the
+/// progression from guided work through debugging to independent practice;
+/// it does not discard activities to fit an arbitrary per-lesson limit.
+pub(super) fn practice_steps(
+    spec: &'static LessonSpec,
+    legacy: &'static GuidedLesson,
+) -> Vec<&'static GuidedStep> {
+    let embedded: Vec<&str> = spec
+        .scenes
+        .iter()
+        .filter_map(|scene| match scene.kind {
+            SceneKind::Code(CodeSpec::Curriculum { step_id }) => Some(step_id),
+            _ => None,
+        })
+        .collect();
+    legacy
+        .steps
+        .iter()
+        .filter(|step| {
+            matches!(step.kind, GuidedKind::Code | GuidedKind::Debug)
+                && !embedded.contains(&step.id)
+        })
+        .collect()
 }
 
 /// Ordered stable activity ids for a V2 lesson: authored scene ids first,
@@ -708,19 +858,42 @@ pub(super) fn activity_ids(
     let mut ids: Vec<String> = spec
         .scenes
         .iter()
-        .map(|scene| scene_activity_id(spec.id, scene.id))
+        .map(|scene| match scene.kind {
+            SceneKind::Code(CodeSpec::Curriculum { step_id }) => {
+                step_activity_id(spec.id, step_id)
+            }
+            _ => scene_activity_id(spec.id, scene.id),
+        })
         .collect();
     ids.extend(
-        practice_steps(legacy)
+        practice_steps(spec, legacy)
             .iter()
             .map(|step| step_activity_id(spec.id, step.id)),
     );
     ids
 }
 
+/// Legacy activity ids saved by earlier V2 builds: an embedded code scene
+/// was keyed by its scene id before it was unified with the curriculum step.
+/// The current stable step ids are the mapping targets and never change.
+pub(super) fn activity_aliases(spec: &'static LessonSpec) -> Vec<(String, String)> {
+    spec.scenes
+        .iter()
+        .filter_map(|scene| match scene.kind {
+            SceneKind::Code(CodeSpec::Curriculum { step_id }) => Some((
+                scene_activity_id(spec.id, scene.id),
+                step_activity_id(spec.id, step_id),
+            )),
+            _ => None,
+        })
+        .filter(|(legacy, current)| legacy != current)
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 enum CodeTask {
     Step(&'static GuidedStep),
+    Authored(&'static AuthoredCodeSpec),
     FirstRun {
         prompt: &'static str,
         starter: &'static str,
@@ -739,6 +912,7 @@ fn CodePractice(
     run_url: String,
     drafts: RwSignal<std::collections::BTreeMap<String, String>>,
     done: RwSignal<Vec<String>>,
+    code_attempts: RwSignal<Vec<String>>,
 ) -> impl IntoView {
     let (prompt, instructions, starter, expected_output, expected_behaviour, hints, step_id) =
         match task {
@@ -750,6 +924,15 @@ fn CodePractice(
                 step.expected_behaviour,
                 step.hints,
                 Some(step.id),
+            ),
+            CodeTask::Authored(activity) => (
+                activity.prompt,
+                activity.instructions,
+                activity.starter,
+                activity.expected_output,
+                activity.expected_behaviour,
+                activity.hints,
+                Some(activity.id),
             ),
             CodeTask::FirstRun {
                 prompt,
@@ -792,6 +975,12 @@ fn CodePractice(
             return;
         }
         save_draft();
+        let attempt_id = key_val.get_value();
+        code_attempts.update(|list| {
+            if !list.contains(&attempt_id) {
+                list.push(attempt_id);
+            }
+        });
         busy.set(true);
         feedback.set((String::new(), String::new()));
         #[cfg(feature = "hydrate")]
@@ -932,6 +1121,11 @@ fn CodePractice(
     } else {
         expected_output.to_string()
     };
+    let expected_label = if expected_output.is_empty() {
+        "Expected behavior"
+    } else {
+        "Expected output"
+    };
     view! {
         <div class="lv-code-task">
             <p class="lv-code-prompt">{prompt}</p>
@@ -946,7 +1140,7 @@ fn CodePractice(
                 let shown = expected_display.clone();
                 view! {
                     <div class="lv-expected">
-                        <span class="lv-expected-label">"Expected output"</span>
+                        <span class="lv-expected-label">{expected_label}</span>
                         <pre>{shown}</pre>
                     </div>
                 }

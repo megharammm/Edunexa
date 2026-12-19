@@ -11,6 +11,7 @@ mod learn_v2;
 mod reward_policy;
 
 use guided_slides::GuidedLessonView;
+pub use learn_v2::{authored_code_activity, AuthoredCodeSpec, AuthoredOutputRule};
 
 pub fn shell(options: LeptosOptions) -> impl IntoView {
     view! {
@@ -2898,69 +2899,57 @@ fn calls_at_least(code: &str, needle: &str, minimum: usize) -> bool {
     code.matches(needle).count() >= minimum
 }
 
-/// Hardened final-project checks layered over the line-level ones: comments are
-/// stripped, computed values may not be hardcoded as string literals, and each
-/// helper must actually be defined and called.
-fn final_project_requirement_passed_hardened(index: usize, source: &str, lines: &[String]) -> bool {
-    if !final_project_requirement_passed(index, source, lines) {
-        return false;
-    }
-    let code = code_without_comments(source);
-    let no_literal = |text: &str| !has_string_literal(&code, text);
-    match index {
-        0 => {
-            calls_at_least(&code, "greet(", 2)
-                && code.contains("return")
-                && code.contains("name")
-                && code.contains("print(")
-                && no_literal("Welcome, Asha!")
-        }
-        1 => {
-            (code.contains("learner[\"course\"]") || code.contains("learner['course']"))
-                && no_literal("Course: Python Beginner")
-        }
-        2 => {
-            (code.contains("learner[\"scores\"]") || code.contains("learner['scores']"))
-                && code.contains("len(")
-                && no_literal("Scores: [70, 82, 65, 90]")
-                && no_literal("Attempts: 4")
-        }
-        3 => {
-            calls_at_least(&code, "grade_for(", 2)
-                && code.contains("elif")
-                && code.contains("[-1]")
-                && no_literal("Latest grade: Excellent")
-        }
-        4 => {
-            calls_at_least(&code, "total_score(", 2)
-                && code.contains("for ")
-                && code.contains("+=")
-                && code.contains("return")
-                && code.contains("round(")
-                && no_literal("Total: 307")
-                && no_literal("Average: 76.75")
-        }
-        5 => {
-            calls_at_least(&code, "passed_count(", 2)
-                && code.contains("if ")
-                && code.contains("+=")
-                && code.contains("return")
-                && no_literal("Passed subjects: 4")
-        }
-        6 => {
-            calls_at_least(&code, "summary_line(", 2)
-                && code.contains("print(")
-                && no_literal("Passed 4 of 4 subjects")
-        }
-        _ => false,
+fn project_field_value<'a>(lines: &'a [String], label: &str) -> Option<&'a str> {
+    let prefix = format!("{label}:");
+    lines.iter().find_map(|line| {
+        line.trim()
+            .strip_prefix(&prefix)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn project_score_values(lines: &[String]) -> Option<Vec<i64>> {
+    serde_json::from_str(project_field_value(lines, "Scores")?).ok()
+}
+
+fn project_grade_label(score: i64) -> &'static str {
+    if score >= 90 {
+        "Excellent"
+    } else if score >= 60 {
+        "Pass"
+    } else {
+        "Retry"
     }
 }
 
+fn project_score_total(scores: &[i64]) -> Option<i64> {
+    scores
+        .iter()
+        .try_fold(0i64, |total, score| total.checked_add(*score))
+}
+
+fn project_expected_average(scores: &[i64]) -> Option<f64> {
+    if scores.is_empty() {
+        return None;
+    }
+    let total = project_score_total(scores)?;
+    Some(round_half_even((total as f64 / scores.len() as f64) * 100.0) / 100.0)
+}
+
+/// The sample values in the brief are examples; its scenario permits changing
+/// them consistently. These checks keep the report labels and calculations
+/// tied to the displayed score list instead of one literal output.
 fn final_project_requirement_passed(index: usize, source: &str, lines: &[String]) -> bool {
     match index {
         0 => {
             lines.iter().any(|line| line.contains("STUDY PROGRESS TRACKER"))
-                && lines.iter().any(|line| line.trim() == "Welcome, Asha!")
+                && lines.iter().any(|line| {
+                    line.trim()
+                        .strip_prefix("Welcome, ")
+                        .map(|name| name.ends_with('!') && name.len() > 1)
+                        .unwrap_or(false)
+                })
                 && regex_search("\\bdef\\s+greet\\s*\\(", "", source)
                 && regex_search("\\breturn\\b", "", source)
         }
@@ -2970,31 +2959,92 @@ fn final_project_requirement_passed(index: usize, source: &str, lines: &[String]
                 && regex_search("\"course\"\\s*:", "", source)
         }
         2 => {
-            lines.iter().any(|line| line.trim() == "Scores: [70, 82, 65, 90]")
-                && lines.iter().any(|line| line.trim() == "Attempts: 4")
+            let scores = project_score_values(lines);
+            let attempts = project_field_value(lines, "Attempts")
+                .and_then(|value| value.parse::<usize>().ok());
+            scores.as_ref().zip(attempts).map(|(scores, attempts)| scores.len() == attempts).unwrap_or(false)
                 && regex_search("\\bscores\\s*=\\s*\\[", "", source)
         }
         3 => {
-            lines.iter().any(|line| line.trim() == "Latest grade: Excellent")
+            let expected = project_score_values(lines)
+                .and_then(|scores| scores.last().copied())
+                .map(project_grade_label);
+            expected.is_some_and(|expected| project_field_value(lines, "Latest grade") == Some(expected))
                 && regex_search("\\bdef\\s+grade_for\\s*\\(", "", source)
                 && regex_search("\\breturn\\b", "", source)
         }
         4 => {
-            lines.iter().any(|line| line.trim() == "Total: 307")
-                && lines.iter().any(|line| line.trim() == "Average: 76.75")
+            let scores = project_score_values(lines);
+            let expected_total = scores.as_deref().and_then(project_score_total);
+            let expected_average = scores.as_deref().and_then(project_expected_average);
+            let actual_total = project_field_value(lines, "Total").and_then(|value| value.parse::<i64>().ok());
+            let actual_average = project_field_value(lines, "Average").and_then(|value| value.parse::<f64>().ok());
+            expected_total == actual_total
+                && expected_average.zip(actual_average).map(|(expected, actual)| (expected - actual).abs() < 0.000_001).unwrap_or(false)
                 && regex_search("\\bdef\\s+total_score\\s*\\(", "", source)
                 && regex_search("\\bfor\\b", "", source)
         }
         5 => {
-            lines.iter().any(|line| line.trim() == "Passed subjects: 4")
+            let expected = project_score_values(lines).map(|scores| scores.iter().filter(|score| **score >= 60).count());
+            let actual = project_field_value(lines, "Passed subjects").and_then(|value| value.parse::<usize>().ok());
+            expected == actual
                 && regex_search("\\bdef\\s+passed_count\\s*\\(", "", source)
         }
         6 => {
-            lines.iter().any(|line| line.trim() == "Passed 4 of 4 subjects")
+            let summary = project_score_values(lines).map(|scores| {
+                let passed = scores.iter().filter(|score| **score >= 60).count();
+                format!("Passed {passed} of {} subjects", scores.len())
+            });
+            summary.as_ref().is_some_and(|expected| lines.iter().any(|line| line.trim() == expected))
                 && project_heading_surrounded(lines, "STUDY PROGRESS TRACKER")
                 && project_last_line_encouraging(lines)
                 && regex_search("\\bdef\\s+summary_line\\s*\\(", "", source)
         }
+        _ => false,
+    }
+}
+
+/// Hardened structural checks complement the changed-input executions below:
+/// comments cannot satisfy the source checks, named helpers remain required,
+/// and the taught collection/loop structures stay present. Functional
+/// correctness comes from the actual sample and changed-input runs.
+fn final_project_requirement_passed_hardened(index: usize, source: &str, lines: &[String]) -> bool {
+    if !final_project_requirement_passed(index, source, lines) {
+        return false;
+    }
+    let code = code_without_comments(source);
+    match index {
+        0 => {
+            calls_at_least(&code, "greet(", 2)
+                && code.contains("return")
+                && code.contains("name")
+                && code.contains("print(")
+        }
+        1 => code.contains("learner[\"course\"]") || code.contains("learner['course']"),
+        2 => {
+            (code.contains("learner[\"scores\"]") || code.contains("learner['scores']"))
+                && code.contains("len(")
+        }
+        3 => {
+            calls_at_least(&code, "grade_for(", 2)
+                && code.contains("elif")
+                && code.contains("[-1]")
+        }
+        4 => {
+            calls_at_least(&code, "total_score(", 2)
+                && code.contains("for ")
+                && has_accumulator_update(&code)
+                && code.contains("return")
+                && code.contains("round(")
+        }
+        5 => {
+            calls_at_least(&code, "passed_count(", 2)
+                && code.contains("for ")
+                && code.contains("if ")
+                && has_accumulator_update(&code)
+                && code.contains("return")
+        }
+        6 => calls_at_least(&code, "summary_line(", 2) && code.contains("print("),
         _ => false,
     }
 }
@@ -3050,6 +3100,283 @@ pub fn validate_project_step_for(
         format!("Step {} passed. {}", step_index + 1, project.steps[step_index].success),
     )
 }
+#[cfg(feature = "ssr")]
+fn labelled_values(lines: &[String], prefix: &str, suffix: &str) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            trimmed
+                .strip_prefix(prefix)?
+                .strip_suffix(suffix)
+                .map(|value| value.trim().to_string())
+        })
+        .collect()
+}
+
+#[cfg(feature = "ssr")]
+async fn run_module2_project_case(
+    source: &str,
+    case: &BehaviorCase,
+) -> Result<Vec<String>, String> {
+    let (program_run, _test_run) = run_python_behavior_test(
+        source,
+        &case.inputs,
+        &case.range_values,
+        &case.call_overrides,
+        case.list_values.as_deref(),
+        case.test_source,
+    )
+    .await;
+    if !program_run.ok {
+        return Err(format!(
+            "The project could not run with changed values. {}",
+            python_error_feedback(&program_run.error, source)
+        ));
+    }
+    Ok(output_lines(&program_run.stdout))
+}
+
+/// Re-runs the Study Session Tracker with server-owned values. Each scenario
+/// targets the checkpoint's actual objective: branch selection, loop bounds,
+/// loop progress, and the continue-based even total.
+#[cfg(feature = "ssr")]
+async fn validate_module2_project_with_behavior(
+    step_index: usize,
+    source: &str,
+    base: (bool, String),
+) -> (bool, String) {
+    if step_index >= 1 {
+        for (score, expected) in [(95i64, "Excellent"), (59, "Retry"), (60, "Pass")] {
+            let case = behavior_case(
+                vec![behavior_input("best_score", BehaviorInputValue::Int(score))],
+                None,
+                "",
+                None,
+                "",
+            );
+            let lines = match run_module2_project_case(source, &case).await {
+                Ok(lines) => lines,
+                Err(feedback) => return (false, feedback),
+            };
+            if project_field_value(&lines, "Result") != Some(expected) {
+                return (
+                    false,
+                    "The Result line did not follow the best score. Use best_score in the if/elif/else chain and test >= 90 before >= 60.".to_string(),
+                );
+            }
+        }
+    }
+    if step_index >= 2 {
+        let case = behavior_case_with_range_queue(
+            behavior_case(Vec::new(), None, "", None, ""),
+            &[&[10, 11]],
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        if labelled_values(&lines, "Session ", " complete") != ["10", "11"] {
+            return (
+                false,
+                "The session lines did not follow the loop values. Print each value from the range loop instead of four fixed lines.".to_string(),
+            );
+        }
+    }
+    if step_index >= 3 {
+        let case = behavior_case(
+            vec![behavior_input("remaining", BehaviorInputValue::Int(2))],
+            None,
+            "",
+            None,
+            "",
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        if labelled_values(&lines, "Countdown: ", "") != ["2", "1"] {
+            return (
+                false,
+                "The countdown did not follow its starting value. Print the loop variable and decrease it on every pass.".to_string(),
+            );
+        }
+    }
+    if step_index >= 4 {
+        let case = behavior_case_with_range_queue(
+            behavior_case(Vec::new(), None, "", None, ""),
+            &[&[1, 2, 3, 4], &[2, 4, 6]],
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        if project_field_value(&lines, "Even total") != Some("12") {
+            return (
+                false,
+                "The even total did not follow the loop range. Use continue for odd values and add only the even ones to the accumulator.".to_string(),
+            );
+        }
+    }
+    if step_index >= 5 {
+        let case = behavior_case_with_range_queue(
+            behavior_case(
+                vec![
+                    behavior_input("best_score", BehaviorInputValue::Int(95)),
+                    behavior_input("remaining", BehaviorInputValue::Int(2)),
+                ],
+                None,
+                "",
+                None,
+                "",
+            ),
+            &[&[10, 11], &[2, 4, 6]],
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        let consistent = project_field_value(&lines, "Result") == Some("Excellent")
+            && labelled_values(&lines, "Session ", " complete") == ["10", "11"]
+            && labelled_values(&lines, "Countdown: ", "") == ["2", "1"]
+            && project_field_value(&lines, "Even total") == Some("12")
+            && project_heading_surrounded(&lines, "STUDY SESSION TRACKER")
+            && project_last_line_encouraging(&lines);
+        if !consistent {
+            return (
+                false,
+                "The finished tracker did not stay consistent when several values changed. Every line must come from the variables and loops, not from copied sample output.".to_string(),
+            );
+        }
+    }
+    base
+}
+
+#[cfg(feature = "ssr")]
+pub async fn validate_project_step_for_with_behavior(
+    project: &ProjectDef,
+    step_index: usize,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    let error = if run.ok { "" } else { run.error.as_str() };
+    let base = validate_project_step_for(project, step_index, source, &run.stdout, error);
+    if !base.0 {
+        return base;
+    }
+    if project.id == "study-session-tracker" {
+        return validate_module2_project_with_behavior(step_index, source, base).await;
+    }
+    if project.id != "study-progress-tracker" {
+        return base;
+    }
+
+    let inputs = if step_index >= 2 {
+        vec![behavior_input("scores", behavior_ints(&[59, 60, 91]))]
+    } else if step_index == 1 {
+        vec![behavior_input(
+            "learner",
+            behavior_dict(vec![
+                ("name", BehaviorInputValue::Text("Mia")),
+                ("course", BehaviorInputValue::Text("Rust")),
+                ("goal", BehaviorInputValue::Text("Build a tracker")),
+            ]),
+        )]
+    } else {
+        Vec::new()
+    };
+    let test_source = match step_index {
+        0 => "print(greet(\"Noor\"))\n",
+        1 => "print(learner[\"course\"])\n",
+        2 => "print(learner[\"scores\"])\nprint(len(learner[\"scores\"]))\n",
+        3 => "print(grade_for(59))\nprint(grade_for(60))\nprint(grade_for(90))\n",
+        4 => "print(total_score([3, 5]))\n",
+        5 => "print(passed_count([59, 60, 91]))\n",
+        _ => "print(summary_line(2, 3))\n",
+    };
+    let expected_test_output = match step_index {
+        0 => "Welcome, Noor!",
+        1 => "Rust",
+        2 => "[59, 60, 91]\n3",
+        3 => "Retry\nPass\nExcellent",
+        4 => "8",
+        5 => "2",
+        _ => "Passed 2 of 3 subjects",
+    };
+    let case = behavior_case_with_call_override(
+        behavior_case(inputs, None, test_source, None, expected_test_output),
+        "greet",
+        0,
+        BehaviorInputValue::Text("Mia"),
+    );
+    let (changed_run, test_run) = run_python_behavior_test(
+        source,
+        &case.inputs,
+        &case.range_values,
+        &case.call_overrides,
+        case.list_values.as_deref(),
+        case.test_source,
+    )
+    .await;
+    if !changed_run.ok {
+        return (
+            false,
+            format!(
+                "The sample passed, but the changed-input project check could not run. {}",
+                python_error_feedback(&changed_run.error, source)
+            ),
+        );
+    }
+    let changed_lines = output_lines(&changed_run.stdout);
+    let changed_matches = changed_lines
+        .iter()
+        .any(|line| line.trim() == "Welcome, Mia!")
+        && match step_index {
+            0 => true,
+            1 => project_field_value(&changed_lines, "Course") == Some("Rust"),
+            2 => project_score_values(&changed_lines).as_deref() == Some(&[59, 60, 91])
+                && project_field_value(&changed_lines, "Attempts") == Some("3"),
+            3 => project_field_value(&changed_lines, "Latest grade") == Some("Excellent"),
+            4 => {
+                project_field_value(&changed_lines, "Total") == Some("210")
+                    && project_field_value(&changed_lines, "Average") == Some("70.0")
+            }
+            5 => project_field_value(&changed_lines, "Passed subjects") == Some("2"),
+            _ => changed_lines
+                .iter()
+                .any(|line| line.trim() == "Passed 2 of 3 subjects"),
+        };
+    if !changed_matches {
+        return (
+            false,
+            "The sample passed, but a changed name or score list did not update the project report. Use the stored values and calculate each result from them.".to_string(),
+        );
+    }
+    let changed_base = validate_project_step_for(
+        project,
+        step_index,
+        source,
+        &changed_run.stdout,
+        "",
+    );
+    if !changed_base.0 {
+        return (
+            false,
+            format!(
+                "The sample passed, but the changed-input report failed: {}",
+                changed_base.1
+            ),
+        );
+    }
+    if !test_run.ok || normalize_guided_output(&test_run.stdout) != normalize_guided_output(&case.expected_test_output) {
+        return (
+            false,
+            "The sample passed, but a helper returned a hard-coded result for a changed input. Check that each function uses its arguments and handles the boundary values.".to_string(),
+        );
+    }
+    base
+}
+
 #[derive(Clone, Debug)]
 pub struct ProjectState {
     pub active_step: usize,
@@ -3122,6 +3449,46 @@ enum PyVal {
     Dict(Vec<(PyVal, PyVal)>),
     Builtin(String),
     Func(String),
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+enum BehaviorInputValue {
+    None,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(&'static str),
+    List(Vec<BehaviorInputValue>),
+    Dict(Vec<(&'static str, BehaviorInputValue)>),
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct BehaviorInput {
+    variable: &'static str,
+    value: BehaviorInputValue,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct BehaviorCallOverride {
+    function: &'static str,
+    argument_index: usize,
+    value: BehaviorInputValue,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct BehaviorCase {
+    inputs: Vec<BehaviorInput>,
+    /// Server-owned range() sequences, consumed in call order.
+    range_values: Vec<Vec<i64>>,
+    call_overrides: Vec<BehaviorCallOverride>,
+    list_values: Option<Vec<BehaviorInputValue>>,
+    test_source: &'static str,
+    expected_program_output: Option<String>,
+    expected_test_output: String,
 }
 
 #[cfg(feature = "ssr")]
@@ -3354,6 +3721,10 @@ struct UserFunction {
 struct Interp {
     scopes: Vec<std::collections::HashMap<String, PyVal>>,
     funcs: Vec<std::collections::HashMap<String, UserFunction>>,
+    test_overrides: std::collections::HashMap<String, PyVal>,
+    test_call_overrides: Vec<BehaviorCallOverride>,
+    test_range_values: Vec<Vec<i64>>,
+    test_list_values: Option<Vec<PyVal>>,
     out: String,
     out_chars: usize,
     out_lines: usize,
@@ -3365,9 +3736,22 @@ struct Interp {
 #[cfg(feature = "ssr")]
 impl Interp {
     fn new() -> Self {
+        Self::with_test_overrides(Vec::new(), Vec::new(), Vec::new(), None)
+    }
+
+    fn with_test_overrides(
+        overrides: Vec<(String, PyVal)>,
+        range_values: Vec<Vec<i64>>,
+        call_overrides: Vec<BehaviorCallOverride>,
+        list_values: Option<Vec<PyVal>>,
+    ) -> Self {
         Interp {
             scopes: vec![std::collections::HashMap::new()],
             funcs: vec![std::collections::HashMap::new()],
+            test_overrides: overrides.into_iter().collect(),
+            test_call_overrides: call_overrides,
+            test_range_values: range_values,
+            test_list_values: list_values,
             out: String::new(),
             out_chars: 0,
             out_lines: 0,
@@ -3375,6 +3759,47 @@ impl Interp {
             steps: 0,
             call_depth: 0,
         }
+    }
+
+    fn assign_with_test_override(&mut self, target: &ast::Expr, value: PyVal) -> PyVal {
+        if self.scopes.len() == 1 {
+            if let ast::Expr::Name(name) = target {
+                if let Some(replacement) = self.test_overrides.remove(&name.id.to_string()) {
+                    return replacement;
+                }
+            }
+        }
+        value
+    }
+
+    fn take_test_iterable(&mut self, iterable: PyVal) -> Result<Vec<PyVal>, String> {
+        if matches!(iterable, PyVal::List(_)) {
+            if let Some(values) = self.test_list_values.take() {
+                if values.len() > MAX_COLLECTION_ITEMS {
+                    return Err(
+                        "OverflowError: list is too large for this workspace".to_string()
+                    );
+                }
+                return Ok(values);
+            }
+        }
+        iterable_to_vec(&iterable)
+    }
+
+    fn missing_test_overrides(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.test_overrides.keys().cloned().collect();
+        names.extend(self.test_call_overrides.iter().map(|call| {
+            format!("{} argument {}", call.function, call.argument_index + 1)
+        }));
+        names.sort();
+        names
+    }
+
+    fn clear_output(&mut self) {
+        self.out.clear();
+        self.out_chars = 0;
+        self.out_lines = 0;
+        self.truncated = false;
     }
 
     // Output is capped *during* execution: once a print() would pass the
@@ -3504,14 +3929,16 @@ impl Interp {
             ast::Stmt::Assign(a) => {
                 let value = self.eval(&a.value)?;
                 for target in &a.targets {
-                    self.assign_target(target, value.clone())?;
+                    let assigned = self.assign_with_test_override(target, value.clone());
+                    self.assign_target(target, assigned)?;
                 }
                 Ok(Flow::Normal)
             }
             ast::Stmt::AnnAssign(a) => {
                 if let Some(value_expr) = &a.value {
                     let value = self.eval(value_expr)?;
-                    self.assign_target(&a.target, value)?;
+                    let assigned = self.assign_with_test_override(&a.target, value);
+                    self.assign_target(&a.target, assigned)?;
                 }
                 Ok(Flow::Normal)
             }
@@ -3531,7 +3958,7 @@ impl Interp {
             }
             ast::Stmt::For(f) => {
                 let iterable = self.eval(&f.iter)?;
-                let items = iterable_to_vec(&iterable)?;
+                let items = self.take_test_iterable(iterable)?;
                 let mut broke = false;
                 for item in items {
                     self.bump()?;
@@ -4009,7 +4436,7 @@ impl Interp {
         }
         let items = {
             let value = self.eval(&gen.iter)?;
-            iterable_to_vec(&value)?
+            self.take_test_iterable(value)?
         };
         let mut names = Vec::new();
         collect_target_names(&gen.target, &mut names);
@@ -4064,7 +4491,7 @@ impl Interp {
         }
         let items = {
             let value = self.eval(&gen.iter)?;
-            iterable_to_vec(&value)?
+            self.take_test_iterable(value)?
         };
         let mut names = Vec::new();
         collect_target_names(&gen.target, &mut names);
@@ -4254,6 +4681,24 @@ impl Interp {
         args: Vec<PyVal>,
         kwargs: Vec<(String, PyVal)>,
     ) -> Result<PyVal, String> {
+        let mut args = args;
+        if let Some(position) = self
+            .test_call_overrides
+            .iter()
+            .position(|override_value| override_value.function == function.name)
+        {
+            let override_value = self.test_call_overrides.remove(position);
+            let value = behavior_value_to_py(&override_value.value);
+            if override_value.argument_index < args.len() {
+                args[override_value.argument_index] = value;
+            } else {
+                return Err(format!(
+                    "The behavior test could not override argument {} for {}.",
+                    override_value.argument_index + 1,
+                    function.name
+                ));
+            }
+        }
         if self.call_depth >= MAX_CALL_DEPTH {
             return Err(
                 "RecursionError: maximum recursion depth exceeded in this workspace. Check that recursive functions have a base case."
@@ -4595,6 +5040,13 @@ impl Interp {
                 };
                 if step == 0 {
                     return Err("ValueError: range() arg 3 must not be zero".to_string());
+                }
+                if !self.test_range_values.is_empty() {
+                    let values = self.test_range_values.remove(0);
+                    if values.len() > MAX_COLLECTION_ITEMS {
+                        return Err("OverflowError: range() result is too large for this workspace".to_string());
+                    }
+                    return Ok(PyVal::List(values.into_iter().map(PyVal::Int).collect()));
                 }
                 let count: i128 = if step > 0 {
                     if stop > start {
@@ -5834,7 +6286,6 @@ fn binop_values(op: &ast::Operator, left: &PyVal, right: &PyVal) -> Result<PyVal
     }
 }
 
-#[cfg(feature = "ssr")]
 fn round_half_even(x: f64) -> f64 {
     let floor = x.floor();
     let diff = x - floor;
@@ -6208,39 +6659,42 @@ fn validate_expr(expr: &ast::Expr, count: &mut usize) -> Result<(), String> {
 }
 
 #[cfg(feature = "ssr")]
-pub async fn run_python_sandbox(source: &str) -> RunResult {
-    if source.chars().count() > MAX_STUDENT_CODE_LENGTH {
-        return RunResult {
-            ok: false,
-            stdout: String::new(),
-            stderr: String::new(),
-            error: format!("Keep your Python program under {MAX_STUDENT_CODE_LENGTH} characters."),
-        };
+const MAX_SANDBOX_TEST_CODE_CHARS: usize = 2_000;
+
+#[cfg(feature = "ssr")]
+fn sandbox_failure(error: impl Into<String>) -> RunResult {
+    RunResult {
+        ok: false,
+        stdout: String::new(),
+        stderr: String::new(),
+        error: error.into(),
     }
-    let suite = match rustpython_parser::parse_program(source, "<student-code>") {
-        Ok(suite) => suite,
-        Err(e) => {
-            let detail = e.to_string();
+}
+
+#[cfg(feature = "ssr")]
+fn parse_sandbox_suite(source: &str) -> Result<Vec<ast::Stmt>, RunResult> {
+    match rustpython_parser::parse_program(source, "<student-code>") {
+        Ok(suite) => {
+            let mut count = 0usize;
+            validate_suite(&suite, &mut count).map_err(sandbox_failure)?;
+            Ok(suite)
+        }
+        Err(error) => {
+            let detail = error.to_string();
             let first = detail.lines().next().unwrap_or("invalid syntax").to_string();
-            let msg = if first.to_lowercase().contains("syntaxerror") {
+            let message = if first.to_lowercase().contains("syntaxerror") {
                 first
             } else {
                 format!("SyntaxError: {first}")
             };
-            return RunResult {
-                ok: false,
-                stdout: String::new(),
-                stderr: String::new(),
-                error: msg.chars().take(4000).collect(),
-            };
+            Err(sandbox_failure(message.chars().take(4_000).collect::<String>()))
         }
-    };
-    let mut count = 0usize;
-    if let Err(msg) = validate_suite(&suite, &mut count) {
-        return RunResult { ok: false, stdout: String::new(), stderr: String::new(), error: msg };
     }
-    let mut interp = Interp::new();
-    let outcome = interp.exec_suite(&suite);
+}
+
+#[cfg(feature = "ssr")]
+fn sandbox_run_suite(interp: &mut Interp, suite: &[ast::Stmt]) -> RunResult {
+    let outcome = interp.exec_suite(suite);
     match outcome {
         Ok(Flow::Normal) => RunResult {
             ok: true,
@@ -6266,13 +6720,131 @@ pub async fn run_python_sandbox(source: &str) -> RunResult {
             stderr: String::new(),
             error: "SyntaxError: 'return' outside function".to_string(),
         },
-        Err(msg) => RunResult {
+        Err(message) => RunResult {
             ok: false,
             stdout: interp.out_text(),
             stderr: String::new(),
-            error: msg.chars().take(4000).collect(),
+            error: message.chars().take(4_000).collect(),
         },
     }
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_value_to_py(value: &BehaviorInputValue) -> PyVal {
+    match value {
+        BehaviorInputValue::None => PyVal::None,
+        BehaviorInputValue::Bool(value) => PyVal::Bool(*value),
+        BehaviorInputValue::Int(value) => PyVal::Int(*value),
+        BehaviorInputValue::Float(value) => PyVal::Float(*value),
+        BehaviorInputValue::Text(value) => PyVal::Str((*value).to_string()),
+        BehaviorInputValue::List(values) => {
+            PyVal::List(values.iter().map(behavior_value_to_py).collect())
+        }
+        BehaviorInputValue::Dict(values) => PyVal::Dict(
+            values
+                .iter()
+                .map(|(key, value)| {
+                    (PyVal::Str((*key).to_string()), behavior_value_to_py(value))
+                })
+                .collect(),
+        ),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn run_python_behavior_case(
+    source: &str,
+    inputs: &[BehaviorInput],
+    range_values: &[Vec<i64>],
+    call_overrides: &[BehaviorCallOverride],
+    list_values: Option<&[BehaviorInputValue]>,
+    test_source: &str,
+) -> (RunResult, RunResult) {
+    if source.chars().count() > MAX_STUDENT_CODE_LENGTH {
+        let error = sandbox_failure(format!(
+            "Keep your Python program under {MAX_STUDENT_CODE_LENGTH} characters."
+        ));
+        return (error, RunResult::default());
+    }
+    if test_source.chars().count() > MAX_SANDBOX_TEST_CODE_CHARS {
+        return (
+            sandbox_failure("The server behavior check exceeded its fixed size limit."),
+            RunResult::default(),
+        );
+    }
+    let source_suite = match parse_sandbox_suite(source) {
+        Ok(suite) => suite,
+        Err(error) => return (error, RunResult::default()),
+    };
+    let test_suite = match parse_sandbox_suite(test_source) {
+        Ok(suite) => suite,
+        Err(error) => {
+            return (
+                sandbox_failure("The server behavior check could not be parsed."),
+                error,
+            )
+        }
+    };
+    let mut override_names = std::collections::HashSet::new();
+    let mut overrides = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        if !override_names.insert(input.variable) {
+            return (
+                sandbox_failure("The server behavior check has duplicate input overrides."),
+                RunResult::default(),
+            );
+        }
+        overrides.push((input.variable.to_string(), behavior_value_to_py(&input.value)));
+    }
+    let list_values: Option<Vec<PyVal>> = list_values
+        .map(|values| values.iter().map(behavior_value_to_py).collect());
+    let mut interp = Interp::with_test_overrides(
+        overrides,
+        range_values.to_vec(),
+        call_overrides.to_vec(),
+        list_values,
+    );
+    let program_run = sandbox_run_suite(&mut interp, &source_suite);
+    if !program_run.ok {
+        return (program_run, RunResult::default());
+    }
+    let missing = interp.missing_test_overrides();
+    if !missing.is_empty() {
+        return (
+            sandbox_failure(format!(
+                "The behavior check could not replace the required input(s): {}.",
+                missing.join(", ")
+            )),
+            RunResult::default(),
+        );
+    }
+    interp.clear_output();
+    let test_run = sandbox_run_suite(&mut interp, &test_suite);
+    (program_run, test_run)
+}
+
+#[cfg(feature = "ssr")]
+pub async fn run_python_sandbox(source: &str) -> RunResult {
+    run_python_behavior_case(source, &[], &[], &[], None, "").0
+}
+
+#[cfg(feature = "ssr")]
+async fn run_python_behavior_test(
+    source: &str,
+    inputs: &[BehaviorInput],
+    range_values: &[Vec<i64>],
+    call_overrides: &[BehaviorCallOverride],
+    list_values: Option<&[BehaviorInputValue]>,
+    test_source: &str,
+) -> (RunResult, RunResult) {
+    run_python_behavior_case(
+        source,
+        inputs,
+        range_values,
+        call_overrides,
+        list_values,
+        test_source,
+    )
 }
 
 
@@ -8236,6 +8808,36 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
     (false, feedback.to_string())
 }
 
+fn m3_source_rule_is_covered_by_behavior(step_id: &str, pattern: &str) -> bool {
+    matches!(
+        (step_id, pattern),
+        ("debug-return", r"\breturn\s+a\s*\+\s*b")
+            | ("guided-average", r"\btotal\s*\+=")
+            | ("passing-count", r"\bpassed\s*\+=")
+            | ("initials", r"\binitials\s*\+=")
+            | ("robust-average", r"\btotal\s*\+=")
+    )
+}
+
+fn m3_behavior_step_is_configured(lesson_sort: u32, step_id: &str) -> bool {
+    matches!(
+        (lesson_sort, step_id),
+        (1, "guided-function" | "debug-return" | "independent-function" | "safe-divide")
+            | (2, "guided-default" | "debug-comma" | "independent-default" | "clamp")
+            | (3, "guided-list" | "debug-key" | "independent-list" | "student-dict")
+            | (4, "guided-average" | "debug-keyerror" | "independent-count" | "passing-count")
+            | (5, "guided-username" | "debug-unpack" | "independent-words" | "initials")
+            | (6, "guided-profile" | "debug-nested-index" | "independent-students" | "update-nested")
+            | (7, "debug-average" | "debug-two-bugs" | "fix-count" | "robust-average")
+            | (8, "guided-task-a" | "debug-return-place" | "independent-task-b")
+    )
+}
+
+fn has_accumulator_update(source: &str) -> bool {
+    regex_search(r"\b\w+\s*\+=", "", source)
+        || regex_search(r"\b\w+\s*=\s*\w+\s*\+\s*\w+", "", source)
+}
+
 pub fn validate_guided_code(
     lesson_sort: u32,
     step: &GuidedStep,
@@ -8245,7 +8847,6 @@ pub fn validate_guided_code(
     if !run.error.is_empty() {
         return (false, python_error_feedback(&run.error, source));
     }
-    let normalized_output = normalize_guided_output(&run.stdout);
     if step.custom_check {
         let custom_minimum = match (lesson_sort, step.id) {
             (9, "guided") => Some(1),
@@ -8261,6 +8862,674 @@ pub fn validate_guided_code(
     let Some(check) = &step.check else {
         return (false, "This activity has no checker.".to_string());
     };
+    if m3_behavior_step_is_configured(lesson_sort, step.id) {
+        let source_requires: Vec<SourceRule> = check
+            .source_requires
+            .iter()
+            .copied()
+            .filter(|rule| !m3_source_rule_is_covered_by_behavior(step.id, rule.pattern))
+            .collect();
+        let checked = validate_code_check_with_source_rules(
+            check,
+            step.explanation,
+            source,
+            run,
+            &source_requires,
+        );
+        if !checked.0 {
+            return checked;
+        }
+        if matches!(
+            step.id,
+            "guided-average" | "passing-count" | "initials" | "robust-average"
+        ) && !has_accumulator_update(source)
+        {
+            return (
+                false,
+                "Use a loop accumulator to build the result from the input values.".to_string(),
+            );
+        }
+        return checked;
+    }
+    validate_code_check(check, step.explanation, source, run)
+}
+
+#[cfg(feature = "ssr")]
+pub fn validate_authored_code(
+    activity: &learn_v2::AuthoredCodeSpec,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    validate_authored_code_with_test_runs(activity, source, run, &[])
+}
+
+/// Creates the server-only changed-input programs required by authored
+/// behavior activities. Only one direct literal assignment for each named
+/// variable is rewritten; all other learner code is preserved.
+#[cfg(feature = "ssr")]
+pub fn authored_code_test_sources(
+    activity: &learn_v2::AuthoredCodeSpec,
+    source: &str,
+) -> Result<Vec<String>, String> {
+    let (variable, threshold) = match activity.output_rule {
+        AuthoredOutputRule::ComparisonBoundary {
+            variable,
+            threshold,
+        }
+        | AuthoredOutputRule::DecisionBoundary {
+            variable,
+            threshold,
+            ..
+        } => (variable, threshold),
+        AuthoredOutputRule::InputCases { cases } => {
+            if cases.is_empty() {
+                return Err("This activity has no behavioral test cases.".to_string());
+            }
+            let mut sources = Vec::with_capacity(cases.len());
+            for case in cases {
+                if case.inputs.is_empty() {
+                    return Err(
+                        "Each behavioral test needs at least one changed input.".to_string()
+                    );
+                }
+                let mut test_source = source.to_string();
+                for (index, input) in case.inputs.iter().enumerate() {
+                    if case.inputs[..index]
+                        .iter()
+                        .any(|previous| previous.variable == input.variable)
+                    {
+                        return Err(format!(
+                            "The test input {} is listed more than once.",
+                            input.variable
+                        ));
+                    }
+                    test_source = replace_authored_integer_assignment(
+                        &test_source,
+                        input.variable,
+                        input.value,
+                    )
+                    .ok_or_else(|| {
+                        format!(
+                            "Set {} to one whole-number value so the checker can test different inputs.",
+                            input.variable
+                        )
+                    })?;
+                }
+                sources.push(test_source);
+            }
+            return Ok(sources);
+        }
+        AuthoredOutputRule::TypedInputCases { cases } => {
+            if cases.is_empty() {
+                return Err("This activity has no behavioral test cases.".to_string());
+            }
+            let mut sources = Vec::with_capacity(cases.len());
+            for case in cases {
+                if case.inputs.is_empty() {
+                    return Err(
+                        "Each behavioral test needs at least one changed input.".to_string()
+                    );
+                }
+                let mut test_source = source.to_string();
+                for (index, input) in case.inputs.iter().enumerate() {
+                    if case.inputs[..index]
+                        .iter()
+                        .any(|previous| previous.variable == input.variable)
+                    {
+                        return Err(format!(
+                            "The test input {} is listed more than once.",
+                            input.variable
+                        ));
+                    }
+                    let literal = authored_input_python_literal(input.value);
+                    test_source = replace_authored_typed_assignment(
+                        &test_source,
+                        input.variable,
+                        &literal,
+                        input.value,
+                    )
+                    .ok_or_else(|| {
+                        format!(
+                            "Set {} to one direct literal value so the checker can test different inputs.",
+                            input.variable
+                        )
+                    })?;
+                }
+                sources.push(test_source);
+            }
+            return Ok(sources);
+        }
+        _ => return Ok(Vec::new()),
+    };
+    let values = [
+        threshold.saturating_sub(1),
+        threshold,
+        threshold.saturating_add(1),
+    ];
+    values
+        .into_iter()
+        .map(|value| {
+            replace_authored_integer_assignment(source, variable, value).ok_or_else(|| {
+                format!(
+                    "Set {variable} to one whole-number value so the checker can test the values around {threshold}."
+                )
+            })
+        })
+        .collect()
+}
+
+/// Validates an authored activity against its original run and any
+/// server-executed changed-value cases.
+#[cfg(feature = "ssr")]
+pub fn validate_authored_code_with_test_runs(
+    activity: &learn_v2::AuthoredCodeSpec,
+    source: &str,
+    run: &RunResult,
+    test_runs: &[RunResult],
+) -> (bool, String) {
+    if !run.ok || !run.error.is_empty() {
+        return (false, python_error_feedback(&run.error, source));
+    }
+    let (passed, feedback) =
+        validate_code_check(&activity.check, activity.explanation, source, run);
+    if !passed {
+        return (false, feedback);
+    }
+    match activity.output_rule {
+        AuthoredOutputRule::CheckDefinition => (true, feedback),
+        AuthoredOutputRule::IncrementCurrent { variable, amount } => {
+            let starting_value = source.lines().find_map(|line| {
+                let (name, value) = line.trim().split_once('=')?;
+                (name.trim() == variable)
+                    .then(|| value.trim().parse::<i64>().ok())
+                    .flatten()
+            });
+            let Some(starting_value) = starting_value else {
+                return (
+                    false,
+                    format!("Start by assigning a whole number to {variable}."),
+                );
+            };
+            let expected = starting_value.saturating_add(amount).to_string();
+            let actual = normalize_guided_output(&run.stdout);
+            if actual == expected {
+                (true, feedback)
+            } else {
+                (false, format!("The output should be the starting value plus {amount}. Update and display {variable}, then compare the console."))
+            }
+        }
+        AuthoredOutputRule::NonEmptyOutput => {
+            if normalize_guided_output(&run.stdout).trim().is_empty() {
+                (
+                    false,
+                    "Your code ran, but the console is empty. Use print() to display your own message.".to_string(),
+                )
+            } else {
+                (true, feedback)
+            }
+        }
+        AuthoredOutputRule::ComparisonBoundary {
+            variable,
+            threshold,
+        } => {
+            let Some(starting_value) = authored_integer_assignment(source, variable) else {
+                return (
+                    false,
+                    format!("Set {variable} to one whole-number value so the checker can test the values around {threshold}."),
+                );
+            };
+            let expected = if starting_value >= threshold {
+                "True"
+            } else {
+                "False"
+            };
+            if normalize_guided_output(&run.stdout) != expected {
+                return (
+                    false,
+                    format!("With {variable} set to {starting_value}, the comparison should print {expected}. Use the current value in your comparison."),
+                );
+            }
+            validate_authored_boundary_runs(
+                activity.output_rule,
+                variable,
+                threshold,
+                test_runs,
+                feedback,
+            )
+        }
+        AuthoredOutputRule::DecisionBoundary {
+            variable,
+            threshold,
+            ..
+        } => {
+            let Some(starting_value) = authored_integer_assignment(source, variable) else {
+                return (
+                    false,
+                    format!("Set {variable} to one whole-number value so the checker can test the values around {threshold}."),
+                );
+            };
+            let expected = expected_authored_boundary_output(activity.output_rule, starting_value);
+            if normalize_guided_output(&run.stdout) != expected {
+                return (
+                    false,
+                    format!("With {variable} set to {starting_value}, this decision should print {expected}. Check which branch runs at the boundary."),
+                );
+            }
+            validate_authored_boundary_runs(
+                activity.output_rule,
+                variable,
+                threshold,
+                test_runs,
+                feedback,
+            )
+        }
+        AuthoredOutputRule::InputCases { cases } => {
+            validate_authored_input_cases(cases, test_runs, feedback)
+        }
+        AuthoredOutputRule::TypedInputCases { cases } => {
+            validate_authored_typed_input_cases(cases, test_runs, feedback)
+        }
+    }
+}
+
+fn validate_authored_input_cases(
+    cases: &[learn_v2::AuthoredTestCase],
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    let expected: Vec<(String, &str)> = cases
+        .iter()
+        .map(|case| {
+            let inputs = case
+                .inputs
+                .iter()
+                .map(|input| format!("{} = {}", input.variable, input.value))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (inputs, case.expected_output)
+        })
+        .collect();
+    validate_authored_case_outputs(&expected, test_runs, success_feedback)
+}
+
+fn validate_authored_typed_input_cases(
+    cases: &[learn_v2::AuthoredTypedTestCase],
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    let expected: Vec<(String, &str)> = cases
+        .iter()
+        .map(|case| {
+            let inputs = case
+                .inputs
+                .iter()
+                .map(|input| {
+                    format!(
+                        "{} = {}",
+                        input.variable,
+                        authored_input_python_literal(input.value)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            (inputs, case.expected_output)
+        })
+        .collect();
+    validate_authored_case_outputs(&expected, test_runs, success_feedback)
+}
+
+fn validate_authored_case_outputs(
+    cases: &[(String, &str)],
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    if test_runs.len() != cases.len() {
+        return (
+            false,
+            "The changed-input checks did not finish. Run Check answer again.".to_string(),
+        );
+    }
+    for (case, test_run) in cases.iter().zip(test_runs) {
+        let (_inputs, expected_output) = case;
+        if !test_run.ok || !test_run.error.is_empty() {
+            let error = if test_run.error.is_empty() {
+                "Python could not finish this test.".to_string()
+            } else {
+                python_error_feedback(&test_run.error, "")
+            };
+            return (
+                false,
+                format!("A changed-input check could not finish. {error}"),
+            );
+        }
+        let expected = normalize_guided_output(expected_output);
+        let actual = normalize_guided_output(&test_run.stdout);
+        if actual != expected {
+            return (
+                false,
+                "The program did not produce the expected result for a changed input. Trace which value the code uses and check every branch or loop update.".to_string(),
+            );
+        }
+    }
+    (true, success_feedback)
+}
+
+fn validate_authored_boundary_runs(
+    rule: AuthoredOutputRule,
+    variable: &str,
+    threshold: i64,
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    if test_runs.len() != 3 {
+        return (
+            false,
+            "The boundary checks did not finish. Run Check answer again.".to_string(),
+        );
+    }
+    for (value, test_run) in [
+        threshold.saturating_sub(1),
+        threshold,
+        threshold.saturating_add(1),
+    ]
+    .into_iter()
+    .zip(test_runs)
+    {
+        if !test_run.ok || !test_run.error.is_empty() {
+            let error = if test_run.error.is_empty() {
+                "Python could not finish this test.".to_string()
+            } else {
+                python_error_feedback(&test_run.error, "")
+            };
+            return (
+                false,
+                format!("The test with {variable} = {value} could not run. {error}"),
+            );
+        }
+        let expected = expected_authored_boundary_output(rule, value);
+        let actual = normalize_guided_output(&test_run.stdout);
+        if actual != expected {
+            return (
+                false,
+                format!("With {variable} set to {value}, expected {expected}, but the program printed a different result. Use the variable's current value so the result changes at the boundary."),
+            );
+        }
+    }
+    (true, success_feedback)
+}
+
+fn expected_authored_boundary_output(rule: AuthoredOutputRule, value: i64) -> &'static str {
+    match rule {
+        AuthoredOutputRule::ComparisonBoundary { threshold, .. } => {
+            if value >= threshold {
+                "True"
+            } else {
+                "False"
+            }
+        }
+        AuthoredOutputRule::DecisionBoundary {
+            threshold,
+            pass_output,
+            fail_output,
+            ..
+        } => {
+            if value >= threshold {
+                pass_output
+            } else {
+                fail_output
+            }
+        }
+        _ => "",
+    }
+}
+
+fn authored_integer_assignment(source: &str, variable: &str) -> Option<i64> {
+    source.lines().find_map(|line| {
+        let code = line.split_once('#').map_or(line, |(code, _)| code);
+        let (name, value) = code.split_once('=')?;
+        if name.trim() != variable || value.trim_start().starts_with('=') {
+            return None;
+        }
+        value.trim().parse::<i64>().ok()
+    })
+}
+
+fn authored_input_python_literal(value: learn_v2::AuthoredInputValue) -> String {
+    match value {
+        learn_v2::AuthoredInputValue::Integer(number) => number.to_string(),
+        learn_v2::AuthoredInputValue::Text(text) => {
+            serde_json::to_string(text).expect("a string always serializes as JSON")
+        }
+        learn_v2::AuthoredInputValue::Boolean(value) => {
+            if value { "True" } else { "False" }.to_string()
+        }
+        learn_v2::AuthoredInputValue::NoneValue => "None".to_string(),
+        learn_v2::AuthoredInputValue::List(values) => format!(
+            "[{}]",
+            values
+                .iter()
+                .map(|value| authored_input_python_literal(*value))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        learn_v2::AuthoredInputValue::Dict(values) => format!(
+            "{{{}}}",
+            values
+                .iter()
+                .map(|(key, value)| format!(
+                    "{}: {}",
+                    serde_json::to_string(key).expect("a string always serializes as JSON"),
+                    authored_input_python_literal(*value)
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn authored_typed_literal_matches(
+    source_value: &str,
+    expected: learn_v2::AuthoredInputValue,
+) -> bool {
+    let value = source_value.trim();
+    match expected {
+        learn_v2::AuthoredInputValue::Integer(_) => value.parse::<i64>().is_ok(),
+        learn_v2::AuthoredInputValue::Text(_) => is_python_string_literal(value),
+        learn_v2::AuthoredInputValue::Boolean(_) => matches!(value, "True" | "False"),
+        learn_v2::AuthoredInputValue::NoneValue => value == "None",
+        learn_v2::AuthoredInputValue::List(_) => is_balanced_literal_container(value, '[', ']'),
+        learn_v2::AuthoredInputValue::Dict(_) => is_balanced_literal_container(value, '{', '}'),
+    }
+}
+
+fn is_python_string_literal(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let Some(quote @ (b'\'' | b'"')) = bytes.first().copied() else {
+        return false;
+    };
+    if bytes.len() < 2 || bytes.last() != Some(&quote) {
+        return false;
+    }
+    let mut index = 1;
+    while index < bytes.len() - 1 {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'\n' | b'\r' => return false,
+            byte if byte == quote => return false,
+            _ => index += 1,
+        }
+    }
+    index == bytes.len() - 1
+}
+
+fn is_balanced_literal_container(value: &str, opening: char, closing: char) -> bool {
+    let trimmed = value.trim();
+    if !trimmed.starts_with(opening) || !trimmed.ends_with(closing) {
+        return false;
+    }
+    let mut stack = Vec::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in trimmed.char_indices() {
+        if let Some(active_quote) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        if character == '\'' || character == '"' {
+            quote = Some(character);
+            continue;
+        }
+        match character {
+            '[' => stack.push(']'),
+            '{' => stack.push('}'),
+            ']' | '}' => {
+                if stack.pop() != Some(character) {
+                    return false;
+                }
+                if stack.is_empty() && index + character.len_utf8() != trimmed.len() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    quote.is_none() && !escaped && stack.is_empty()
+}
+
+fn replace_authored_typed_assignment(
+    source: &str,
+    variable: &str,
+    replacement: &str,
+    expected: learn_v2::AuthoredInputValue,
+) -> Option<String> {
+    let mut matching_assignments = 0usize;
+    let mut lines = Vec::new();
+    for line in source.lines() {
+        let comment_at = line.find('#').unwrap_or(line.len());
+        let code = &line[..comment_at];
+        let comment = &line[comment_at..];
+        let Some((name, value)) = code.split_once('=') else {
+            lines.push(line.to_string());
+            continue;
+        };
+        if name.trim() != variable || value.trim_start().starts_with('=') {
+            lines.push(line.to_string());
+            continue;
+        }
+        matching_assignments += 1;
+        if !authored_typed_literal_matches(value, expected) {
+            return None;
+        }
+        let equals_at = name.len();
+        let leading_space = value.len() - value.trim_start().len();
+        let trailing_space = value.len() - value.trim_end().len();
+        let suffix = if trailing_space == 0 {
+            ""
+        } else {
+            &value[value.len() - trailing_space..]
+        };
+        lines.push(format!(
+            "{}={}{}{}{}",
+            &code[..equals_at],
+            &value[..leading_space],
+            replacement,
+            suffix,
+            comment
+        ));
+    }
+    if matching_assignments != 1 {
+        return None;
+    }
+    let mut replaced = lines.join("\n");
+    if source.ends_with('\n') {
+        replaced.push('\n');
+    }
+    Some(replaced)
+}
+
+fn replace_authored_integer_assignment(
+    source: &str,
+    variable: &str,
+    replacement: i64,
+) -> Option<String> {
+    let mut matching_assignments = 0usize;
+    let mut lines = Vec::new();
+    for line in source.lines() {
+        let comment_at = line.find('#').unwrap_or(line.len());
+        let code = &line[..comment_at];
+        let comment = &line[comment_at..];
+        let Some((name, value)) = code.split_once('=') else {
+            lines.push(line.to_string());
+            continue;
+        };
+        if name.trim() != variable || value.trim_start().starts_with('=') {
+            lines.push(line.to_string());
+            continue;
+        }
+        if value.trim().parse::<i64>().is_err() {
+            lines.push(line.to_string());
+            continue;
+        }
+        matching_assignments += 1;
+        let equals_at = name.len();
+        let leading_space = value.len() - value.trim_start().len();
+        let trailing_space = value.len() - value.trim_end().len();
+        let suffix = if trailing_space == 0 {
+            ""
+        } else {
+            &value[value.len() - trailing_space..]
+        };
+        lines.push(format!(
+            "{}={}{}{}{}",
+            &code[..equals_at],
+            &value[..leading_space],
+            replacement,
+            suffix,
+            comment
+        ));
+    }
+    if matching_assignments != 1 {
+        return None;
+    }
+    let mut replaced = lines.join("\n");
+    if source.ends_with('\n') {
+        replaced.push('\n');
+    }
+    Some(replaced)
+}
+
+fn validate_code_check(
+    check: &CodeCheck,
+    explanation: &str,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    validate_code_check_with_source_rules(
+        check,
+        explanation,
+        source,
+        run,
+        check.source_requires,
+    )
+}
+
+fn validate_code_check_with_source_rules(
+    check: &CodeCheck,
+    explanation: &str,
+    source: &str,
+    run: &RunResult,
+    source_requires: &[SourceRule],
+) -> (bool, String) {
+    if !run.error.is_empty() {
+        return (false, python_error_feedback(&run.error, source));
+    }
+    let normalized_output = normalize_guided_output(&run.stdout);
     if let Some(expected_raw) = check.exact_output {
         let expected = normalize_guided_output(expected_raw);
         if normalized_output != expected {
@@ -8289,7 +9558,7 @@ pub fn validate_guided_code(
             );
         }
     }
-    for rule in check.source_requires {
+    for rule in source_requires {
         if !regex_search(rule.pattern, rule.flags, source) {
             let feedback = if rule.message.is_empty() {
                 "Your code is missing a required part of this task."
@@ -8328,7 +9597,7 @@ pub fn validate_guided_code(
             ),
         );
     }
-    (true, with_correct_prefix(step.explanation))
+    (true, with_correct_prefix(explanation))
 }
 
 pub fn validate_guided_activity(
@@ -8346,12 +9615,1173 @@ pub fn validate_guided_activity(
     }
 }
 
+#[cfg(feature = "ssr")]
+fn behavior_case(
+    inputs: Vec<BehaviorInput>,
+    range_values: Option<Vec<i64>>,
+    test_source: &'static str,
+    expected_program_output: Option<&str>,
+    expected_test_output: &str,
+) -> BehaviorCase {
+    BehaviorCase {
+        inputs,
+        range_values: range_values.into_iter().collect(),
+        call_overrides: Vec::new(),
+        list_values: None,
+        test_source,
+        expected_program_output: expected_program_output.map(str::to_string),
+        expected_test_output: expected_test_output.to_string(),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_case_with_call_override(
+    mut case: BehaviorCase,
+    function: &'static str,
+    argument_index: usize,
+    value: BehaviorInputValue,
+) -> BehaviorCase {
+    case.call_overrides.push(BehaviorCallOverride {
+        function,
+        argument_index,
+        value,
+    });
+    case
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_case_with_range_queue(
+    mut case: BehaviorCase,
+    ranges: &[&[i64]],
+) -> BehaviorCase {
+    case.range_values = ranges.iter().map(|range| range.to_vec()).collect();
+    case
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_case_with_list_values(
+    mut case: BehaviorCase,
+    values: &[BehaviorInputValue],
+) -> BehaviorCase {
+    case.list_values = Some(values.to_vec());
+    case
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_input(variable: &'static str, value: BehaviorInputValue) -> BehaviorInput {
+    BehaviorInput { variable, value }
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_ints(values: &[i64]) -> BehaviorInputValue {
+    BehaviorInputValue::List(values.iter().copied().map(BehaviorInputValue::Int).collect())
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_texts(values: &[&'static str]) -> BehaviorInputValue {
+    BehaviorInputValue::List(
+        values
+            .iter()
+            .copied()
+            .map(BehaviorInputValue::Text)
+            .collect(),
+    )
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_dict(values: Vec<(&'static str, BehaviorInputValue)>) -> BehaviorInputValue {
+    BehaviorInputValue::Dict(values)
+}
+
+/// Controlled changed-input checks for the existing M3 activity IDs. These
+/// are validator data, not lesson copy or client-submitted test definitions.
+#[cfg(feature = "ssr")]
+fn m3_behavior_cases(lesson_sort: u32, step_id: &str) -> Vec<BehaviorCase> {
+    if !(1..=8).contains(&lesson_sort) {
+        return Vec::new();
+    }
+    let input = behavior_input;
+    match (lesson_sort, step_id) {
+        (1, "guided-function") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(area_of_square(3))\nprint(area_of_square(7))\n",
+            None,
+            "9\n49",
+        )],
+        (1, "debug-return") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(add(2, 10))\nprint(add(-3, 4))\n",
+            None,
+            "12\n1",
+        )],
+        (1, "independent-function") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(grade_label(95))\nprint(grade_label(60))\nprint(grade_label(59))\n",
+            None,
+            "Excellent\nPass\nRetry",
+        )],
+        (1, "safe-divide") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(safe_divide(9, 3))\nprint(safe_divide(9, 0))\nprint(safe_divide(-8, 2))\n",
+            None,
+            "3.0\nNone\n-4.0",
+        )],
+        (2, "guided-default") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(welcome(\"Mia\"))\nprint(welcome(\"Noor\", \"Rust\"))\n",
+            None,
+            "Welcome Mia to Python\nWelcome Noor to Rust",
+        )],
+        (2, "debug-comma") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(greet(\"Asha\"))\nprint(greet(\"Mia\", \"Rust\"))\n",
+            None,
+            "Hello Asha in Python\nHello Mia in Rust",
+        )],
+        (2, "independent-default") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(repeat_word(\"ha\"))\nprint(repeat_word(\"go\", 3))\n",
+            None,
+            "haha\ngogogo",
+        )],
+        (2, "clamp") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(clamp(0))\nprint(clamp(100))\nprint(clamp(-1))\nprint(clamp(101))\nprint(clamp(40))\n",
+            None,
+            "0\n100\n0\n100\n40",
+        )],
+        (3, "guided-list") => vec![behavior_case(
+            vec![input("shopping", behavior_texts(&["tea", "eggs", "rice"]))],
+            None,
+            "",
+            Some("['curd', 'rice', 'bread']\n3"),
+            "",
+        )],
+        (3, "debug-key") => vec![behavior_case(
+            vec![input(
+                "student",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("score", BehaviorInputValue::Int(41)),
+                ]),
+            )],
+            None,
+            "",
+            Some("41"),
+            "",
+        )],
+        (3, "independent-list") => vec![behavior_case(
+            vec![input(
+                "courses",
+                behavior_texts(&["Python", "Java", "Rust"]),
+            )],
+            None,
+            "",
+            Some("['C', 'Rust', 'SQL']"),
+            "",
+        )],
+        (3, "student-dict") => vec![behavior_case(
+            vec![input(
+                "profile",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("course", BehaviorInputValue::Text("Rust")),
+                    ("score", BehaviorInputValue::Int(42)),
+                ]),
+            )],
+            None,
+            "",
+            Some("{'name': 'Mia', 'score': 85, 'city': 'Delhi'}\nTrue"),
+            "",
+        )],
+        (4, "guided-average") => vec![behavior_case(
+            vec![input("scores", behavior_ints(&[1, 2, 6]))],
+            None,
+            "",
+            Some("9\n3.0"),
+            "",
+        )],
+        (4, "debug-keyerror") => vec![
+            behavior_case(
+                vec![input(
+                    "counts",
+                    behavior_dict(vec![("Java", BehaviorInputValue::Int(41))]),
+                )],
+                None,
+                "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\n",
+                Some("41"),
+                "2\n1\n41",
+            ),
+            behavior_case(
+                vec![input("counts", behavior_dict(Vec::new()))],
+                None,
+                "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\n",
+                Some("0"),
+                "2\n1\n0",
+            ),
+            behavior_case(
+                vec![input(
+                    "counts",
+                    behavior_dict(vec![
+                        ("Python", BehaviorInputValue::Int(10)),
+                        ("C", BehaviorInputValue::Int(-2)),
+                        ("Java", BehaviorInputValue::Int(7)),
+                    ]),
+                )],
+                None,
+                "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\n",
+                Some("7"),
+                "12\n-1\n7",
+            ),
+        ],
+        (4, "independent-count") => vec![
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("1"),
+                    "1\n0\n0\n2",
+                ),
+                &[
+                    BehaviorInputValue::Text("Python"),
+                    BehaviorInputValue::Text("Rust"),
+                    BehaviorInputValue::Text("Rust"),
+                ],
+            ),
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("2"),
+                    "2\n3\n0\n0",
+                ),
+                &[
+                    BehaviorInputValue::Text("C"),
+                    BehaviorInputValue::Text("C"),
+                    BehaviorInputValue::Text("C"),
+                    BehaviorInputValue::Text("Python"),
+                    BehaviorInputValue::Text("Python"),
+                ],
+            ),
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("1"),
+                    "1\n0\n0\n0",
+                ),
+                &[BehaviorInputValue::Text("Python")],
+            ),
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("1"),
+                    "1\n1\n2\n0",
+                ),
+                &[
+                    BehaviorInputValue::Text("Java"),
+                    BehaviorInputValue::Text("Python"),
+                    BehaviorInputValue::Text("Java"),
+                    BehaviorInputValue::Text("C"),
+                ],
+            ),
+        ],
+        (4, "passing-count") => vec![behavior_case(
+            vec![input("scores", behavior_ints(&[0, 59, 60, 61, 100]))],
+            None,
+            "",
+            Some("3"),
+            "",
+        )],
+        (5, "guided-username") => vec![behavior_case(
+            vec![input("name", BehaviorInputValue::Text("Mia Chen"))],
+            None,
+            "",
+            Some("mchen"),
+            "",
+        )],
+        (5, "debug-unpack") => vec![behavior_case(
+            vec![input(
+                "line",
+                BehaviorInputValue::Text("Mia, 91, Rust"),
+            )],
+            None,
+            "",
+            Some("Mia 91"),
+            "",
+        )],
+        (5, "independent-words") => vec![behavior_case(
+            vec![input(
+                "sentence",
+                BehaviorInputValue::Text("  rust is quite clear  "),
+            )],
+            None,
+            "",
+            Some("4\nRUST"),
+            "",
+        )],
+        (5, "initials") => vec![behavior_case(
+            vec![input(
+                "name",
+                BehaviorInputValue::Text("mia chen noor"),
+            )],
+            None,
+            "",
+            Some("MCN"),
+            "",
+        )],
+        (6, "guided-profile") => vec![behavior_case(
+            vec![input(
+                "profile",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("scores", behavior_ints(&[10, 20])),
+                ]),
+            )],
+            None,
+            "",
+            Some("Mia\n[75, 20, 90]\n3"),
+            "",
+        )],
+        (6, "debug-nested-index") => vec![behavior_case(
+            vec![input(
+                "grades",
+                behavior_dict(vec![
+                    ("Asha", behavior_ints(&[11, 23])),
+                    ("Ravi", behavior_ints(&[70])),
+                ]),
+            )],
+            None,
+            "",
+            Some("23"),
+            "",
+        )],
+        (6, "independent-students") => vec![behavior_case(
+            vec![input(
+                "students",
+                BehaviorInputValue::List(vec![
+                    behavior_dict(vec![
+                        ("name", BehaviorInputValue::Text("Mia")),
+                        ("score", BehaviorInputValue::Int(41)),
+                    ]),
+                    behavior_dict(vec![
+                        ("name", BehaviorInputValue::Text("Noor")),
+                        ("score", BehaviorInputValue::Int(99)),
+                    ]),
+                ]),
+            )],
+            None,
+            "",
+            Some("Mia 41\nNoor 99"),
+            "",
+        )],
+        (6, "update-nested") => vec![behavior_case(
+            vec![input(
+                "club",
+                behavior_dict(vec![
+                    ("members", behavior_texts(&["Mia", "Noor", "Jay"])),
+                    ("count", BehaviorInputValue::Int(3)),
+                ]),
+            )],
+            None,
+            "",
+            Some("['Mia', 'Noor', 'Jay', 'Mia']\n4"),
+            "",
+        )],
+        (7, "debug-average") => vec![behavior_case(
+            vec![input("scores", behavior_ints(&[10, 20, 30]))],
+            None,
+            "",
+            Some("20.0"),
+            "",
+        )],
+        (7, "debug-two-bugs") => vec![behavior_case(
+            vec![input(
+                "student",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("scores", behavior_ints(&[20, 40, 60])),
+                ]),
+            )],
+            None,
+            "",
+            Some("Average: 40.0"),
+            "",
+        )],
+        (7, "fix-count") => vec![behavior_case(
+            vec![input(
+                "words",
+                behavior_texts(&["go", "stop", "go", "go", "stop"]),
+            )],
+            None,
+            "",
+            Some("3"),
+            "",
+        )],
+        (7, "robust-average") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(average([2, 4]))\nprint(average([1]))\n",
+            None,
+            "3.0\n1.0",
+        )],
+        (8, "guided-task-a") => vec![behavior_case_with_call_override(
+            behavior_case(
+                Vec::new(),
+                None,
+                "print(passed_count([59, 60]))\n",
+                Some("2"),
+                "1",
+            ),
+            "passed_count",
+            0,
+            behavior_ints(&[59, 60, 91]),
+        )],
+        (8, "debug-return-place") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(total_score([2, 3, 5, 8]))\nprint(total_score([7]))\n",
+            None,
+            "18\n7",
+        )],
+        (8, "independent-task-b") => vec![behavior_case_with_call_override(
+            behavior_case(
+                Vec::new(),
+                None,
+                "print(verdict(59))\nprint(verdict(60))\n",
+                Some("Asha Retry"),
+                "Retry\nPass",
+            ),
+            "verdict",
+            0,
+            BehaviorInputValue::Int(59),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(feature = "ssr")]
+pub async fn validate_guided_activity_with_behavior(
+    module_sort_order: u32,
+    lesson_sort: u32,
+    step: &GuidedStep,
+    answer: &str,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    let base = validate_guided_activity(lesson_sort, step, answer, source, run);
+    if !base.0 || module_sort_order != PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32 {
+        return base;
+    }
+    let cases = m3_behavior_cases(lesson_sort, step.id);
+    for case in cases {
+        let (program_run, test_run) = run_python_behavior_test(
+            source,
+            &case.inputs,
+            &case.range_values,
+            &case.call_overrides,
+            case.list_values.as_deref(),
+            case.test_source,
+        )
+        .await;
+        if !program_run.ok {
+            return (
+                false,
+                format!(
+                    "The sample ran, but a changed-input check could not run. {}",
+                    python_error_feedback(&program_run.error, source)
+                ),
+            );
+        }
+        if let Some(expected) = &case.expected_program_output {
+            if normalize_guided_output(&program_run.stdout)
+                != normalize_guided_output(expected)
+            {
+                return (
+                    false,
+                    "The sample output matched, but a changed-input check did not. Trace how the result is computed from each input.".to_string(),
+                );
+            }
+        }
+        if !test_run.ok {
+            return (
+                false,
+                format!(
+                    "The sample output matched, but a changed-input check failed. {}",
+                    python_error_feedback(&test_run.error, source)
+                ),
+            );
+        }
+        if normalize_guided_output(&test_run.stdout)
+            != normalize_guided_output(&case.expected_test_output)
+        {
+            return (
+                false,
+                "The sample output matched, but the function did not produce the expected result for a changed input. Check that it uses its argument and handles the boundary case.".to_string(),
+            );
+        }
+    }
+    base
+}
+
 #[cfg(test)]
 mod guided_tests {
     use super::*;
 
+    #[test]
+    fn project_query_bypasses_guided_lesson_short_circuit() {
+        assert!(guided_lesson_owns_route(None, None));
+        assert!(!guided_lesson_owns_route(
+            None,
+            Some("personal-introduction")
+        ));
+        assert!(!guided_lesson_owns_route(
+            None,
+            Some("study-session-tracker")
+        ));
+        assert!(!guided_lesson_owns_route(
+            None,
+            Some("study-progress-tracker")
+        ));
+        assert!(!guided_lesson_owns_route(Some("2"), None));
+    }
+
     fn empty_run() -> RunResult {
-        RunResult { ok: true, stdout: String::new(), stderr: String::new(), error: String::new() }
+        RunResult {
+            ok: true,
+            stdout: String::new(),
+            stderr: String::new(),
+            error: String::new(),
+        }
+    }
+
+    const TYPED_TEXT_CASES: &[learn_v2::AuthoredTypedTestCase] = &[
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "name",
+                value: learn_v2::AuthoredInputValue::Text("Mia"),
+            }],
+            expected_output: "Hello, Mia",
+        },
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "name",
+                value: learn_v2::AuthoredInputValue::Text("Noor"),
+            }],
+            expected_output: "Hello, Noor",
+        },
+    ];
+
+    const TYPED_LIST_CASES: &[learn_v2::AuthoredTypedTestCase] = &[
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "scores",
+                value: learn_v2::AuthoredInputValue::List(&[
+                    learn_v2::AuthoredInputValue::Integer(1),
+                    learn_v2::AuthoredInputValue::Integer(3),
+                    learn_v2::AuthoredInputValue::Integer(5),
+                ]),
+            }],
+            expected_output: "9",
+        },
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "scores",
+                value: learn_v2::AuthoredInputValue::List(&[]),
+            }],
+            expected_output: "0",
+        },
+    ];
+
+    const TYPED_NESTED_CASES: &[learn_v2::AuthoredTypedTestCase] = &[
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "record",
+                value: learn_v2::AuthoredInputValue::Dict(&[(
+                    "student",
+                    learn_v2::AuthoredInputValue::Dict(&[
+                        ("name", learn_v2::AuthoredInputValue::Text("Mia")),
+                        (
+                            "scores",
+                            learn_v2::AuthoredInputValue::List(&[
+                                learn_v2::AuthoredInputValue::Integer(10),
+                                learn_v2::AuthoredInputValue::Integer(20),
+                            ]),
+                        ),
+                    ]),
+                )]),
+            }],
+            expected_output: "Mia 30",
+        },
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "record",
+                value: learn_v2::AuthoredInputValue::Dict(&[(
+                    "student",
+                    learn_v2::AuthoredInputValue::Dict(&[
+                        ("name", learn_v2::AuthoredInputValue::Text("Noor")),
+                        (
+                            "scores",
+                            learn_v2::AuthoredInputValue::List(&[
+                                learn_v2::AuthoredInputValue::Integer(2),
+                                learn_v2::AuthoredInputValue::Integer(3),
+                                learn_v2::AuthoredInputValue::Integer(4),
+                            ]),
+                        ),
+                    ]),
+                )]),
+            }],
+            expected_output: "Noor 9",
+        },
+    ];
+
+    fn typed_test_activity(cases: &'static [learn_v2::AuthoredTypedTestCase]) -> AuthoredCodeSpec {
+        AuthoredCodeSpec {
+            id: "test-only-typed-inputs",
+            prompt: "",
+            instructions: &[],
+            starter: "",
+            expected_output: "",
+            expected_behaviour: "",
+            hints: &[],
+            explanation: "The program responds to each changed input.",
+            #[cfg(feature = "ssr")]
+            output_rule: AuthoredOutputRule::TypedInputCases { cases },
+            #[cfg(feature = "ssr")]
+            check: CodeCheck {
+                exact_output: None,
+                example_output: "",
+                output_pattern: "",
+                output_pattern_flags: "",
+                pattern_message: "",
+                min_output_lines: 0,
+                min_comments: 0,
+                min_print_calls: 0,
+                source_requires: &[],
+                source_forbids: &[],
+                failure: "",
+            },
+        }
+    }
+
+    #[test]
+    fn typed_behavior_cases_rewrite_text_lists_and_nested_records() {
+        let scenarios = [
+            (
+                TYPED_TEXT_CASES,
+                "name = 'Asha'\nprint('Hello, ' + name)\n",
+                vec!["Hello, Mia\n", "Hello, Noor\n"],
+            ),
+            (
+                TYPED_LIST_CASES,
+                "scores = [70, 82, 65]\nprint(sum(scores))\n",
+                vec!["9\n", "0\n"],
+            ),
+            (
+                TYPED_NESTED_CASES,
+                "record = {'student': {'name': 'Asha', 'scores': [70, 80]}}\nprint(record['student']['name'], sum(record['student']['scores']))\n",
+                vec!["Mia 30\n", "Noor 9\n"],
+            ),
+        ];
+
+        for (cases, source, outputs) in scenarios {
+            let activity = typed_test_activity(cases);
+            let sources = authored_code_test_sources(&activity, source)
+                .expect("typed literal inputs should be rewritten");
+            assert_eq!(sources.len(), cases.len());
+            assert!(sources.iter().all(|test_source| test_source != source));
+            let test_runs: Vec<RunResult> = outputs
+                .into_iter()
+                .map(|stdout| RunResult {
+                    ok: true,
+                    stdout: stdout.to_string(),
+                    ..empty_run()
+                })
+                .collect();
+            let base_run = RunResult {
+                ok: true,
+                stdout: "sample output\n".to_string(),
+                ..empty_run()
+            };
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(&activity, source, &base_run, &test_runs);
+            assert!(passed, "typed behavior cases should pass: {feedback}");
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn assessment_cases_are_looked_up_from_server_owned_ids_only() {
+        assert!(!m3_behavior_cases(4, "debug-keyerror").is_empty());
+        assert!(m3_behavior_cases(4, "client-invented-step").is_empty());
+        assert!(m3_behavior_cases(99, "guided-function").is_empty());
+
+        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries")
+            .expect("authored activity");
+        match activity.output_rule {
+            AuthoredOutputRule::InputCases { cases } => {
+                assert!(cases.len() >= 3);
+                assert!(cases.iter().all(|case| !case.inputs.is_empty()));
+            }
+            _ => panic!("expected server-owned changed-input cases"),
+        }
+        assert!(authored_code_activity(2, 2, "client-invented-activity").is_none());
+    }
+
+    fn typed_behavior_cases_reject_hardcoded_output_and_nonliteral_inputs() {
+        let activity = typed_test_activity(TYPED_TEXT_CASES);
+        let source = "name = 'Asha'\nprint('Hello, Asha')\n";
+        let generated = authored_code_test_sources(&activity, source).expect("changed inputs");
+        let base = RunResult {
+            ok: true,
+            stdout: "Hello, Asha\n".to_string(),
+            ..empty_run()
+        };
+        let hardcoded_runs = ["Hello, Asha\n", "Hello, Asha\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.to_string(),
+            ..empty_run()
+        });
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(&activity, source, &base, &hardcoded_runs);
+        assert!(!passed);
+        assert!(!feedback.contains("Mia"), "feedback leaked a hidden input: {feedback}");
+        assert!(!feedback.contains("Hello, Mia"), "feedback leaked an expected output: {feedback}");
+        assert!(authored_code_test_sources(&activity, "name = get_name()\nprint(name)\n").is_err());
+        assert!(generated[0].contains("name = \"Mia\""));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn typed_text_list_and_nested_behavior_cases_execute_in_the_sandbox() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let scenarios = [
+            (
+                TYPED_TEXT_CASES,
+                "name = 'Asha'\nprint('Hello, ' + name)\n",
+                "Hello, Asha\n",
+            ),
+            (
+                TYPED_LIST_CASES,
+                "scores = [70, 82, 65]\nprint(sum(scores))\n",
+                "217\n",
+            ),
+            (
+                TYPED_NESTED_CASES,
+                "record = {'student': {'name': 'Asha', 'scores': [70, 80]}}\nprint(record['student']['name'], sum(record['student']['scores']))\n",
+                "Asha 150\n",
+            ),
+        ];
+        for (cases, source, expected_base) in scenarios {
+            let activity = typed_test_activity(cases);
+            let base_run = runtime.block_on(run_python_sandbox(source));
+            assert!(base_run.ok, "base code did not run: {}", base_run.error);
+            assert_eq!(base_run.stdout, expected_base);
+            let test_sources = authored_code_test_sources(&activity, source).expect("test sources");
+            let test_runs: Vec<RunResult> = test_sources
+                .iter()
+                .map(|test_source| runtime.block_on(run_python_sandbox(test_source)))
+                .collect();
+            for run in &test_runs {
+                assert!(run.ok, "changed-input code did not run: {}", run.error);
+            }
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(&activity, source, &base_run, &test_runs);
+            assert!(passed, "changed-input behavior failed: {feedback}");
+        }
+    }
+
+    #[test]
+    fn authored_plan_to_program_check_requires_the_algorithm_and_runs_changed_input() {
+        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        for (source, expected) in [
+            ("number = 6\nnumber = number + 2\nprint(number)\n", "8\n"),
+            ("number = 10\nnumber = number + 2\nprint(number)\n", "12\n"),
+            ("number = 0\nnumber = number + 2\nprint(number)\n", "2\n"),
+        ] {
+            let run = RunResult {
+                ok: true,
+                stdout: expected.into(),
+                ..empty_run()
+            };
+            let (passed, _) = validate_authored_code(activity, source, &run);
+            assert!(passed, "valid algorithm did not pass for source: {source}");
+        }
+
+        let literal = RunResult {
+            ok: true,
+            stdout: "8\n".into(),
+            ..empty_run()
+        };
+        let (passed, feedback) =
+            validate_authored_code(activity, "number = 6\nprint(8)\n", &literal);
+        assert!(!passed);
+        assert!(feedback.contains("Update number"));
+
+        let wrong = RunResult {
+            ok: true,
+            stdout: "9\n".into(),
+            ..empty_run()
+        };
+        let (passed, _) = validate_authored_code(
+            activity,
+            "number = 6\nnumber = number + 2\nprint(number)\n",
+            &wrong,
+        );
+        assert!(!passed);
+    }
+
+    #[test]
+    fn batch_two_authored_output_and_end_activities_check_the_real_behavior() {
+        let open_output = authored_code_activity(1, 2, "say-something-with-print").unwrap();
+        let message = RunResult {
+            ok: true,
+            stdout: "I want to build a game!\n".into(),
+            ..empty_run()
+        };
+        assert!(
+            validate_authored_code(
+                open_output,
+                "print(\"I want to build a game!\")\n",
+                &message
+            )
+            .0
+        );
+        let empty = empty_run();
+        let (passed, feedback) = validate_authored_code(open_output, "print()\n", &empty);
+        assert!(!passed);
+        assert!(feedback.contains("console is empty"));
+
+        let end_activity = authored_code_activity(1, 4, "join-output-with-end").unwrap();
+        let joined = RunResult {
+            ok: true,
+            stdout: "Loading... done\n".into(),
+            ..empty_run()
+        };
+        assert!(
+            validate_authored_code(
+                end_activity,
+                "print(\"Loading\", end=\"... \")\nprint(\"done\")\n",
+                &joined
+            )
+            .0
+        );
+        let (passed, feedback) = validate_authored_code(
+            end_activity,
+            "print(\"Loading\")\nprint(\"... done\")\n",
+            &joined,
+        );
+        assert!(!passed);
+        assert!(feedback.contains("end="));
+    }
+
+    #[test]
+    fn comparison_and_decision_activities_require_all_changed_value_cases() {
+        let comparison = authored_code_activity(1, 5, "compare-a-score-at-the-boundary").unwrap();
+        let comparison_source = "score = 60\nprint(score >= 60)\n";
+        let cases = authored_code_test_sources(comparison, comparison_source).unwrap();
+        assert_eq!(cases.len(), 3);
+        assert!(cases[0].contains("score = 59"));
+        assert!(cases[1].contains("score = 60"));
+        assert!(cases[2].contains("score = 61"));
+        let base = RunResult {
+            ok: true,
+            stdout: "True\n".into(),
+            ..empty_run()
+        };
+        let comparison_runs = ["False\n", "True\n", "True\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.into(),
+            ..empty_run()
+        });
+        assert!(
+            validate_authored_code_with_test_runs(
+                comparison,
+                comparison_source,
+                &base,
+                &comparison_runs
+            )
+            .0
+        );
+
+        let hardcoded = "score = 60\nresult = score >= 60\nprint(\"True\")\n";
+        let hardcoded_runs = ["True\n", "True\n", "True\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.into(),
+            ..empty_run()
+        });
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(comparison, hardcoded, &base, &hardcoded_runs);
+        assert!(!passed);
+        assert!(feedback.contains("59"));
+
+        let decision = authored_code_activity(1, 7, "write-a-score-decision").unwrap();
+        let decision_source = concat!(
+            "score = 60\n",
+            "if score >= 60:\n",
+            "    print(\"Pass\")\n",
+            "else:\n",
+            "    print(\"Try again\")\n",
+        );
+        let decision_cases = authored_code_test_sources(decision, decision_source).unwrap();
+        let decision_runs = ["Try again\n", "Pass\n", "Pass\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.into(),
+            ..empty_run()
+        });
+        let decision_base = RunResult {
+            ok: true,
+            stdout: "Pass\n".into(),
+            ..empty_run()
+        };
+        assert!(
+            validate_authored_code_with_test_runs(
+                decision,
+                decision_source,
+                &decision_base,
+                &decision_runs
+            )
+            .0
+        );
+        assert!(decision_cases
+            .iter()
+            .any(|source| source.contains("score = 59")));
+        assert!(decision_cases
+            .iter()
+            .any(|source| source.contains("score = 61")));
+
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(decision, decision_source, &decision_base, &[]);
+        assert!(!passed);
+        assert!(feedback.contains("did not finish"));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn authored_plan_to_program_executes_for_both_starting_values() {
+        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        for (source, expected) in [
+            ("number = 6\nnumber = number + 2\nprint(number)\n", "8\n"),
+            ("number = 10\nnumber = number + 2\nprint(number)\n", "12\n"),
+        ] {
+            let run = runtime.block_on(run_python_sandbox(source));
+            assert!(run.ok, "Python execution failed: {}", run.error);
+            assert_eq!(run.stdout, expected);
+            assert!(validate_authored_code(activity, source, &run).0);
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_two_boundary_activities_execute_the_server_generated_cases() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let scenarios = [
+            (
+                5,
+                "compare-a-score-at-the-boundary",
+                "score = 60\nprint(score >= 60)\n",
+                ["False\n", "True\n", "True\n"],
+                "True\n",
+            ),
+            (
+                7,
+                "write-a-score-decision",
+                "score = 60\nif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Try again\")\n",
+                ["Try again\n", "Pass\n", "Pass\n"],
+                "Pass\n",
+            ),
+        ];
+        for (lesson, activity_id, source, expected_cases, expected_base) in scenarios {
+            let activity = authored_code_activity(1, lesson, activity_id).unwrap();
+            let base_run = runtime.block_on(run_python_sandbox(source));
+            assert!(base_run.ok, "base program failed: {}", base_run.error);
+            assert_eq!(base_run.stdout, expected_base);
+            let case_sources = authored_code_test_sources(activity, source).unwrap();
+            let mut case_runs = Vec::new();
+            for case_source in case_sources {
+                let case_run = runtime.block_on(run_python_sandbox(&case_source));
+                assert!(case_run.ok, "boundary test failed: {}", case_run.error);
+                case_runs.push(case_run);
+            }
+            assert_eq!(
+                case_runs
+                    .iter()
+                    .map(|run| run.stdout.as_str())
+                    .collect::<Vec<_>>(),
+                expected_cases
+            );
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(activity, source, &base_run, &case_runs);
+            assert!(passed, "server-generated boundary check failed: {feedback}");
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_three_module_two_activities_pass_changed_input_cases() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let scenarios: &[(u32, &str, &str, &str, &[&str])] = &[
+            (
+                1,
+                "write-a-boolean-boundary-check",
+                "score = 60\nprint(score >= 60)\n",
+                "True\n",
+                &["False\n", "True\n", "True\n"],
+            ),
+            (
+                2,
+                "test-score-bands-at-boundaries",
+                "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Retry\")\n",
+                "Pass\n",
+                &["Retry\n", "Pass\n", "Pass\n", "Excellent\n", "Excellent\n"],
+            ),
+            (
+                3,
+                "independent-range-bounds",
+                "start = 2\nstop = 6\nfor value in range(start, stop):\n    print(value)\n",
+                "2\n3\n4\n5\n",
+                &["1\n2\n3\n", "", "3\n4\n5\n6\n"],
+            ),
+            (
+                3,
+                "accumulate-a-changed-range",
+                "start = 1\nstop = 5\ntotal = 10\nfor value in range(start, stop):\n    total += value\nprint(total)\n",
+                "20\n",
+                &["12\n", "8\n", "7\n"],
+            ),
+            (
+                4,
+                "trace-break-and-continue",
+                "start = 1\nstop = 8\nskip_at = 3\nstop_at = 6\nfor value in range(start, stop):\n    print(\"Check\", value)\n    if value == skip_at:\n        print(\"Skip\", value)\n        continue\n    if value == stop_at:\n        print(\"Break\", value)\n        break\n    print(\"Keep\", value)\n",
+                "Check 1\nKeep 1\nCheck 2\nKeep 2\nCheck 3\nSkip 3\nCheck 4\nKeep 4\nCheck 5\nKeep 5\nCheck 6\nBreak 6\n",
+                &[
+                    "Check 0\nKeep 0\nCheck 1\nSkip 1\nCheck 2\nKeep 2\nCheck 3\nKeep 3\nCheck 4\nBreak 4\n",
+                    "Check 2\nKeep 2\nCheck 3\nKeep 3\nCheck 4\nSkip 4\nCheck 5\nBreak 5\n",
+                ],
+            ),
+            (
+                4,
+                "repair-while-loop-progress",
+                "count = 0\nlimit = 3\nwhile count < limit:\n    print(count)\n    count += 1\n",
+                "0\n1\n2\n",
+                &["2\n3\n4\n", "0\n1\n", ""],
+            ),
+            (
+                5,
+                "assessment-condition-behavior",
+                "score = 60\nattendance = 75\nprint(score >= 60 and attendance >= 75)\n",
+                "True\n",
+                &["False\n", "True\n", "False\n", "True\n"],
+            ),
+            (
+                5,
+                "assessment-decision-boundaries",
+                "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Retry\")\n",
+                "Pass\n",
+                &["Retry\n", "Pass\n", "Pass\n", "Excellent\n", "Excellent\n"],
+            ),
+            (
+                5,
+                "assessment-loop-accumulator",
+                "start = 1\nstop = 5\ntotal = 0\nfor value in range(start, stop):\n    total += value\nprint(total)\n",
+                "10\n",
+                &["12\n", "8\n", "7\n"],
+            ),
+        ];
+
+        for (lesson, activity_id, source, expected_base, expected_cases) in scenarios {
+            let activity = authored_code_activity(2, *lesson, activity_id).unwrap();
+            let base_run = runtime.block_on(run_python_sandbox(source));
+            assert!(base_run.ok, "base program failed: {}", base_run.error);
+            assert_eq!(base_run.stdout, *expected_base, "{activity_id} base output");
+            let test_sources = authored_code_test_sources(activity, source)
+                .expect("server can rewrite the declared inputs");
+            assert_eq!(test_sources.len(), expected_cases.len(), "{activity_id}");
+            let test_runs: Vec<RunResult> = test_sources
+                .iter()
+                .map(|test_source| runtime.block_on(run_python_sandbox(test_source)))
+                .collect();
+            for run in &test_runs {
+                assert!(run.ok, "{activity_id} test did not finish: {}", run.error);
+            }
+            assert_eq!(
+                test_runs
+                    .iter()
+                    .map(|run| run.stdout.as_str())
+                    .collect::<Vec<_>>(),
+                *expected_cases,
+                "{activity_id} changed-input outputs"
+            );
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(activity, source, &base_run, &test_runs);
+            assert!(passed, "{activity_id} should pass all cases: {feedback}");
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_three_branch_checker_rejects_a_fixed_fallback_output() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries").unwrap();
+        let source = "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Pass\")\n";
+        let base_run = runtime.block_on(run_python_sandbox(source));
+        assert!(base_run.ok, "base program failed: {}", base_run.error);
+        assert_eq!(base_run.stdout, "Pass\n");
+        let test_runs: Vec<RunResult> = authored_code_test_sources(activity, source)
+            .unwrap()
+            .iter()
+            .map(|test_source| runtime.block_on(run_python_sandbox(test_source)))
+            .collect();
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(activity, source, &base_run, &test_runs);
+        assert!(
+            !passed,
+            "a fixed fallback label must not pass the boundary cases"
+        );
+        assert!(!feedback.contains("score = 59"), "feedback leaked an input: {feedback}");
+        assert!(!feedback.contains("Retry"), "feedback leaked an expected output: {feedback}");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_three_while_repair_uses_the_existing_execution_limit() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let activity = authored_code_activity(2, 4, "repair-while-loop-progress").unwrap();
+        let broken = "count = 0\nlimit = 3\nwhile count < limit:\n    count -= 1\n";
+        let run = runtime.block_on(run_python_sandbox(broken));
+        assert!(!run.ok, "the broken loop must not run forever");
+        assert!(run.error.contains("ran for too long"), "{}", run.error);
+        let (passed, feedback) = validate_authored_code(activity, broken, &run);
+        assert!(!passed);
+        assert!(feedback.contains("condition"), "{feedback}");
+        assert!(feedback.contains("stopping condition"), "{feedback}");
     }
 
     fn all_guided_lessons() -> Vec<&'static GuidedLesson> {
@@ -8578,6 +11008,106 @@ mod guided_tests {
         assert_eq!(project_def_by_id("study-progress-tracker").expect("project").sidebar_label, "FINAL PROJECT");
     }
 
+    #[test]
+    fn direct_module_project_urls_open_the_requested_workspace_without_replacing_lesson_routes() {
+        let course = Course {
+            id: "python-course".to_string(),
+            title: Some("Python Beginner".to_string()),
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            ..Course::default()
+        };
+        let host = |id: &str, sort_order: i64, title: &str, marker: &str| LessonData {
+            id: id.to_string(),
+            title: title.to_string(),
+            content: marker.to_string(),
+            sort_order,
+            is_published: true,
+        };
+        let detail = CourseDetail {
+            modules: vec![
+                ModuleData {
+                    sort_order: 2,
+                    lessons: vec![host(
+                        "m2-assessment",
+                        5,
+                        "Module 2 Assessment",
+                        "# Module 2 Project -- Study Session Tracker",
+                    )],
+                    ..ModuleData::default()
+                },
+                ModuleData {
+                    sort_order: 3,
+                    lessons: vec![host(
+                        "m3-assessment",
+                        8,
+                        "Module 3 Assessment",
+                        "# Final Project -- Study Progress Tracker",
+                    )],
+                    ..ModuleData::default()
+                },
+            ],
+            ..CourseDetail::default()
+        };
+        let source = LessonSource {
+            catalogue: CatalogueData {
+                enrollments: vec![Enrollment {
+                    course_id: course.id.clone(),
+                }],
+                ..CatalogueData::default()
+            },
+            course: Some(course),
+            detail: Some(detail),
+        };
+
+        let final_html = Owner::new().with(|| {
+            let final_project = build_dialog_for(
+                &source,
+                Some("module-3-assessment".to_string()),
+                false,
+                Some("study-progress-tracker".to_string()),
+                "",
+                false,
+            )
+            .expect("direct Module 3 project route");
+            leptos::tachys::view::RenderHtml::to_html(final_project)
+        });
+        assert!(final_html.contains("python-project-workspace"));
+        assert!(final_html.contains("Study Progress Tracker"));
+        assert!(final_html.contains("study_progress_tracker.py"));
+        assert!(final_html.contains("0 of 7 steps complete"));
+
+        let module_two_html = Owner::new().with(|| {
+            let module_two_project = build_dialog_for(
+                &source,
+                Some("module-2-assessment".to_string()),
+                false,
+                Some("study-session-tracker".to_string()),
+                "",
+                false,
+            )
+            .expect("direct Module 2 project route");
+            leptos::tachys::view::RenderHtml::to_html(module_two_project)
+        });
+        assert!(module_two_html.contains("Study Session Tracker"));
+        assert!(module_two_html.contains("study_session_tracker.py"));
+        assert!(!module_two_html.contains("study_progress_tracker.py"));
+
+        let assessment_html = Owner::new().with(|| {
+            let assessment = build_dialog_for(
+                &source,
+                Some("module-3-assessment".to_string()),
+                false,
+                None,
+                "",
+                false,
+            )
+            .expect("Module 3 assessment route without project query");
+            leptos::tachys::view::RenderHtml::to_html(assessment)
+        });
+        assert!(!assessment_html.contains("python-project-workspace"));
+        assert!(assessment_html.contains("Module 3 Assessment"));
+    }
+
     #[cfg(feature = "ssr")]
     #[test]
     fn sandbox_output_limit_aborts_run_distinct_from_timeout() {
@@ -8677,19 +11207,37 @@ mod guided_tests {
         assert!(!is_python_project_lesson(Some(PYTHON_COURSE_SLUG), -1, 10));
     }
 
+    #[cfg(feature = "ssr")]
     #[test]
     fn final_project_rejects_hardcoded_output() {
         let lines = vec!["STUDY PROGRESS TRACKER".to_string(), "Welcome, Asha!".to_string()];
         let placeholder = "def greet(name):\n    return \"Welcome, Asha!\"\n\nprint(\"STUDY PROGRESS TRACKER\")\nprint(greet(\"Asha\"))";
         assert!(final_project_requirement_passed(0, placeholder, &lines));
-        assert!(!final_project_requirement_passed_hardened(0, placeholder, &lines));
+        assert!(final_project_requirement_passed_hardened(0, placeholder, &lines));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let project = project_def_by_id("study-progress-tracker").expect("final project");
+        let run = run_sandbox_blocking(placeholder);
+        assert!(run.ok);
+        let (passed, _) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            0,
+            placeholder,
+            &run,
+        ));
+        assert!(!passed, "changed-name execution must reject a fixed greeting");
         let real = "def greet(name):\n    return f\"Welcome, {name}!\"\n\nprint(\"STUDY PROGRESS TRACKER\")\nprint(greet(\"Asha\"))";
         assert!(final_project_requirement_passed_hardened(0, real, &lines));
     }
 
     #[test]
     fn final_project_rejects_comment_only_logic() {
-        let lines = vec!["Total: 307".to_string(), "Average: 76.75".to_string()];
+        let lines = vec![
+            "Scores: [70, 82, 65, 90]".to_string(),
+            "Total: 307".to_string(),
+            "Average: 76.75".to_string(),
+        ];
         let source = "def total_score(values):\n    # for value in values: total += value\n    return 307\nprint(\"Total:\", total_score([70, 82, 65, 90]))\nprint(\"Average:\", round(total_score([70, 82, 65, 90]) / 4, 2))";
         assert!(final_project_requirement_passed(4, source, &lines));
         assert!(!final_project_requirement_passed_hardened(4, source, &lines));
@@ -8697,7 +11245,10 @@ mod guided_tests {
 
     #[test]
     fn final_project_rejects_placeholder_function() {
-        let lines = vec!["Latest grade: Excellent".to_string()];
+        let lines = vec![
+            "Scores: [70, 82, 65, 90]".to_string(),
+            "Latest grade: Excellent".to_string(),
+        ];
         let source = "def grade_for(score):\n    return \"Excellent\"\nprint(\"Latest grade:\", grade_for(90))";
         assert!(final_project_requirement_passed(3, source, &lines));
         assert!(!final_project_requirement_passed_hardened(3, source, &lines));
@@ -9175,6 +11726,228 @@ Great work, keep learning!",
         assert!(passed, "final project step 7: {feedback}");
         let (passed, _) = validate_project_step_for(project_def_by_id("personal-introduction").unwrap(), 6, &project_source_sample(), &project_output_sample(), "");
         assert!(passed, "module 1 project still validates through the generic entry point");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn module_two_project_behavior_rejects_hardcoded_output_and_accepts_alternatives() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let project = project_def_by_module_lesson(2, 5).expect("module 2 project def");
+        let run = |source: &str| {
+            let result = run_sandbox_blocking(source);
+            assert!(result.ok, "project source must run: {} :: {}", result.error, source.replace('\n', " | "));
+            result
+        };
+
+        let sample = module2_project_source();
+        let sample_run = run(sample);
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            sample,
+            &sample_run,
+        ));
+        assert!(passed, "sample project should pass behavior: {feedback}");
+
+        let alternative = "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(f\"Sessions completed: {sessions_completed}\")\nprint(f\"Best score: {best_score}\")\nif best_score >= 90:\n    print(\"Result: Excellent\")\nelif best_score >= 60:\n    print(\"Result: Pass\")\nelse:\n    print(\"Result: Retry\")\nfor session in range(1, 5):\n    print(f\"Session {session} complete\")\nremaining = 3\nwhile remaining > 0:\n    print(f\"Countdown: {remaining}\")\n    remaining = remaining - 1\ntotal = 0\nfor value in range(1, 11):\n    if value % 2 != 0:\n        continue\n    total = total + value\nprint(f\"Even total: {total}\")\nprint(\"You can do this!\")\n";
+        let alternative_run = run(alternative);
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            alternative,
+            &alternative_run,
+        ));
+        assert!(passed, "equivalent implementation should pass: {feedback}");
+
+        let hardcoded = "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(\"Sessions completed:\", sessions_completed)\nprint(\"Best score:\", best_score)\nprint(\"Result: Pass\")\nprint(\"Session 1 complete\")\nprint(\"Session 2 complete\")\nprint(\"Session 3 complete\")\nprint(\"Session 4 complete\")\nremaining = 3\nprint(\"Countdown: 3\")\nprint(\"Countdown: 2\")\nprint(\"Countdown: 1\")\nprint(\"Even total: 30\")\nprint(\"Keep going!\")\nif False:\n    pass\nelif True:\n    pass\nwhile False:\n    pass\nfor _ in range(1):\n    continue\n";
+        let hardcoded_run = run(hardcoded);
+        let (base_passed, _) =
+            validate_project_step_for(project, 5, hardcoded, &hardcoded_run.stdout, "");
+        assert!(base_passed, "hardcoded source should satisfy the old shape checks");
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            hardcoded,
+            &hardcoded_run,
+        ));
+        assert!(!passed, "hardcoded sample output must fail behavior: {feedback}");
+
+        let wrong_order = sample
+            .replace("if best_score >= 90:", "if best_score >= 60:")
+            .replace("elif best_score >= 60:", "elif best_score >= 90:");
+        let wrong_order_run = run(&wrong_order);
+        let (base_passed, _) =
+            validate_project_step_for(project, 5, &wrong_order, &wrong_order_run.stdout, "");
+        assert!(base_passed, "wrong branch order still matches the sample output");
+        let (passed, _) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            &wrong_order,
+            &wrong_order_run,
+        ));
+        assert!(!passed, "wrong branch order must fail a changed best score");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn module_three_code_solutions_pass_server_changed_input_checks() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let mut checked = 0usize;
+        for lesson in PYTHON_MODULE_THREE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                assert!(run.ok, "lesson {} step {} sample failed: {}", lesson.sort_order, step.id, run.error);
+                let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+                    3,
+                    lesson.sort_order,
+                    step,
+                    "",
+                    step.solution_code,
+                    &run,
+                ));
+                assert!(passed, "lesson {} step {}: {feedback}", lesson.sort_order, step.id);
+                checked += 1;
+            }
+        }
+        assert!(checked >= 20, "expected broad Module 3 coverage, checked {checked} activities");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn module_three_l4_dictionary_activities_reject_hardcoded_answers_and_accept_equivalents() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let cases = [
+            (
+                4u32,
+                "debug-keyerror",
+                "counts = {}\nfor word in [\"Python\", \"C\", \"Python\"]:\n    counts[word] = counts.get(word, 0) + 1\nprint(0)\n",
+                false,
+            ),
+            (
+                4,
+                "debug-keyerror",
+                "counts = {}\nfor word in [\"Python\", \"C\", \"Python\"]:\n    counts[word] = counts.get(word, 0) + 1\nif \"Java\" in counts:\n    print(counts[\"Java\"])\nelse:\n    print(0)\n",
+                true,
+            ),
+            (
+                4,
+                "independent-count",
+                "counts = {\"Python\": 2, \"C\": 1}\ncounts.get(\"unused\", 0)\nprint(counts[\"Python\"])\n",
+                false,
+            ),
+            (
+                4,
+                "independent-count",
+                "words = [\"Python\", \"C\", \"Python\"]\ncounts = {}\nfor word in words:\n    seen = counts.get(word, 0)\n    counts[word] = seen + 1\nprint(counts[\"Python\"])\n",
+                true,
+            ),
+        ];
+        for (lesson_sort, step_id, source, expected) in cases {
+            let lesson = PYTHON_MODULE_THREE_LESSONS
+                .iter()
+                .find(|lesson| lesson.sort_order == lesson_sort)
+                .expect("module 3 lesson");
+            let step = lesson
+                .steps
+                .iter()
+                .find(|step| step.id == step_id)
+                .expect("activity step");
+            let run = runtime.block_on(run_python_sandbox(source));
+            assert!(run.ok, "{} should run: {}", step_id, run.error);
+            let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+                3,
+                lesson_sort,
+                step,
+                "",
+                source,
+                &run,
+            ));
+            assert_eq!(
+                passed,
+                expected,
+                "{} {}: {}",
+                step_id,
+                if expected {
+                    "should accept this equivalent implementation"
+                } else {
+                    "must reject a hardcoded answer"
+                },
+                feedback
+            );
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn final_project_changed_inputs_reject_hardcoded_and_wrong_boundary_answers() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let project = project_def_by_id("study-progress-tracker").expect("final project");
+        let sample = final_project_source();
+        let sample_run = run_sandbox_blocking(sample);
+        assert!(sample_run.ok, "sample project should run: {}", sample_run.error);
+        for step_index in 0..project.steps.len() {
+            let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+                project,
+                step_index,
+                sample,
+                &sample_run,
+            ));
+            assert!(passed, "sample checkpoint {}: {feedback}", step_index + 1);
+        }
+
+        let hardcoded_greeting = sample.replace(
+            "return \"Welcome, \" + name + \"!\"",
+            "return \"Welcome, Asha!\"",
+        );
+        let hardcoded_grade = sample.replace(
+            "    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"",
+            "    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Excellent\"\n    else:\n        return \"Excellent\"",
+        );
+        let wrong_count = sample.replace(
+            "        if value >= 60:\n            count += 1",
+            "        if value >= 0:\n            count += 1",
+        );
+        for (label, source, step_index) in [
+            ("hardcoded greeting", hardcoded_greeting, 0usize),
+            ("hardcoded grade", hardcoded_grade, 3usize),
+            ("wrong pass boundary", wrong_count, 5usize),
+        ] {
+            let run = run_sandbox_blocking(&source);
+            assert!(run.ok, "{label} sample should still run: {}", run.error);
+            assert!(validate_project_step_for(project, step_index, &source, &run.stdout, "").0,
+                "{label} should retain the original sample result to prove the changed-input check is doing the work");
+            let (passed, _) = runtime.block_on(validate_project_step_for_with_behavior(
+                project,
+                step_index,
+                &source,
+                &run,
+            ));
+            assert!(!passed, "{label} incorrectly passed changed-input validation");
+        }
+
+        let alternative_accumulator = sample
+            .replace("total += value", "total = total + value")
+            .replace("count += 1", "count = count + 1");
+        let alternate_run = run_sandbox_blocking(&alternative_accumulator);
+        assert!(alternate_run.ok, "alternative accumulator should run: {}", alternate_run.error);
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            project.steps.len() - 1,
+            &alternative_accumulator,
+            &alternate_run,
+        ));
+        assert!(passed, "equivalent accumulator syntax should pass: {feedback}");
     }
 
     #[cfg(feature = "ssr")]
@@ -14995,7 +17768,10 @@ fn CoursesPage() -> impl IntoView {
                                 // slide experience, never inside the dashboard
                                 // dialog with its sidebar and topbar. Stage pages
                                 // keep priority over ?resume=1.
-                                if stage_slug_for_page.is_none() {
+                                if guided_lesson_owns_route(
+                                    stage_slug_for_page.as_deref(),
+                                    project_param.as_deref(),
+                                ) {
                                 if let (Some(course), Some(detail)) =
                                     (src.course.as_ref(), src.detail.as_ref())
                                 {
@@ -15207,6 +17983,9 @@ fn CoursesPage() -> impl IntoView {
     }
 }
 
+fn guided_lesson_owns_route(stage: Option<&str>, project: Option<&str>) -> bool {
+    stage.is_none() && project.is_none()
+}
 
 // ---- Ported pages (remaining static pages, markup converted to Leptos) ----
 #[component]

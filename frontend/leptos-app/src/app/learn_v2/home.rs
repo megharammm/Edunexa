@@ -12,6 +12,34 @@ struct HomeRow {
     completed: bool,
 }
 
+fn project_href(lesson_href: &str, project_id: &str) -> String {
+    format!("{lesson_href}?project={project_id}")
+}
+
+fn project_link_label(project_id: &str) -> &'static str {
+    match project_id {
+        "personal-introduction" => "Open Module 1 project",
+        "study-session-tracker" => "Open Module 2 project",
+        _ => "Open final project",
+    }
+}
+
+fn next_learning_row(modules: &[(ModuleData, Vec<HomeRow>)]) -> Option<&HomeRow> {
+    modules
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .find(|row| !row.completed)
+        .or_else(|| modules.iter().rev().find_map(|(_, rows)| rows.last()))
+}
+
+fn continue_label(done_count: usize, total: usize) -> &'static str {
+    if done_count == total {
+        "Review lessons"
+    } else {
+        "Continue learning"
+    }
+}
+
 pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyView> {
     let course = src.course.as_ref()?;
     let detail = src.detail.as_ref()?;
@@ -28,7 +56,10 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
         .modules
         .iter()
         .map(|module| {
-            let mut lessons: Vec<LessonData> = module.lessons.clone();
+            let mut lessons: Vec<LessonData> = module_student_lessons(&course, module)
+                .into_iter()
+                .cloned()
+                .collect();
             lessons.sort_by_key(|lesson| lesson.sort_order);
             let rows = lessons
                 .into_iter()
@@ -65,17 +96,43 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
         .filter(|row| row.completed)
         .count();
     let percent = if total == 0 { 0 } else { done_count * 100 / total };
-    let next_row: Option<&HomeRow> = modules
-        .iter()
-        .flat_map(|(_, rows)| rows.iter())
-        .find(|row| !row.completed)
-        .or_else(|| modules.last().and_then(|(_, rows)| rows.last()));
+    let next_row = next_learning_row(&modules);
     let continue_href = next_row.map(|row| lesson_url(&course_slug, &row.lesson));
 
     let module_views = modules
         .iter()
         .map(|(module, rows)| {
             let module_done = rows.iter().filter(|row| row.completed).count();
+            let project_links = if enrolled {
+                module
+                    .lessons
+                    .iter()
+                    .filter_map(|lesson| {
+                        let project = project_def_for_lesson(
+                            course.slug.as_deref(),
+                            module.sort_order,
+                            lesson.sort_order,
+                            &lesson.content,
+                        )?;
+                        let href = project_href(&lesson_url(&course_slug, lesson), project.id);
+                        Some((href, project_link_label(project.id).to_string()))
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let project_views = project_links
+                .iter()
+                .map(|(href, label)| {
+                    let href = href.clone();
+                    let label = label.clone();
+                    view! {
+                        <div class="lv-home-row">
+                            <a class="lv-home-project-link" href=href>{label}</a>
+                        </div>
+                    }
+                })
+                .collect_view();
             let is_focus = stage
                 .map(|stage| stage.parse::<i64>().ok() == Some(module.sort_order))
                 .unwrap_or(false);
@@ -113,14 +170,19 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                         <span class="lv-home-lesson-state" aria-hidden="true">{state_mark}</span>
                     };
                     if enrolled {
+                        let lesson_href = lesson_url(&course_slug, &row.lesson);
                         view! {
-                            <a class=state_class href=lesson_url(&course_slug, &row.lesson)>
-                                {content}
-                            </a>
+                            <div class="lv-home-row">
+                                <a class=state_class href=lesson_href>{content}</a>
+                            </div>
                         }
                         .into_any()
                     } else {
-                        view! { <div class=state_class>{content}</div> }.into_any()
+                        view! {
+                            <div class="lv-home-row">
+                                <div class=state_class>{content}</div>
+                            </div>
+                        }.into_any()
                     }
                 })
                 .collect_view();
@@ -134,7 +196,7 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                         <h2 class="lv-home-module-title">{module.title.clone()}</h2>
                         <span class="lv-home-module-count">{format!("{module_done}/{}", rows.len())}</span>
                     </header>
-                    <div class="lv-home-lessons">{rows_view}</div>
+                    <div class="lv-home-lessons">{rows_view}{project_views}</div>
                 </section>
             }
         })
@@ -186,7 +248,7 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                         } else if let Some(href) = continue_href {
                             view! {
                                 <a class="lv-btn lv-btn-primary lv-home-continue" href=href>
-                                    {if done_count == total { "Review lessons" } else { "Continue learning" }}
+                                    {continue_label(done_count, total)}
                                 </a>
                             }
                             .into_any()
@@ -200,4 +262,238 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
         }
         .into_any(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_links_keep_the_host_lesson_and_select_the_requested_project() {
+        assert_eq!(
+            project_href(
+                "/courses/python/lesson/personal-introduction-generator",
+                "personal-introduction"
+            ),
+            "/courses/python/lesson/personal-introduction-generator?project=personal-introduction"
+        );
+        assert_eq!(
+            project_href(
+                "/courses/python/lesson/module-2-assessment",
+                "study-session-tracker"
+            ),
+            "/courses/python/lesson/module-2-assessment?project=study-session-tracker"
+        );
+        assert_eq!(
+            project_href(
+                "/courses/python/lesson/module-3-assessment",
+                "study-progress-tracker"
+            ),
+            "/courses/python/lesson/module-3-assessment?project=study-progress-tracker"
+        );
+    }
+
+    #[test]
+    fn continue_target_uses_next_incomplete_then_last_learning_lesson() {
+        let row = |id: &str, sort_order: i64, completed: bool| HomeRow {
+            lesson: LessonData {
+                id: id.to_string(),
+                title: format!("Lesson {sort_order}"),
+                content: String::new(),
+                sort_order,
+                is_published: true,
+            },
+            title: String::new(),
+            minutes: 0,
+            is_project: false,
+            completed,
+        };
+        let incomplete = vec![
+            (
+                ModuleData { sort_order: 1, ..ModuleData::default() },
+                vec![row("m1-1", 1, true), row("m1-2", 2, false)],
+            ),
+            (
+                ModuleData { sort_order: 3, ..ModuleData::default() },
+                vec![row("m3-8", 8, false)],
+            ),
+        ];
+        let target = next_learning_row(&incomplete).expect("next incomplete lesson");
+        assert_eq!(target.lesson.id, "m1-2");
+        assert_eq!(
+            lesson_url(PYTHON_COURSE_SLUG, &target.lesson),
+            "/courses/python-programming-basic/lesson-2"
+        );
+        assert_eq!(continue_label(1, 3), "Continue learning");
+
+        let completed = vec![
+            (
+                ModuleData { sort_order: 1, ..ModuleData::default() },
+                vec![row("m1-1", 1, true), row("m1-2", 2, true)],
+            ),
+            (
+                ModuleData { sort_order: 3, ..ModuleData::default() },
+                vec![row("m3-8", 8, true)],
+            ),
+        ];
+        let target = next_learning_row(&completed).expect("last lesson for review");
+        assert_eq!(target.lesson.id, "m3-8");
+        assert_eq!(
+            lesson_url(PYTHON_COURSE_SLUG, &target.lesson),
+            "/courses/python-programming-basic/lesson-8"
+        );
+        assert_eq!(continue_label(3, 3), "Review lessons");
+    }
+
+    #[test]
+    fn course_home_counts_only_twenty_learning_rows_and_continues_to_next_incomplete() {
+        let course = Course {
+            id: "python-course".to_string(),
+            title: Some("Python Beginner".to_string()),
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            ..Course::default()
+        };
+        let lesson = |id: &str, sort: i64| LessonData {
+            id: id.to_string(),
+            title: format!("Lesson {sort}"),
+            content: String::new(),
+            sort_order: sort,
+            is_published: true,
+        };
+        let detail = CourseDetail {
+            modules: vec![
+                ModuleData { sort_order: 1, lessons: (1..=7).map(|n| lesson(&format!("m1-{n}"), n as i64)).chain(std::iter::once(LessonData { id: "m1-project".to_string(), title: "Project".to_string(), content: "# Final Project -- Personal Introduction Generator".to_string(), sort_order: 10, is_published: true })).collect(), ..ModuleData::default() },
+                ModuleData { sort_order: 2, lessons: (1..=5).map(|n| lesson(&format!("m2-{n}"), n as i64)).collect(), ..ModuleData::default() },
+                ModuleData { sort_order: 3, lessons: (1..=8).map(|n| lesson(&format!("m3-{n}"), n as i64)).collect(), ..ModuleData::default() },
+            ],
+            completed_ids: ["m1-1".to_string(), "m1-2".to_string()].into_iter().collect(),
+            ..CourseDetail::default()
+        };
+        let src = LessonSource {
+            catalogue: CatalogueData { enrollments: vec![Enrollment { course_id: course.id.clone() }], ..CatalogueData::default() },
+            course: Some(course), detail: Some(detail),
+        };
+        let html = leptos::tachys::view::RenderHtml::to_html(build_course_home(&src, None).expect("home"));
+        assert!(html.contains("2 of 20 completed"));
+        assert_eq!(
+            html.matches("class=\"lv-home-lesson\"").count()
+                + html.matches("class=\"lv-home-lesson ").count(),
+            20
+        );
+        assert!(html.contains(
+            "<a href=\"/courses/python-programming-basic/lesson-3\" class=\"lv-home-lesson lv-home-lesson-next\">"
+        ));
+        assert!(html.contains(
+            "/courses/python-programming-basic/project?project=personal-introduction"
+        ));
+        assert_eq!(html.matches("class=\"lv-home-project-link\"").count(), 1);
+        assert!(!html.contains("m1-project"), "project-only host must not render as a learning row");
+    }
+
+    #[test]
+    fn course_home_completed_course_reviews_last_learning_lesson_not_project() {
+        let course = Course { id: "c".to_string(), slug: Some(PYTHON_COURSE_SLUG.to_string()), ..Course::default() };
+        let detail = CourseDetail {
+            modules: vec![ModuleData { sort_order: 1, lessons: vec![LessonData { id: "m1-7".to_string(), title: "Last".to_string(), content: String::new(), sort_order: 7, is_published: true }, LessonData { id: "m1-project".to_string(), title: "Project".to_string(), content: "# Final Project -- Personal Introduction Generator".to_string(), sort_order: 10, is_published: true }], ..ModuleData::default() }],
+            completed_ids: ["m1-7".to_string()].into_iter().collect(),
+            ..CourseDetail::default()
+        };
+        let src = LessonSource { catalogue: CatalogueData::default(), course: Some(course), detail: Some(detail) };
+        let html = leptos::tachys::view::RenderHtml::to_html(build_course_home(&src, None).expect("home"));
+        assert!(html.contains("1 of 1 completed"));
+        assert!(html.contains("Putting It All Together"));
+        assert!(!html.contains("m1-project"), "project-only host must not be the review target");
+        assert_eq!(continue_label(1, 1), "Review lessons");
+    }
+
+    #[test]
+    fn enrolled_course_home_exposes_all_three_project_workspaces() {
+        let course = Course {
+            id: "python-course".to_string(),
+            title: Some("Python Beginner".to_string()),
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            ..Course::default()
+        };
+        let host = |id: &str, sort: i64, title: &str, marker: &str| LessonData {
+            id: id.to_string(),
+            title: title.to_string(),
+            content: marker.to_string(),
+            sort_order: sort,
+            is_published: true,
+        };
+        let detail = CourseDetail {
+            modules: vec![
+                ModuleData {
+                    sort_order: 1,
+                    lessons: vec![host(
+                        "m1-project",
+                        10,
+                        "Personal Introduction Generator",
+                        "# Final Project -- Personal Introduction Generator",
+                    )],
+                    ..ModuleData::default()
+                },
+                ModuleData {
+                    sort_order: 2,
+                    lessons: vec![host(
+                        "m2-assessment",
+                        5,
+                        "Module 2 Assessment",
+                        "# Module 2 Project -- Study Session Tracker",
+                    )],
+                    ..ModuleData::default()
+                },
+                ModuleData {
+                    sort_order: 3,
+                    lessons: vec![host(
+                        "m3-assessment",
+                        8,
+                        "Module 3 Assessment",
+                        "# Final Project -- Study Progress Tracker",
+                    )],
+                    ..ModuleData::default()
+                },
+            ],
+            ..CourseDetail::default()
+        };
+        let src = LessonSource {
+            catalogue: CatalogueData {
+                enrollments: vec![Enrollment {
+                    course_id: course.id.clone(),
+                }],
+                ..CatalogueData::default()
+            },
+            course: Some(course),
+            detail: Some(detail),
+        };
+        let html = leptos::tachys::view::RenderHtml::to_html(
+            build_course_home(&src, None).expect("home page"),
+        );
+        let expected_project_links = [
+            (
+                "personal-introduction",
+                "/courses/python-programming-basic/personal-introduction-generator?project=personal-introduction",
+            ),
+            (
+                "study-session-tracker",
+                "/courses/python-programming-basic/module-2-assessment?project=study-session-tracker",
+            ),
+            (
+                "study-progress-tracker",
+                "/courses/python-programming-basic/module-3-assessment?project=study-progress-tracker",
+            ),
+        ];
+        for (project_id, href) in expected_project_links {
+            assert!(html.contains(&format!("href=\"{href}\"")), "missing link for {project_id}");
+        }
+        assert_eq!(html.matches("class=\"lv-home-project-link\"").count(), 3);
+        assert_eq!(
+            html.matches("class=\"lv-home-lesson\"").count()
+                + html.matches("class=\"lv-home-lesson ").count(),
+            2
+        );
+        assert!(html.contains("Module 2 Assessment"));
+        assert!(html.contains("Module 3 Assessment"));
+        assert!(!html.contains("m1-project"), "project-only host must not render as a lesson");
+    }
 }

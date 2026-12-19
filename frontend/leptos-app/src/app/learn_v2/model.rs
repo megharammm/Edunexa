@@ -68,6 +68,105 @@ pub enum CodeSpec {
         starter: &'static str,
         expected: &'static str,
     },
+    /// An original V2 exercise whose checks are registered with the existing
+    /// server-side beginner-code validator.
+    Authored(&'static AuthoredCodeSpec),
+}
+
+/// Owner-approved V2-authored coding content. The activity id is stable and
+/// separate from the scene position so progress survives reordering.
+#[derive(Clone, Copy, Debug)]
+pub struct AuthoredCodeSpec {
+    pub id: &'static str,
+    pub prompt: &'static str,
+    pub instructions: &'static [&'static str],
+    pub starter: &'static str,
+    pub expected_output: &'static str,
+    pub expected_behaviour: &'static str,
+    pub hints: &'static [&'static str],
+    pub explanation: &'static str,
+    /// Server-only assessment data. Never compiled into the hydration build:
+    /// the browser receives only the learner-facing fields above.
+    #[cfg(feature = "ssr")]
+    pub output_rule: AuthoredOutputRule,
+    #[cfg(feature = "ssr")]
+    pub check: super::super::CodeCheck,
+}
+
+/// One direct integer input that the server may change when it re-runs an
+/// authored activity. Each variable must have exactly one literal assignment.
+#[derive(Clone, Copy, Debug)]
+pub struct AuthoredTestInput {
+    pub variable: &'static str,
+    pub value: i64,
+}
+
+/// A typed literal used by richer server-generated behavior tests.
+/// The variants cover beginner data shapes without accepting arbitrary source
+/// code as a replacement value.
+#[derive(Clone, Copy, Debug)]
+pub enum AuthoredInputValue {
+    Integer(i64),
+    Text(&'static str),
+    Boolean(bool),
+    NoneValue,
+    List(&'static [AuthoredInputValue]),
+    Dict(&'static [(&'static str, AuthoredInputValue)]),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AuthoredTypedTestInput {
+    pub variable: &'static str,
+    pub value: AuthoredInputValue,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AuthoredTypedTestCase {
+    pub inputs: &'static [AuthoredTypedTestInput],
+    pub expected_output: &'static str,
+}
+
+/// A server-generated behavioral test for an authored activity.
+#[derive(Clone, Copy, Debug)]
+pub struct AuthoredTestCase {
+    pub inputs: &'static [AuthoredTestInput],
+    pub expected_output: &'static str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum AuthoredOutputRule {
+    CheckDefinition,
+    IncrementCurrent {
+        variable: &'static str,
+        amount: i64,
+    },
+    /// Accept a learner-chosen message, provided the program actually prints
+    /// at least one non-empty line.
+    NonEmptyOutput,
+    /// Re-run the submitted program with values just below, at and just above
+    /// a comparison boundary, then check its Boolean output.
+    ComparisonBoundary {
+        variable: &'static str,
+        threshold: i64,
+    },
+    /// Re-run the submitted program at a decision boundary and check the
+    /// learner-authored output for each side.
+    DecisionBoundary {
+        variable: &'static str,
+        threshold: i64,
+        pass_output: &'static str,
+        fail_output: &'static str,
+    },
+    /// Re-run the submitted program with several sets of changed integer
+    /// inputs and require the corresponding exact output for every case.
+    InputCases {
+        cases: &'static [AuthoredTestCase],
+    },
+    /// Re-run the submitted program with changed text, list, dictionary, or
+    /// nested-data inputs and check the output for each case.
+    TypedInputCases {
+        cases: &'static [AuthoredTypedTestCase],
+    },
 }
 
 /// Optional appendix content, rendered collapsed.
