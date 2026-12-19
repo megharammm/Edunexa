@@ -6,6 +6,9 @@ use leptos_router::{
 };
 
 mod guided_slides;
+mod learn_v2;
+#[allow(dead_code)]
+mod reward_policy;
 
 use guided_slides::GuidedLessonView;
 
@@ -16,6 +19,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
+                <script inner_html=crate::runtime_config::hydrate_config_script()></script>
                 <HydrationScripts options=options.clone() />
                 <MetaTags />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-overview.css" />
@@ -86,8 +90,13 @@ pub fn App() -> impl IntoView {
 }
 
 // ---- SSR session + catalogue data (Rust) ----
-const SUPABASE_URL: &str = "https://yloagrmcpgpaxeohinzh.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY: &str = "sb_publishable_si6qPzCE5_q8wZ-W1EaxsA_S9lhBCJX";
+fn supabase_url() -> &'static str {
+    crate::runtime_config::supabase_url()
+}
+
+fn supabase_publishable_key() -> &'static str {
+    crate::runtime_config::supabase_publishable_key()
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct SessionUser {
@@ -309,8 +318,8 @@ where
     T: serde::de::DeserializeOwned,
 {
     http_client()
-        .get(format!("{SUPABASE_URL}{path}"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+        .get(format!("{}{path}", supabase_url()))
+        .header("apikey", supabase_publishable_key())
         .bearer_auth(token)
         .send()
         .await
@@ -9282,7 +9291,121 @@ Great work, keep learning!",
             guided_storage_key(Some("student-a"), "l1"),
             guided_storage_key(Some("student-b"), "l1")
         );
-    }}
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn server_verified_rewards_never_award_on_failed_or_client_only_checks() {
+        use crate::app::reward_policy::{award_route, AwardRoute, ServerVerifiedEvent};
+
+        let mut guided_code_checked = false;
+        let mut guided_debug_checked = false;
+        for lesson in all_guided_lessons() {
+            for step in lesson.steps {
+                if !guided_code_checked
+                    && step.kind == GuidedKind::Code
+                    && !step.solution_code.is_empty()
+                    && step.check.is_some()
+                {
+                    let solved = run_sandbox_blocking(step.solution_code);
+                    let (passed, _) = validate_guided_activity(
+                        lesson.sort_order,
+                        step,
+                        "",
+                        step.solution_code,
+                        &solved,
+                    );
+                    assert!(passed, "{}:{} guided solution must pass", lesson.sort_order, step.id);
+                    assert_eq!(
+                        award_route(ServerVerifiedEvent::GuidedCodeCheck { passed }),
+                        AwardRoute::DeferredNoSecureServerWritePath,
+                        "passing guided validation has no secure server-to-DB write path yet"
+                    );
+
+                    let failed_run = RunResult {
+                        ok: false,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        error: "NameError: name 'Print' is not defined".to_string(),
+                    };
+                    let (failed, _) = validate_guided_activity(
+                        lesson.sort_order,
+                        step,
+                        "",
+                        step.starter_code,
+                        &failed_run,
+                    );
+                    assert!(!failed, "{}:{} failing guided check must not pass", lesson.sort_order, step.id);
+                    assert_eq!(
+                        award_route(ServerVerifiedEvent::GuidedCodeCheck { passed: failed }),
+                        AwardRoute::NotEligible
+                    );
+                    guided_code_checked = true;
+                }
+
+                if !guided_debug_checked
+                    && step.kind == GuidedKind::Debug
+                    && !step.starter_code.is_empty()
+                {
+                    let starter = run_sandbox_blocking(step.starter_code);
+                    let (failed, _) = validate_guided_code(
+                        lesson.sort_order,
+                        step,
+                        step.starter_code,
+                        &starter,
+                    );
+                    assert!(!failed, "{}:{} debug starter must fail", lesson.sort_order, step.id);
+                    assert_eq!(
+                        award_route(ServerVerifiedEvent::GuidedDebugCheck { passed: failed }),
+                        AwardRoute::NotEligible
+                    );
+
+                    if !step.solution_code.is_empty() {
+                        let solved = run_sandbox_blocking(step.solution_code);
+                        let (passed, _) = validate_guided_code(
+                            lesson.sort_order,
+                            step,
+                            step.solution_code,
+                            &solved,
+                        );
+                        assert!(passed, "{}:{} debug solution must pass", lesson.sort_order, step.id);
+                        assert_eq!(
+                            award_route(ServerVerifiedEvent::GuidedDebugCheck { passed }),
+                            AwardRoute::DeferredNoSecureServerWritePath
+                        );
+                    }
+                    guided_debug_checked = true;
+                }
+            }
+        }
+        assert!(guided_code_checked, "expected a guided code check case");
+        assert!(guided_debug_checked, "expected a guided debug check case");
+
+        let module2 = project_def_by_module_lesson(2, 5).expect("module 2 project def");
+        let module2_source = module2_project_source();
+        let module2_output = "====================\nSTUDY SESSION TRACKER\n--------------------\nSessions completed: 4\nBest score: 82\nResult: Pass\nSession 1 complete\nSession 2 complete\nSession 3 complete\nSession 4 complete\nCountdown: 3\nCountdown: 2\nCountdown: 1\nEven total: 30\nKeep going!\n";
+        let (project_passed, feedback) =
+            validate_project_step_for(module2, 5, module2_source, module2_output, "");
+        assert!(project_passed, "module 2 project must validate: {feedback}");
+        assert_eq!(
+            award_route(ServerVerifiedEvent::ProjectValidation {
+                passed: project_passed,
+            }),
+            AwardRoute::DeferredNoSecureServerWritePath,
+            "passing project validation has no secure server-to-DB write path yet"
+        );
+
+        let (project_failed, _) = validate_project_step_for(module2, 5, "", "", "");
+        assert!(!project_failed, "empty project code must fail validation");
+        assert_eq!(
+            award_route(ServerVerifiedEvent::ProjectValidation {
+                passed: project_failed,
+            }),
+            AwardRoute::NotEligible
+        );
+    }
+}
+
 /// Shared, reactive source of truth for completed lesson ids inside the
 /// course player. Every progress counter and outline badge reads it, and the
 /// guided player only updates it after a completion POST succeeds.
@@ -11444,6 +11567,7 @@ mod stage_visual_tests {
             programming_language: Some("Python".to_string()),
             level: Some("Basic".to_string()),
             price_inr: None,
+            created_at: None,
         };
         let mut m1_lessons: Vec<LessonData> = (1..=7)
             .map(|n| {
@@ -11480,6 +11604,7 @@ mod stage_visual_tests {
                 courses: vec![course.clone()],
                 enrollments: vec![Enrollment { course_id: "c1".to_string() }],
                 progress: Default::default(),
+                learner_counts: Default::default(),
             },
             course: Some(course),
             detail: Some(CourseDetail { modules, completed_ids }),
@@ -11512,6 +11637,7 @@ mod stage_visual_tests {
                 courses: vec![],
                 enrollments: vec![],
                 progress: Default::default(),
+                learner_counts: Default::default(),
             },
             ..src.clone()
         };
@@ -13356,13 +13482,13 @@ fn oauth_google_href() -> String {
                 .map(|s| s.to_string())
         })
         .unwrap_or_else(|| "http".to_string());
-    format!("{SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to={scheme}://{host}/login")
+    format!("{}/auth/v1/authorize?provider=google&redirect_to={scheme}://{host}/login", supabase_url())
 }
 
 #[cfg(not(feature = "ssr"))]
 fn oauth_google_href() -> String {
     let origin = oauth_origin();
-    format!("{SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to={origin}/login")
+    format!("{}/auth/v1/authorize?provider=google&redirect_to={origin}/login", supabase_url())
 }
 
 #[allow(dead_code)]
@@ -13396,8 +13522,8 @@ fn oauth_origin() -> String {
 #[cfg(feature = "ssr")]
 async fn sb_is_admin(user: &SessionUser) -> bool {
     let resp = http_client()
-        .post(format!("{SUPABASE_URL}/rest/v1/rpc/is_course_admin"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+        .post(format!("{}/rest/v1/rpc/is_course_admin", supabase_url()))
+        .header("apikey", supabase_publishable_key())
         .bearer_auth(&user.token)
         .json(&serde_json::json!({}))
         .send()
@@ -13766,8 +13892,8 @@ where
     T: serde::de::DeserializeOwned,
 {
     http_client()
-        .post(format!("{SUPABASE_URL}{path}"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+        .post(format!("{}{path}", supabase_url()))
+        .header("apikey", supabase_publishable_key())
         .bearer_auth(token)
         .json(&body)
         .send()
@@ -14826,6 +14952,7 @@ fn CoursesPage() -> impl IntoView {
         <Stylesheet href="/assets/motion/branched-menu.css" />
         <script src="/assets/motion/branched-menu.js" defer=true></script>
         <Stylesheet href="/edunexa-learning-ui.css" />
+        <Stylesheet href="/learn-v2.css" />
         <Suspense fallback=move || {
             if is_lesson_route
                 && guided_slides::guided_lesson_for_route(
@@ -14899,6 +15026,27 @@ fn CoursesPage() -> impl IntoView {
                                 }
                                 }
                                 let d = &src.catalogue;
+                                // The Python course's learning home and stage pages
+                                // are the V2 experience; other courses keep the
+                                // existing overview and stage pages.
+                                let v2_home_view = if lesson_slug_for_dialog_outer.is_none()
+                                    && project_param.is_none()
+                                    && !resume_flag
+                                {
+                                    src.course
+                                        .as_ref()
+                                        .filter(|course| {
+                                            course_slug_of(course) == PYTHON_GUIDED_COURSE_SLUG
+                                        })
+                                        .and_then(|_| {
+                                            learn_v2::build_course_home(
+                                                &src,
+                                                stage_slug_for_page.as_deref(),
+                                            )
+                                        })
+                                } else {
+                                    None
+                                };
                                 let stage_page_view = stage_slug_for_page
                                     .as_deref()
                                     .and_then(|sp| build_stage_lessons_view(&src, sp));
@@ -14911,7 +15059,7 @@ fn CoursesPage() -> impl IntoView {
                                 } else {
                                     None
                                 };
-                                let page_view = stage_page_view.or(overview_page_view);
+                                let page_view = v2_home_view.or(stage_page_view).or(overview_page_view);
                                 let dialog_view = if page_view.is_some() {
                                     None
                                 } else {
