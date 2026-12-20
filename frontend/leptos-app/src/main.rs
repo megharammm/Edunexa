@@ -1136,6 +1136,74 @@ mod guided_lesson {
     }
 }
 
+/// Avatar upload rules. The file type comes from the bytes themselves, not
+/// from what the browser claims, and the size is capped before anything is
+/// sent to storage.
+#[cfg(feature = "ssr")]
+mod avatar_upload {
+    pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+
+    /// (file extension, content type) for the image formats we accept.
+    pub fn image_kind(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+        if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+            return Some(("png", "image/png"));
+        }
+        if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            return Some(("jpg", "image/jpeg"));
+        }
+        if bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+            return Some(("webp", "image/webp"));
+        }
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            return Some(("gif", "image/gif"));
+        }
+        None
+    }
+
+    /// Why an upload cannot be saved, if it cannot.
+    pub fn problem(bytes: &[u8]) -> Option<&'static str> {
+        if bytes.is_empty() {
+            return Some("empty");
+        }
+        if bytes.len() > MAX_BYTES {
+            return Some("too_large");
+        }
+        if image_kind(bytes).is_none() {
+            return Some("bad_type");
+        }
+        None
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod avatar_upload_tests {
+    use super::avatar_upload::{image_kind, problem, MAX_BYTES};
+
+    #[test]
+    fn detects_supported_image_types_from_their_own_bytes() {
+        assert_eq!(
+            image_kind(b"\x89PNG\r\n\x1a\nrest"),
+            Some(("png", "image/png"))
+        );
+        assert_eq!(image_kind(b"\xff\xd8\xffrest"), Some(("jpg", "image/jpeg")));
+        assert_eq!(
+            image_kind(b"RIFF____WEBPrest"),
+            Some(("webp", "image/webp"))
+        );
+        assert_eq!(image_kind(b"GIF89arest"), Some(("gif", "image/gif")));
+        assert_eq!(image_kind(b"not an image"), None);
+        assert_eq!(image_kind(b""), None);
+    }
+
+    #[test]
+    fn rejects_empty_oversized_and_non_image_uploads() {
+        assert_eq!(problem(b""), Some("empty"));
+        assert_eq!(problem(b"not an image"), Some("bad_type"));
+        assert_eq!(problem(&vec![0u8; MAX_BYTES + 1]), Some("too_large"));
+        assert_eq!(problem(b"\x89PNG\r\n\x1a\n"), None);
+    }
+}
+
 #[cfg(feature = "ssr")]
 #[tokio::main]
 async fn main() {
@@ -2494,6 +2562,136 @@ async fn main() {
         }
     }
 
+    async fn profile_avatar_handler(
+        req: axum::http::Request<axum::body::Body>,
+    ) -> axum::response::Response {
+        let headers = req.headers().clone();
+        let bytes = axum::body::to_bytes(req.into_body(), 65536).await.unwrap_or_default();
+        let form = parse_form(&String::from_utf8_lossy(&bytes));
+        let Some((token, sub, _)) = session_from_headers(&headers) else {
+            return redirect_to("/login?redirect=/profile");
+        };
+        let avatar_id = form.get("avatar_id").cloned().unwrap_or_default();
+        let avatar_id = avatar_id.trim().to_string();
+        if !edunexa::inkfolk_studio::is_valid_preset_id(&avatar_id) {
+            return redirect_to("/profile?err_avatar=1");
+        }
+        let result = reqwest::Client::new()
+            .patch(format!("{}/rest/v1/student_profiles?id=eq.{sub}", supabase_url()))
+            .header("apikey", supabase_key())
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "avatar_id": avatar_id,
+                // shortcut: the previously uploaded file stays in the bucket
+                // when the extension changes; delete it if avatars pile up.
+                "avatar_image_path": serde_json::Value::Null,
+                "updated_at": iso_now()
+            }))
+            .send()
+            .await;
+        match result {
+            Ok(resp) if resp.status().is_success() => redirect_to("/profile?avatar_saved=1"),
+            Ok(resp) => {
+                let msg = resp
+                    .json::<serde_json::Value>()
+                    .await
+                    .map(|v| auth_error_message(&v))
+                    .unwrap_or_else(|_| "Could not save the profile picture.".to_string());
+                eprintln!("avatar preset save failed: {msg}");
+                redirect_to("/profile?err_avatar=1")
+            }
+            Err(_) => {
+                eprintln!("avatar preset save failed: request error");
+                redirect_to("/profile?err_avatar=1")
+            }
+        }
+    }
+
+    async fn profile_avatar_upload_handler(
+        headers: axum::http::HeaderMap,
+        mut multipart: axum::extract::Multipart,
+    ) -> axum::response::Response {
+        let Some((token, sub, _)) = session_from_headers(&headers) else {
+            return redirect_to("/login?redirect=/profile");
+        };
+        let mut photo: Option<Vec<u8>> = None;
+        loop {
+            match multipart.next_field().await {
+                Ok(Some(field)) => {
+                    if field.name().unwrap_or("") == "photo" {
+                        photo = Some(field.bytes().await.unwrap_or_default().to_vec());
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    eprintln!("avatar upload could not be read");
+                    return redirect_to("/profile?err_avatar=1");
+                }
+            }
+        }
+        let Some(photo) = photo else {
+            return redirect_to("/profile?err_avatar=1");
+        };
+        if let Some(reason) = avatar_upload::problem(&photo) {
+            eprintln!("avatar upload rejected: {reason}");
+            return redirect_to("/profile?err_avatar=1");
+        }
+        let Some((ext, content_type)) = avatar_upload::image_kind(&photo) else {
+            return redirect_to("/profile?err_avatar=1");
+        };
+        let path = format!("avatars/{sub}/avatar.{ext}");
+        let uploaded = reqwest::Client::new()
+            .post(format!("{}/storage/v1/object/{path}", supabase_url()))
+            .header("apikey", supabase_key())
+            .bearer_auth(&token)
+            .header("content-type", content_type)
+            .header("x-upsert", "true")
+            .body(photo)
+            .send()
+            .await;
+        match uploaded {
+            Ok(resp) if resp.status().is_success() => {}
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                let detail: String = body.chars().take(300).collect();
+                eprintln!("avatar upload to storage failed: status {status}: {detail}");
+                return redirect_to("/profile?err_avatar=1");
+            }
+            Err(_) => {
+                eprintln!("avatar upload to storage failed: request error");
+                return redirect_to("/profile?err_avatar=1");
+            }
+        }
+        let result = reqwest::Client::new()
+            .patch(format!("{}/rest/v1/student_profiles?id=eq.{sub}", supabase_url()))
+            .header("apikey", supabase_key())
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "avatar_id": serde_json::Value::Null,
+                "avatar_image_path": path,
+                "updated_at": iso_now()
+            }))
+            .send()
+            .await;
+        match result {
+            Ok(resp) if resp.status().is_success() => redirect_to("/profile?avatar_saved=1"),
+            Ok(resp) => {
+                let msg = resp
+                    .json::<serde_json::Value>()
+                    .await
+                    .map(|v| auth_error_message(&v))
+                    .unwrap_or_else(|_| "Could not save the profile picture.".to_string());
+                eprintln!("avatar photo save failed: {msg}");
+                redirect_to("/profile?err_avatar=1")
+            }
+            Err(_) => {
+                eprintln!("avatar photo save failed: request error");
+                redirect_to("/profile?err_avatar=1")
+            }
+        }
+    }
+
     fn append_pref_cookie(response: &mut axum::response::Response, name: &str, value: &str) {
         let cookie = format!("{name}={value}; path=/; max-age=31536000; SameSite=Lax");
         if let Ok(v) = cookie.parse() {
@@ -3437,6 +3635,12 @@ async fn main() {
     let app = Router::new()
         .route("/logout", axum::routing::post(logout_handler))
         .route("/courses/enroll", axum::routing::post(enroll_handler))
+        .route("/profile/avatar", axum::routing::post(profile_avatar_handler))
+        .route(
+            "/profile/avatar/upload",
+            axum::routing::post(profile_avatar_upload_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(3_000_000)),
+        )
         .route("/api/search", axum::routing::get(search_api_handler))
         .route(
             "/admin/competitions/create",

@@ -1,6 +1,7 @@
 #![recursion_limit = "1024"]
 
 pub mod app;
+pub mod inkfolk_studio;
 pub mod python_curriculum;
 pub mod runtime_config;
 

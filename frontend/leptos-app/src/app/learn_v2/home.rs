@@ -192,8 +192,10 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                     id=format!("module-{}", module.sort_order)
                 >
                     <header class="lv-home-module-head">
-                        <span class="lv-home-module-eyebrow">{format!("MODULE {}", module.sort_order)}</span>
-                        <h2 class="lv-home-module-title">{module.title.clone()}</h2>
+                        <div class="lv-home-module-heading">
+                            <h2 class="lv-home-module-title">{format!("Module {}", module.sort_order)}</h2>
+                            <p class="lv-home-module-subtitle">{module.title.clone()}</p>
+                        </div>
                         <span class="lv-home-module-count">{format!("{module_done}/{}", rows.len())}</span>
                     </header>
                     <div class="lv-home-lessons">{rows_view}{project_views}</div>

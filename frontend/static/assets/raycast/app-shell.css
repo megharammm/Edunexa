@@ -440,6 +440,7 @@ body.dash {
   width: 28px;
   height: 28px;
   flex: none;
+  overflow: hidden;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-circle);
   background-color: var(--color-graphite);
@@ -449,6 +450,43 @@ body.dash {
   font-weight: 600;
   line-height: 1;
   letter-spacing: .02em;
+}
+
+.avatar > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: inherit;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.avatar:has(> img) {
+  border-color: transparent;
+}
+
+.avatar-btn {
+  display: block;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-circle);
+  cursor: pointer;
+}
+
+.avatar-btn:focus-visible {
+  outline: 2px solid var(--color-electric-sky);
+  outline-offset: 2px;
 }
 
 .avatar-sm {

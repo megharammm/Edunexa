@@ -74,7 +74,7 @@
 /* ── Explore grid ─────────────────────────────────── */
 .course-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: var(--space-16);
   margin-top: var(--space-16);
 }
@@ -408,14 +408,14 @@
   flex-direction: column;
   justify-content: space-between;
   width: 100%;
-  max-width: 340px;
+  max-width: 260px;
   justify-self: start;
   aspect-ratio: 34 / 35;
   min-width: 0;
   overflow: hidden;
   border: 0;
-  border-radius: 24px;
-  padding: 24px;
+  border-radius: 20px;
+  padding: 18px;
   color: #fff;
   background: linear-gradient(135deg, #262626, #0a0a0a);
   box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
@@ -426,12 +426,12 @@
 /* "New" glass badge - visibility is decided in course_card (15-day window). */
 .course-new-badge {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: 12px;
+  right: 12px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
-  padding: 5px 11px;
+  padding: 4px 9px;
   border-radius: 999px;
   color: #fff;
   font-size: 10px;
@@ -468,10 +468,10 @@
 .course-card.lang-r { background: linear-gradient(135deg, #3b82f6, #0f1e38); }
 .course-logo-bg {
   position: absolute;
-  right: -40px;
-  bottom: -40px;
-  width: 260px;
-  height: 260px;
+  right: -32px;
+  bottom: -32px;
+  width: 200px;
+  height: 200px;
   opacity: .2;
   filter: blur(2px) brightness(0) invert(1);
   pointer-events: none;
@@ -480,10 +480,10 @@
 .course-card:hover .course-logo-bg { transform: scale(1.1) rotate(6deg); }
 .course-logo-bg-fallback {
   position: absolute;
-  right: 12px;
-  bottom: 64px;
+  right: 10px;
+  bottom: 50px;
   font-family: var(--font-geistmono);
-  font-size: 110px;
+  font-size: 84px;
   line-height: 1;
   color: rgba(255, 255, 255, .14);
   pointer-events: none;
@@ -494,14 +494,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, .15);
   backdrop-filter: blur(4px);
 }
-.course-tile-img { width: 36px; height: 36px; filter: brightness(0) invert(1); }
-.course-tile-glyph { font-family: var(--font-geistmono); font-size: 20px; font-weight: 600; color: #fff; }
+.course-tile-img { width: 28px; height: 28px; filter: brightness(0) invert(1); }
+.course-tile-glyph { font-family: var(--font-geistmono); font-size: 16px; font-weight: 600; color: #fff; }
 .course-card-main { position: relative; z-index: 1; }
 .course-card .course-title {
   display: -webkit-box;
@@ -509,27 +509,27 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   color: #fff;
-  font-size: 28px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -.02em;
   line-height: 1.15;
 }
-.course-people { margin: 6px 0 0; font-size: 14px; color: rgba(255, 255, 255, .75); }
-.course-card .course-meta { margin: 6px 0 0; font-size: 12px; color: rgba(255, 255, 255, .75); }
-.course-card-foot { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-.course-card .price { margin-right: 0; color: #fff; font-size: 14px; }
-.course-curriculum-link { color: rgba(255, 255, 255, .8); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.course-people { margin: 4px 0 0; font-size: 12px; color: rgba(255, 255, 255, .75); }
+.course-card .course-meta { margin: 4px 0 0; font-size: 11px; color: rgba(255, 255, 255, .75); }
+.course-card-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.course-card .price { margin-right: 0; color: #fff; font-size: 13px; }
+.course-curriculum-link { color: rgba(255, 255, 255, .8); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
 .course-curriculum-link:hover { color: #fff; }
 .course-arrow {
   position: absolute;
-  right: 20px;
-  bottom: 20px;
+  right: 16px;
+  bottom: 16px;
   z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
   border: 0;
   border-radius: 999px;
   background: #fff;
@@ -544,13 +544,12 @@
   .course-card:hover, .course-card:hover .course-logo-bg { transform: none; }
 }
 @media (max-width: 640px) {
-  .course-card { max-width: none; }
+  .course-card { max-width: none; aspect-ratio: 16 / 9; }
 }
-
 /* ── Course arrow: liquid-glass action droplet (arrow only) ──── */
 .course-arrow {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   border: 1px solid rgba(255, 255, 255, .15);
   border-radius: 999px;
   background: rgba(255, 255, 255, .1);
