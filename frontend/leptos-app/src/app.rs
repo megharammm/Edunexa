@@ -1409,6 +1409,298 @@ fn current_ist_day() -> i64 {
     ist_day_from_epoch(now_epoch_secs())
 }
 
+const ACTIVITY_RANGE_DEFAULT: &str = "7d";
+const MAX_CUSTOM_RANGE_DAYS: i64 = 366;
+const RANGE_UNBOUNDED_MIN: i64 = i64::MIN / 4;
+const RANGE_UNBOUNDED_MAX: i64 = i64::MAX / 4;
+const RING_CIRCUMFERENCE: f64 = 213.63; // 2πr, r = 34
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DayRange {
+    start: i64,
+    end: i64,
+    preset: &'static str,
+    notice: Option<&'static str>,
+}
+
+impl DayRange {
+    fn len(&self) -> i64 {
+        self.end - self.start + 1
+    }
+}
+
+fn parse_custom_range(from: &str, to: &str) -> Option<(i64, i64)> {
+    let start = parse_ymd(from)?;
+    let end = parse_ymd(to)?;
+    if start <= end && end - start + 1 <= MAX_CUSTOM_RANGE_DAYS {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+fn resolve_activity_range(range: &str, from: &str, to: &str, today: i64) -> DayRange {
+    match range.trim() {
+        "30d" => DayRange {
+            start: today - 29,
+            end: today,
+            preset: "30d",
+            notice: None,
+        },
+        "custom" => match parse_custom_range(from, to) {
+            Some((start, end)) => DayRange {
+                start,
+                end,
+                preset: "custom",
+                notice: None,
+            },
+            None => DayRange {
+                start: today - 6,
+                end: today,
+                preset: "7d",
+                notice: Some("Choose a valid date range (start on or before end, up to 366 days). Showing the last 7 days."),
+            },
+        },
+        _ => DayRange {
+            start: today - 6,
+            end: today,
+            preset: "7d",
+            notice: None,
+        },
+    }
+}
+
+fn resolve_schedule_range(srange: &str, sfrom: &str, sto: &str, today: i64) -> DayRange {
+    let unbounded = DayRange {
+        start: RANGE_UNBOUNDED_MIN,
+        end: RANGE_UNBOUNDED_MAX,
+        preset: "all",
+        notice: None,
+    };
+    match srange.trim() {
+        "7d" => DayRange {
+            start: today,
+            end: today + 6,
+            preset: "7d",
+            notice: None,
+        },
+        "30d" => DayRange {
+            start: today,
+            end: today + 29,
+            preset: "30d",
+            notice: None,
+        },
+        "custom" => match parse_custom_range(sfrom, sto) {
+            Some((start, end)) => DayRange {
+                start,
+                end,
+                preset: "custom",
+                notice: None,
+            },
+            None => DayRange {
+                notice: Some("Choose a valid date range (start on or before end, up to 366 days). Showing all upcoming competitions."),
+                ..unbounded
+            },
+        },
+        _ => unbounded,
+    }
+}
+
+fn previous_period(range: &DayRange) -> DayRange {
+    DayRange {
+        start: range.start - range.len(),
+        end: range.start - 1,
+        preset: "previous",
+        notice: None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ActivityPoint {
+    day: i64,
+    points: f64,
+    attempts: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ActivitySummary {
+    points: Vec<ActivityPoint>,
+    previous: Vec<ActivityPoint>,
+    total_points: f64,
+    total_attempts: usize,
+    previous_points: f64,
+    previous_attempts: usize,
+    active_days: usize,
+    max_points: f64,
+}
+
+fn summarize_activity(attempts: &[AttemptRow], range: &DayRange) -> ActivitySummary {
+    let previous_range = previous_period(range);
+    let mut points: Vec<ActivityPoint> = (range.start..=range.end)
+        .map(|day| ActivityPoint {
+            day,
+            points: 0.0,
+            attempts: 0,
+        })
+        .collect();
+    let mut previous: Vec<ActivityPoint> = (previous_range.start..=previous_range.end)
+        .map(|day| ActivityPoint {
+            day,
+            points: 0.0,
+            attempts: 0,
+        })
+        .collect();
+    let mut total_points = 0.0;
+    let mut total_attempts = 0usize;
+    let mut previous_points = 0.0;
+    let mut previous_attempts = 0usize;
+    for row in attempts {
+        if !row.points_awarded.is_finite() {
+            continue;
+        }
+        let Some(day) = ist_day_of(&row.submitted_at) else {
+            continue;
+        };
+        if day >= range.start && day <= range.end {
+            let bucket = &mut points[(day - range.start) as usize];
+            bucket.points += row.points_awarded;
+            bucket.attempts += 1;
+            total_points += row.points_awarded;
+            total_attempts += 1;
+        } else if day >= previous_range.start && day <= previous_range.end {
+            let bucket = &mut previous[(day - previous_range.start) as usize];
+            bucket.points += row.points_awarded;
+            bucket.attempts += 1;
+            previous_points += row.points_awarded;
+            previous_attempts += 1;
+        }
+    }
+    let active_days = points.iter().filter(|bucket| bucket.attempts > 0).count();
+    let max_points = points
+        .iter()
+        .chain(previous.iter())
+        .map(|bucket| bucket.points)
+        .fold(0.0, f64::max);
+    ActivitySummary {
+        points,
+        previous,
+        total_points,
+        total_attempts,
+        previous_points,
+        previous_attempts,
+        active_days,
+        max_points,
+    }
+}
+
+fn chart_tick_indices(count: usize, max_labels: usize) -> Vec<usize> {
+    if count == 0 || max_labels == 0 {
+        return Vec::new();
+    }
+    if count <= max_labels {
+        return (0..count).collect();
+    }
+    if max_labels == 1 {
+        return vec![count - 1];
+    }
+    let mut ticks = Vec::with_capacity(max_labels);
+    for index in 0..max_labels {
+        let tick = index * (count - 1) / (max_labels - 1);
+        if ticks.last() != Some(&tick) {
+            ticks.push(tick);
+        }
+    }
+    ticks
+}
+
+fn ring_dash_offset(percent: usize) -> f64 {
+    RING_CIRCUMFERENCE * (1.0 - percent.min(100) as f64 / 100.0)
+}
+
+fn enrolled_course_rows(snap: &SnapshotData) -> Vec<(&Course, (usize, usize))> {
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    for enrollment in &snap.catalogue.enrollments {
+        if !seen.insert(enrollment.course_id.as_str()) {
+            continue;
+        }
+        let Some(course) = snap
+            .catalogue
+            .courses
+            .iter()
+            .find(|course| course.id == enrollment.course_id)
+        else {
+            continue;
+        };
+        let progress = snap
+            .catalogue
+            .progress
+            .get(&enrollment.course_id)
+            .copied()
+            .unwrap_or((0, 0));
+        rows.push((course, progress));
+    }
+    rows
+}
+
+fn ranked_course_rows(snap: &SnapshotData) -> Vec<(&Course, (usize, usize))> {
+    let mut rows = enrolled_course_rows(snap);
+    rows.sort_by(|a, b| {
+        progress_percent(b.1)
+            .cmp(&progress_percent(a.1))
+            .then_with(|| (b.1).0.cmp(&(a.1).0))
+    });
+    rows
+}
+
+fn overall_completion(rows: &[(&Course, (usize, usize))]) -> (usize, usize, usize) {
+    let done: usize = rows.iter().map(|(_, progress)| progress.0).sum();
+    let total: usize = rows.iter().map(|(_, progress)| progress.1).sum();
+    (progress_percent((done, total)), done, total)
+}
+
+fn in_progress_count(rows: &[(&Course, (usize, usize))]) -> usize {
+    rows.iter()
+        .filter(|row| progress_percent(row.1) < 100)
+        .count()
+}
+
+fn completed_lessons_count(rows: &[(&Course, (usize, usize))]) -> usize {
+    rows.iter().map(|(_, progress)| progress.0).sum()
+}
+
+fn upcoming_count(competitions: &[CompetitionRow]) -> usize {
+    competitions
+        .iter()
+        .filter(|row| row.status == "upcoming")
+        .count()
+}
+
+fn upcoming_in_range<'a>(
+    competitions: &'a [CompetitionRow],
+    range: &DayRange,
+) -> Vec<&'a CompetitionRow> {
+    let mut rows: Vec<&CompetitionRow> = competitions
+        .iter()
+        .filter(|row| {
+            row.status == "upcoming"
+                && ist_day_of(&row.start_at)
+                    .is_some_and(|day| day >= range.start && day <= range.end)
+        })
+        .collect();
+    rows.sort_by_key(|row| ist_epoch(&row.start_at).unwrap_or(i64::MAX));
+    rows
+}
+
+fn dash_lang_tint(language: Option<&str>) -> &'static str {
+    match language.unwrap_or("").trim().to_lowercase().as_str() {
+        "python" => "media-python-sm",
+        "java" => "media-java-sm",
+        "c" | "c++" | "cpp" => "media-c-sm",
+        _ => "",
+    }
+}
+
 /// Full language name for a dashboard label.
 fn dash_lang_name(language: Option<&str>) -> String {
     language
@@ -21771,5 +22063,342 @@ mod dashboard_tests {
     #[test]
     fn dashboard_current_ist_day_is_sane() {
         assert!(current_ist_day() > parse_ymd("2020-01-01").unwrap());
+    }
+
+    fn attempt(points: f64, submitted_at: &str) -> AttemptRow {
+        AttemptRow {
+            points_awarded: points,
+            submitted_at: submitted_at.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dashboard_resolve_activity_range_presets_and_fallback() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let default = resolve_activity_range("", "", "", today);
+        assert_eq!(default.start, parse_ymd("2026-12-14").unwrap());
+        assert_eq!(default.end, today);
+        assert_eq!(default.preset, "7d");
+        assert_eq!(default.notice, None);
+
+        let month = resolve_activity_range("30d", "", "", today);
+        assert_eq!(month.start, parse_ymd("2026-11-21").unwrap());
+        assert_eq!(month.end, today);
+        assert_eq!(month.preset, "30d");
+        assert_eq!(month.notice, None);
+
+        let unknown = resolve_activity_range("bogus", "", "", today);
+        assert_eq!(unknown, default);
+
+        let custom = resolve_activity_range("custom", "2026-12-01", "2026-12-10", today);
+        assert_eq!(custom.start, parse_ymd("2026-12-01").unwrap());
+        assert_eq!(custom.end, parse_ymd("2026-12-10").unwrap());
+        assert_eq!(custom.preset, "custom");
+        assert_eq!(custom.notice, None);
+
+        let max_valid = resolve_activity_range("custom", "2025-12-20", "2026-12-20", today);
+        assert_eq!(max_valid.start, parse_ymd("2025-12-20").unwrap());
+        assert_eq!(max_valid.end, today);
+        assert_eq!(max_valid.preset, "custom");
+        assert_eq!(max_valid.notice, None);
+        assert_eq!(max_valid.len(), 366);
+
+        let too_long = resolve_activity_range("custom", "2025-12-19", "2026-12-20", today);
+        assert_eq!(too_long.start, parse_ymd("2026-12-14").unwrap());
+        assert_eq!(too_long.end, today);
+        assert_eq!(too_long.preset, "7d");
+        assert!(too_long.notice.unwrap().contains("valid date range"));
+
+        for (from, to) in [
+            ("2026-12-10", "2026-12-01"),
+            ("2026-02-30", "2026-12-10"),
+            ("bad", "2026-12-10"),
+        ] {
+            let bad = resolve_activity_range("custom", from, to, today);
+            assert_eq!(bad.preset, "7d", "from={from} to={to}");
+            assert_eq!(bad.start, parse_ymd("2026-12-14").unwrap());
+            assert!(bad.notice.unwrap().contains("valid date range"));
+        }
+    }
+
+    #[test]
+    fn dashboard_resolve_schedule_range_presets_and_fallback() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        for input in ["", "all"] {
+            let range = resolve_schedule_range(input, "", "", today);
+            assert_eq!(range.preset, "all");
+            assert_eq!(range.start, RANGE_UNBOUNDED_MIN);
+            assert_eq!(range.end, RANGE_UNBOUNDED_MAX);
+            assert_eq!(range.notice, None);
+        }
+
+        let week = resolve_schedule_range("7d", "", "", today);
+        assert_eq!(week.start, today);
+        assert_eq!(week.end, parse_ymd("2026-12-26").unwrap());
+        assert_eq!(week.preset, "7d");
+        assert_eq!(week.notice, None);
+
+        let month = resolve_schedule_range("30d", "", "", today);
+        assert_eq!(month.start, today);
+        assert_eq!(month.end, parse_ymd("2027-01-18").unwrap());
+
+        let custom = resolve_schedule_range("custom", "2026-12-25", "2027-01-05", today);
+        assert_eq!(custom.start, parse_ymd("2026-12-25").unwrap());
+        assert_eq!(custom.end, parse_ymd("2027-01-05").unwrap());
+        assert_eq!(custom.preset, "custom");
+        assert_eq!(custom.notice, None);
+
+        let bad = resolve_schedule_range("custom", "2027-01-05", "2026-12-25", today);
+        assert_eq!(bad.preset, "all");
+        assert_eq!(bad.start, RANGE_UNBOUNDED_MIN);
+        assert_eq!(bad.end, RANGE_UNBOUNDED_MAX);
+        assert!(bad.notice.unwrap().contains("valid date range"));
+    }
+
+    #[test]
+    fn dashboard_previous_period_is_equal_length() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let week = resolve_activity_range("7d", "", "", today);
+        let prev = previous_period(&week);
+        assert_eq!(prev.start, parse_ymd("2026-12-07").unwrap());
+        assert_eq!(prev.end, parse_ymd("2026-12-13").unwrap());
+        assert_eq!(prev.len(), 7);
+        assert_eq!(prev.preset, "previous");
+        assert_eq!(prev.notice, None);
+
+        let single = DayRange {
+            start: today,
+            end: today,
+            preset: "custom",
+            notice: None,
+        };
+        let prev_single = previous_period(&single);
+        assert_eq!(prev_single.start, parse_ymd("2026-12-19").unwrap());
+        assert_eq!(prev_single.end, parse_ymd("2026-12-19").unwrap());
+        assert_eq!(prev_single.len(), 1);
+
+        let month = previous_period(&resolve_activity_range("30d", "", "", today));
+        assert_eq!(month.len(), 30);
+        assert_eq!(month.start, parse_ymd("2026-10-22").unwrap());
+        assert_eq!(month.end, parse_ymd("2026-11-20").unwrap());
+    }
+
+    #[test]
+    fn dashboard_summarize_activity_buckets_ist_days() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let range = resolve_activity_range("7d", "", "", today);
+        let attempts = vec![
+            attempt(4.0, "2026-12-20T10:00:00+00:00"),
+            attempt(6.0, "2026-12-20T10:00:00+00:00"),
+            attempt(5.5, "2026-12-15T05:00:00+00:00"),
+            attempt(2.0, "2026-12-19T18:30:00+00:00"),
+            attempt(3.0, "2026-12-13T10:00:00+00:00"),
+            attempt(9.0, "2026-12-21T10:00:00+00:00"),
+            attempt(7.0, "not-a-date"),
+        ];
+        let summary = summarize_activity(&attempts, &range);
+        assert_eq!(summary.points.len(), 7);
+        assert_eq!(summary.previous.len(), 7);
+        for (index, point) in summary.points.iter().enumerate() {
+            assert_eq!(point.day, range.start + index as i64);
+        }
+        for (index, point) in summary.previous.iter().enumerate() {
+            assert_eq!(point.day, range.start - 7 + index as i64);
+        }
+        let dec20 = parse_ymd("2026-12-20").unwrap();
+        let day20 = &summary.points[(dec20 - range.start) as usize];
+        assert_eq!(day20.day, dec20);
+        assert_eq!(day20.points, 12.0);
+        assert_eq!(day20.attempts, 3);
+        let dec15 = parse_ymd("2026-12-15").unwrap();
+        let day15 = &summary.points[(dec15 - range.start) as usize];
+        assert_eq!(day15.day, dec15);
+        assert_eq!(day15.points, 5.5);
+        assert_eq!(day15.attempts, 1);
+        assert_eq!(summary.total_points, 17.5);
+        assert_eq!(summary.total_attempts, 4);
+        assert_eq!(summary.previous_points, 3.0);
+        assert_eq!(summary.previous_attempts, 1);
+        assert_eq!(summary.previous[6].day, parse_ymd("2026-12-13").unwrap());
+        assert_eq!(summary.previous[6].points, 3.0);
+        assert_eq!(summary.previous[6].attempts, 1);
+        assert_eq!(summary.active_days, 2);
+        assert_eq!(summary.max_points, 12.0);
+    }
+
+    #[test]
+    fn dashboard_summarize_activity_empty_and_non_finite() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let range = resolve_activity_range("7d", "", "", today);
+        let empty = summarize_activity(&[], &range);
+        assert_eq!(empty.points.len(), 7);
+        assert_eq!(empty.previous.len(), 7);
+        assert!(empty
+            .points
+            .iter()
+            .all(|point| point.points == 0.0 && point.attempts == 0));
+        assert!(empty
+            .previous
+            .iter()
+            .all(|point| point.points == 0.0 && point.attempts == 0));
+        assert_eq!(empty.total_points, 0.0);
+        assert_eq!(empty.total_attempts, 0);
+        assert_eq!(empty.previous_points, 0.0);
+        assert_eq!(empty.previous_attempts, 0);
+        assert_eq!(empty.active_days, 0);
+        assert_eq!(empty.max_points, 0.0);
+
+        let attempts = vec![
+            attempt(f64::NAN, "2026-12-20T10:00:00+00:00"),
+            attempt(2.5, "2026-12-18T10:00:00+00:00"),
+        ];
+        let summary = summarize_activity(&attempts, &range);
+        assert_eq!(summary.total_points, 2.5);
+        assert_eq!(summary.total_attempts, 1);
+        assert_eq!(summary.active_days, 1);
+        assert_eq!(summary.max_points, 2.5);
+        assert!(summary.points.iter().all(|point| point.points.is_finite()));
+    }
+
+    #[test]
+    fn dashboard_chart_ticks_and_ring_offsets() {
+        assert_eq!(chart_tick_indices(7, 7), vec![0, 1, 2, 3, 4, 5, 6]);
+        let ticks = chart_tick_indices(30, 7);
+        assert_eq!(ticks.len(), 7);
+        assert_eq!(ticks.first(), Some(&0));
+        assert_eq!(ticks.last(), Some(&29));
+        assert!(ticks.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(chart_tick_indices(1, 7), vec![0]);
+        let year = chart_tick_indices(366, 7);
+        assert_eq!(year.len(), 7);
+        assert_eq!(year.last(), Some(&365));
+        assert!(year.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(chart_tick_indices(5, 0).is_empty());
+        assert_eq!(chart_tick_indices(5, 1), vec![4]);
+
+        let eps = 1e-6;
+        assert!((ring_dash_offset(0) - 213.63).abs() < eps);
+        assert!((ring_dash_offset(50) - 106.815).abs() < eps);
+        assert!(ring_dash_offset(100).abs() < eps);
+        assert!(ring_dash_offset(150).abs() < eps);
+    }
+
+    #[test]
+    fn dashboard_course_ranking_overall_and_counts() {
+        use std::collections::HashMap;
+        let course = |id: &str, title: &str, slug: &str| Course {
+            id: id.to_string(),
+            title: Some(title.to_string()),
+            slug: Some(slug.to_string()),
+            ..Default::default()
+        };
+        let snap = SnapshotData {
+            catalogue: CatalogueData {
+                courses: vec![
+                    course("A", "Alpha", "alpha"),
+                    course("B", "Beta", "beta"),
+                    course("C", "Gamma", "gamma"),
+                    course("D", "Delta", "delta"),
+                ],
+                enrollments: ["A", "C", "B", "D", "A"]
+                    .into_iter()
+                    .map(|id| Enrollment {
+                        course_id: id.to_string(),
+                    })
+                    .collect(),
+                progress: HashMap::from([
+                    ("A".to_string(), (0usize, 4usize)),
+                    ("C".to_string(), (1, 2)),
+                    ("B".to_string(), (3, 4)),
+                ]),
+                learner_counts: HashMap::new(),
+            },
+            ..Default::default()
+        };
+
+        let enrolled = enrolled_course_rows(&snap);
+        let enrolled_ids: Vec<&str> = enrolled
+            .iter()
+            .map(|(course, _)| course.id.as_str())
+            .collect();
+        assert_eq!(enrolled_ids, vec!["A", "C", "B", "D"]);
+        let d_progress = enrolled
+            .iter()
+            .find(|(course, _)| course.id == "D")
+            .unwrap()
+            .1;
+        assert_eq!(d_progress, (0, 0));
+
+        let rows = ranked_course_rows(&snap);
+        let ranked: Vec<(&str, usize, (usize, usize))> = rows
+            .iter()
+            .map(|(course, progress)| {
+                (
+                    course.id.as_str(),
+                    progress_percent(*progress),
+                    *progress,
+                )
+            })
+            .collect();
+        assert_eq!(
+            ranked,
+            vec![
+                ("B", 75, (3, 4)),
+                ("C", 50, (1, 2)),
+                ("A", 0, (0, 4)),
+                ("D", 0, (0, 0)),
+            ]
+        );
+        assert_eq!(overall_completion(&rows), (40, 4, 10));
+        assert_eq!(overall_completion(&[]), (0, 0, 0));
+
+        let completed_rows: Vec<(&Course, (usize, usize))> =
+            vec![(enrolled[2].0, (4, 4)), (enrolled[1].0, (2, 2))];
+        assert_eq!(overall_completion(&completed_rows), (100, 6, 6));
+
+        assert_eq!(in_progress_count(&rows), 4);
+        let mut with_completed = rows.clone();
+        with_completed.extend(completed_rows.iter().copied());
+        assert_eq!(in_progress_count(&with_completed), 4);
+        assert_eq!(completed_lessons_count(&rows), 4);
+    }
+
+    #[test]
+    fn dashboard_upcoming_in_range_filters_sorts_and_counts() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let competition = |id: &str, status: &str, start_at: &str| CompetitionRow {
+            id: id.to_string(),
+            title: id.to_string(),
+            status: status.to_string(),
+            start_at: start_at.to_string(),
+            ..Default::default()
+        };
+        let competitions = vec![
+            competition("U1", "upcoming", "2026-12-25T10:00:00+00:00"),
+            competition("U2", "upcoming", "2026-12-21T10:00:00+00:00"),
+            competition("U3", "upcoming", "2026-12-27T10:00:00+00:00"),
+            competition("L", "live", "2026-12-22T10:00:00+00:00"),
+            competition("X", "completed", "2026-12-23T10:00:00+00:00"),
+            competition("C", "cancelled", "2026-12-24T10:00:00+00:00"),
+            competition("Bad", "upcoming", "garbage"),
+        ];
+
+        let week = resolve_schedule_range("7d", "", "", today);
+        let week_rows = upcoming_in_range(&competitions, &week);
+        let week_ids: Vec<&str> = week_rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(week_ids, vec!["U2", "U1"]);
+
+        let all = resolve_schedule_range("all", "", "", today);
+        let all_rows = upcoming_in_range(&competitions, &all);
+        let all_ids: Vec<&str> = all_rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(all_ids, vec!["U2", "U1", "U3"]);
+
+        assert_eq!(upcoming_count(&competitions), 4);
+
+        assert_eq!(dash_lang_tint(Some("Python")), "media-python-sm");
+        assert_eq!(dash_lang_tint(Some("C++")), "media-c-sm");
+        assert_eq!(dash_lang_tint(Some("Rust")), "");
+        assert_eq!(dash_lang_tint(None), "");
     }
 }
