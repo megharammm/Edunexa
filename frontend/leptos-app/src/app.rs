@@ -1710,86 +1710,180 @@ fn dash_lang_name(language: Option<&str>) -> String {
         .to_string()
 }
 
-/// Course media wash for a dashboard card: the same language identity as the
-/// course cards, and no wash for languages without one.
-fn dash_media_class(language: Option<&str>) -> &'static str {
-    match language.unwrap_or("").trim().to_lowercase().as_str() {
-        "python" => "resume-media media-python-sm dash-course-media",
-        "java" => "resume-media media-java-sm dash-course-media",
-        "c" | "c++" | "cpp" => "resume-media media-c-sm dash-course-media",
-        _ => "resume-media dash-course-media",
-    }
-}
-
-/// Competition points per submission, oldest first, as a line chart.
-fn dash_activity_chart(points: &[f64]) -> AnyView {
-    if points.is_empty() {
+/// Activity chart for the selected range: the current series and its area,
+/// the previous period dashed underneath, axis ticks and a two-item legend.
+fn dash_activity_chart(summary: &ActivitySummary, range: &DayRange) -> AnyView {
+    if summary.total_attempts == 0 {
         return view! {
-            <p class="caption">"Your competition activity will appear here after your first submission."</p>
+            <div class="empty-state dash-chart-empty" id="activityEmpty">
+                {format!(
+                    "No competition submissions between {} and {}.",
+                    format_day_month_year(range.start),
+                    format_day_month_year(range.end)
+                )}
+            </div>
         }
         .into_any();
     }
-    let max = points.iter().copied().fold(0.0_f64, f64::max).max(1.0);
-    let last = (points.len().max(2) - 1) as f64;
-    let coords: Vec<(f64, f64)> = points
+    let count = summary.points.len();
+    let max = summary.max_points.max(1.0);
+    let x_at = |index: usize| -> f64 {
+        if count > 1 {
+            10.0 + index as f64 * 620.0 / (count - 1) as f64
+        } else {
+            320.0
+        }
+    };
+    let y_at = |points: f64| -> f64 { 128.0 - (points / max) * 110.0 };
+    let current: Vec<(f64, f64)> = summary
+        .points
         .iter()
         .enumerate()
-        .map(|(i, p)| (i as f64 * 100.0 / last, 38.0 - (p / max) * 34.0))
+        .map(|(index, point)| (x_at(index), y_at(point.points)))
         .collect();
-    let line = coords
+    let previous: Vec<(f64, f64)> = summary
+        .previous
         .iter()
-        .map(|(x, y)| format!("{x:.1},{y:.1}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let area = format!("0,40 {line} 100,40");
-    let summary = points
-        .iter()
-        .map(|p| format!("{p:.0}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .enumerate()
+        .map(|(index, point)| (x_at(index), y_at(point.points)))
+        .collect();
+    let join_points = |coords: &[(f64, f64)]| -> String {
+        coords
+            .iter()
+            .map(|(x, y)| format!("{x:.1},{y:.1}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let current_points = join_points(&current);
+    let previous_points = join_points(&previous);
+    let area_points = match (current.first(), current.last()) {
+        (Some((first_x, _)), Some((last_x, _))) => {
+            let mut points = format!("{first_x:.1},128");
+            for (x, y) in &current {
+                points.push_str(&format!(" {x:.1},{y:.1}"));
+            }
+            points.push_str(&format!(" {last_x:.1},128"));
+            points
+        }
+        _ => String::new(),
+    };
+    let dot_radius = if count > 31 { "2.0" } else { "2.6" };
+    let previous_label = if range.len() == 1 {
+        "Previous day".to_string()
+    } else {
+        format!("Previous {} days", range.len())
+    };
+    let chart_label = format!(
+        "Daily competition points from {} to {}. Total {} points from {} submissions.",
+        format_day_month_year(range.start),
+        format_day_month_year(range.end),
+        indian_grouped(summary.total_points.round() as i64),
+        summary.total_attempts
+    );
+    let ticks = chart_tick_indices(count, 7);
     view! {
-        <svg class="dash-line" viewBox="0 0 100 40" role="img" aria-label=format!("Competition points per submission, oldest to newest: {summary}.")>
-            <polygon class="dash-line-area" points=area />
-            <polyline class="dash-line-stroke" points=line />
-            {coords
+        <svg
+            class="dash-chart"
+            viewBox="0 0 640 160"
+            preserveAspectRatio="xMidYMid meet"
+            role="img"
+            aria-label=chart_label
+        >
+            <line class="dash-chart-base" x1="10" y1="128" x2="630" y2="128" />
+            <polygon class="dash-chart-area" points=area_points />
+            <polyline class="dash-chart-line-prev" points=previous_points />
+            <polyline class="dash-chart-line" points=current_points />
+            {summary
+                .points
                 .iter()
-                .map(|(x, y)| view! { <circle class="dash-line-dot" cx=format!("{x:.1}") cy=format!("{y:.1}") r="1.2" /> })
+                .enumerate()
+                .map(|(index, point)| {
+                    let (x, y) = current[index];
+                    view! {
+                        <circle class="dash-chart-dot" cx=format!("{x:.1}") cy=format!("{y:.1}") r=dot_radius>
+                            <title>{format!(
+                                "{}: {} pts from {} submissions",
+                                format_day_month_year(point.day),
+                                indian_grouped(point.points.round() as i64),
+                                point.attempts
+                            )}</title>
+                        </circle>
+                    }
+                })
                 .collect::<Vec<_>>()}
         </svg>
+        <div class="dash-chart-axis" aria-hidden="true">
+            {ticks
+                .into_iter()
+                .map(|index| {
+                    let day = summary.points[index].day;
+                    let left = x_at(index) / 640.0 * 100.0;
+                    view! {
+                        <span class="dash-chart-tick" style=format!("left: {left:.2}%;")>
+                            {format_day_month(day)}
+                        </span>
+                    }
+                })
+                .collect::<Vec<_>>()}
+        </div>
+        <ul class="dash-chart-legend">
+            <li><span class="dash-legend-line" aria-hidden="true"></span>"Selected range"</li>
+            <li><span class="dash-legend-line-prev" aria-hidden="true"></span>{previous_label}</li>
+        </ul>
     }
     .into_any()
 }
 
-/// Dashboard body while data loads or when it cannot be shown: the real panel
-/// frame with one quiet caption each.
+/// One SVG completion ring with its percentage and course label.
+fn dash_progress_ring(percent: usize, label: &str) -> AnyView {
+    let clamped = percent.min(100);
+    view! {
+        <div class="dash-ring-item">
+            <div class="dash-ring" role="img" aria-label=format!("{label}: {percent}% complete")>
+                <svg viewBox="0 0 84 84" aria-hidden="true">
+                    <circle class="dash-ring-track" cx="42" cy="42" r="34" />
+                    {(percent > 0).then(|| view! {
+                        <circle
+                            class="dash-ring-fill"
+                            cx="42"
+                            cy="42"
+                            r="34"
+                            stroke-dasharray=format!("{RING_CIRCUMFERENCE:.2}")
+                            stroke-dashoffset=format!("{:.2}", ring_dash_offset(clamped))
+                            transform="rotate(-90 42 42)"
+                        />
+                    })}
+                </svg>
+                <span class="dash-ring-value">{format!("{percent}%")}</span>
+            </div>
+            <span class="dash-ring-label">{label.to_string()}</span>
+        </div>
+    }
+    .into_any()
+}
+
+/// Dashboard body while data loads or when it cannot be shown: the four real
+/// panel frames with one quiet caption each.
 fn dash_placeholder(caption: &'static str, status: bool) -> AnyView {
     let status_role = status.then_some("status");
     view! {
-        <div class="dash-columns">
-            <div class="dash-main">
-                <section class="panel">
-                    <div class="panel-head"><h2>"Continue Learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
-                    <div id="courseProgressList"><p class="caption" role=status_role>{caption}</p></div>
-                </section>
-                <section class="panel">
-                    <div class="panel-head"><h2>"Recommended for You"</h2></div>
-                    <p class="caption" role=status_role>{caption}</p>
-                </section>
-            </div>
-            <div class="dash-rail">
-                <section class="panel">
-                    <div class="panel-head"><h2>"Personal Progress"</h2></div>
-                    <p class="caption" role=status_role>{caption}</p>
-                </section>
-                <section class="panel">
-                    <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                    <div id="upcomingCompetitionList"><p class="caption" role=status_role>{caption}</p></div>
-                </section>
-                <section class="panel">
-                    <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                    <div id="overviewLeaderboard"><p class="caption" role=status_role>{caption}</p></div>
-                </section>
-            </div>
+        <div class="dash-grid" id="dashboardGridLoading">
+            <section class="panel dash-card dash-activity">
+                <div class="panel-head dash-card-head"><h2>"Activity"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
+            <section class="panel dash-card dash-progress">
+                <div class="panel-head dash-card-head"><h2>"Progress"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
+            <section class="panel dash-card dash-course">
+                <div class="panel-head dash-card-head"><h2>"Course"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
+            <section class="panel dash-card dash-schedule">
+                <div class="panel-head dash-card-head"><h2>"Schedule"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
         </div>
     }
     .into_any()
@@ -1797,6 +1891,15 @@ fn dash_placeholder(caption: &'static str, status: bool) -> AnyView {
 
 #[component]
 fn DashboardPage() -> impl IntoView {
+    let query = leptos_router::hooks::use_query_map();
+    let (raw_range, raw_from, raw_to, raw_srange, raw_sfrom, raw_sto) = query.with(|p| (
+        p.get("range").unwrap_or_default(),
+        p.get("from").unwrap_or_default(),
+        p.get("to").unwrap_or_default(),
+        p.get("srange").unwrap_or_default(),
+        p.get("sfrom").unwrap_or_default(),
+        p.get("sto").unwrap_or_default(),
+    ));
     let data = Resource::new(
         || (),
         move |()| async move {
@@ -1821,15 +1924,19 @@ fn DashboardPage() -> impl IntoView {
                 <Topbar title="Dashboard" subtitle="Welcome back " search_action="/search" search_value=String::new() />
                 <main class="content">
                     <Suspense fallback=|| view! {
-                        <p class="overview-greeting" id="greeting"></p>
-                        {dash_placeholder("Loading your dashboard...", true)}
+                        <div class="dash-overview">
+                            <p class="overview-greeting" id="greeting"></p>
+                            {dash_placeholder("Loading your dashboard...", true)}
+                        </div>
                     }>
                         {move || {
                             data.get().map(|snap_opt| {
                                 match snap_opt {
                                     None => view! {
-                                        <p class="overview-greeting" id="greeting"></p>
-                                        {dash_placeholder("This information is temporarily unavailable.", false)}
+                                        <div class="dash-overview">
+                                            <p class="overview-greeting" id="greeting"></p>
+                                            {dash_placeholder("This information is temporarily unavailable.", false)}
+                                        </div>
                                     }.into_any(),
                                     Some(snap) => {
                                         let jwt_name = ssr_session_user().map(|u| display_name_of(&u)).unwrap_or_else(|| "Student".to_string());
@@ -1839,162 +1946,294 @@ fn DashboardPage() -> impl IntoView {
                                             .and_then(|p| p.full_name.clone())
                                             .filter(|n| !n.is_empty())
                                             .unwrap_or(jwt_name);
-                                        let greeting_text = format!("Good {}, {}", greeting_part(), name);
-                                        let profile_avatar = AvatarChoice {
-                                            avatar_id: snap.profile.as_ref().and_then(|p| p.avatar_id.clone()),
-                                            avatar_image_path: snap.profile.as_ref().and_then(|p| p.avatar_image_path.clone()),
+                                        let now = now_epoch_secs();
+                                        let today = ist_day_from_epoch(now);
+                                        let greeting_text = format!("Good {}, {}", greeting_for_hour(ist_hour_from_epoch(now)), name);
+                                        let activity_range = resolve_activity_range(&raw_range, &raw_from, &raw_to, today);
+                                        let schedule_range = resolve_schedule_range(&raw_srange, &raw_sfrom, &raw_sto, today);
+                                        let activity = summarize_activity(&snap.attempts, &activity_range);
+                                        let courses = ranked_course_rows(&snap);
+                                        let overall = overall_completion(&courses);
+                                        let in_progress = in_progress_count(&courses);
+                                        let lessons_done = completed_lessons_count(&courses);
+                                        let upcoming_total = upcoming_count(&snap.competitions);
+                                        let schedule_items = upcoming_in_range(&snap.competitions, &schedule_range);
+                                        let featured = courses.first().copied();
+                                        let (year, month, dom) = ymd_from_day_number(today);
+                                        let greeting_date_label = format!("Today, {} {}", weekday_name(today), format_day_month_year(today));
+                                        let activity_plural = if activity.total_attempts == 1 { "submission" } else { "submissions" };
+                                        let previous_plural = if activity.previous_attempts == 1 { "submission" } else { "submissions" };
+                                        let previous_days_label = if activity_range.len() == 1 {
+                                            "previous day".to_string()
+                                        } else {
+                                            format!("previous {} days", activity_range.len())
                                         };
-                                        let mut progress_rows: Vec<(&Course, (usize, usize))> = snap
-                                            .catalogue
-                                            .enrollments
-                                            .iter()
-                                            .filter_map(|e| {
-                                                let course = snap.catalogue.courses.iter().find(|c| c.id == e.course_id)?;
-                                                let progress = snap.catalogue.progress.get(&e.course_id).copied()?;
-                                                Some((course, progress))
-                                            })
-                                            .collect();
-                                        progress_rows.sort_by_key(|(_, p)| progress_percent(*p));
-                                        progress_rows.truncate(3);
-                                        let enrolled_ids: std::collections::HashSet<&str> = snap
-                                            .catalogue
-                                            .enrollments
-                                            .iter()
-                                            .map(|e| e.course_id.as_str())
-                                            .collect();
-                                        let recommended: Vec<&Course> = snap
-                                            .catalogue
-                                            .courses
-                                            .iter()
-                                            .filter(|c| !enrolled_ids.contains(c.id.as_str()))
-                                            .take(3)
-                                            .collect();
-                                        let mut skill_rows: Vec<(String, usize, usize)> = Vec::new();
-                                        for enrollment in &snap.catalogue.enrollments {
-                                            let Some(course) = snap.catalogue.courses.iter().find(|c| c.id == enrollment.course_id) else {
-                                                continue;
-                                            };
-                                            let (done, total) = snap
-                                                .catalogue
-                                                .progress
-                                                .get(&enrollment.course_id)
-                                                .copied()
-                                                .unwrap_or((0, 0));
-                                            let label = dash_lang_name(course.programming_language.as_deref());
-                                            match skill_rows.iter().position(|(name, _, _)| name.as_str() == label.as_str()) {
-                                                Some(index) => {
-                                                    skill_rows[index].1 += done;
-                                                    skill_rows[index].2 += total;
-                                                }
-                                                None => skill_rows.push((label, done, total)),
-                                            }
-                                        }
-                                        skill_rows.truncate(3);
-                                        let mut upcoming: Vec<&CompetitionRow> = snap
-                                            .competitions
-                                            .iter()
-                                            .filter(|c| c.status == "upcoming")
-                                            .collect();
-                                        upcoming.sort_by_key(|c| epoch_of(&c.start_at));
-                                        upcoming.truncate(3);
-                                        let mut board: Vec<&LeaderboardRow> = snap
-                                            .leaderboard
-                                            .iter()
-                                            .filter(|r| r.rank <= 5 || r.is_you)
-                                            .collect();
-                                        board.sort_by_key(|r| r.rank);
-                                        let streak_days = snap
-                                            .profile
-                                            .as_ref()
-                                            .and_then(|p| p.streak_days.or(p.streak));
-                                        let own_rank = snap
-                                            .profile
-                                            .as_ref()
-                                            .and_then(|p| p.rank)
-                                            .or_else(|| {
-                                                snap.leaderboard
-                                                    .iter()
-                                                    .find(|r| r.is_you)
-                                                    .map(|r| r.rank as f64)
-                                            });
-                                        let last_submission = snap
-                                            .attempts
-                                            .iter()
-                                            .map(|a| a.submitted_at.as_str())
-                                            .max()
-                                            .map(fmt_date_med);
-                                        let mut attempt_series: Vec<(String, f64)> = snap
-                                            .attempts
-                                            .iter()
-                                            .map(|a| (a.submitted_at.clone(), a.points_awarded))
-                                            .collect();
-                                        attempt_series.sort_by(|a, b| a.0.cmp(&b.0));
-                                        let attempt_points: Vec<f64> = attempt_series.into_iter().map(|(_, p)| p).collect();
+                                        let activity_side = format!(
+                                            "{} points from {} {} in {} ({}: {} points from {} {}).",
+                                            indian_grouped(activity.total_points.round() as i64),
+                                            activity.total_attempts,
+                                            activity_plural,
+                                            format_day_range(activity_range.start, activity_range.end),
+                                            previous_days_label,
+                                            indian_grouped(activity.previous_points.round() as i64),
+                                            activity.previous_attempts,
+                                            previous_plural,
+                                        );
+                                        let (schedule_seed_start, schedule_seed_end) = match schedule_range.preset {
+                                            "7d" | "30d" => (schedule_range.start, schedule_range.end),
+                                            _ => (today, today + 29),
+                                        };
                                         view! {
-                                            <p class="overview-greeting" id="greeting">{greeting_text}</p>
-                                            <div class="dash-columns">
-                                                <div class="dash-main">
-                                                    <section class="panel" aria-labelledby="dashContinueTitle">
-                                                        <div class="panel-head">
-                                                            <h2 id="dashContinueTitle">"Continue Learning"</h2>
-                                                            <a class="panel-link" href="/courses">"View all courses →"</a>
+                                            <div class="dash-overview">
+                                                <div class="dash-greeting">
+                                                    <p class="overview-greeting" id="greeting">{greeting_text}</p>
+                                                    <div class="dash-date-chip" role="group" aria-label=greeting_date_label>
+                                                        <span class="dash-date-day">{format!("{:02}", dom)}</span>
+                                                        <span class="dash-date-meta">
+                                                            <span class="dash-date-weekday">{weekday_name(today)}</span>
+                                                            <span class="dash-date-month">{format!("{} {}", month_name(month), year)}</span>
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <div class="dash-grid">
+                                                    <section class="panel dash-card dash-activity" id="activityCard" aria-labelledby="dashActivityTitle">
+                                                        <form class="dash-range-form" method="get" action="/dashboard">
+                                                            {(!raw_srange.is_empty()).then(|| view! { <input type="hidden" name="srange" value=raw_srange.clone() /> })}
+                                                            {(!raw_sfrom.is_empty()).then(|| view! { <input type="hidden" name="sfrom" value=raw_sfrom.clone() /> })}
+                                                            {(!raw_sto.is_empty()).then(|| view! { <input type="hidden" name="sto" value=raw_sto.clone() /> })}
+                                                            <div class="panel-head dash-card-head">
+                                                                <h2 id="dashActivityTitle">"Activity"</h2>
+                                                                <div class="dash-range-control">
+                                                                    <label class="sr-only" for="activityRange">"Activity date range"</label>
+                                                                    <select class="select dash-range-select" id="activityRange" name="range">
+                                                                        <option value="7d" selected=activity_range.preset == "7d">"Last 7 days"</option>
+                                                                        <option value="30d" selected=activity_range.preset == "30d">"Last 30 days"</option>
+                                                                        <option value="custom" selected=activity_range.preset == "custom">"Custom dates"</option>
+                                                                    </select>
+                                                                </div>
+                                                            </div>
+                                                            {(activity_range.preset != "custom").then(|| view! {
+                                                                <>
+                                                                    <input type="hidden" name="from" value=format_iso_day(activity_range.start) />
+                                                                    <input type="hidden" name="to" value=format_iso_day(activity_range.end) />
+                                                                </>
+                                                            })}
+                                                            {(activity_range.preset == "custom").then(|| view! {
+                                                                <div class="dash-custom-dates">
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="activityFrom">"From"</label>
+                                                                        <div class="control">
+                                                                            <input id="activityFrom" name="from" type="date" value=format_iso_day(activity_range.start) />
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="activityTo">"To"</label>
+                                                                        <div class="control">
+                                                                            <input id="activityTo" name="to" type="date" value=format_iso_day(activity_range.end) />
+                                                                        </div>
+                                                                    </div>
+                                                                    <button class="btn btn-solid btn-sm" type="submit">"Apply"</button>
+                                                                </div>
+                                                            })}
+                                                        </form>
+                                                        {activity_range.notice.map(|notice| view! { <p class="dash-range-notice" role="status">{notice}</p> })}
+                                                        <div class="dash-stat-row">
+                                                            <div class="dash-stat-main">
+                                                                <p class="dash-stat-value" id="activityTotal">{indian_grouped(activity.total_points.round() as i64)}</p>
+                                                                <p class="stat-label">"Points earned"</p>
+                                                            </div>
+                                                            <p class="dash-stat-side caption">{activity_side}</p>
                                                         </div>
-                                                        <div id="courseProgressList">
-                                                            {if progress_rows.is_empty() {
-                                                                view! { <p class="caption">"You have no enrolled courses yet. Explore courses to get started."</p> }.into_any()
+                                                        {dash_activity_chart(&activity, &activity_range)}
+                                                        <div class="dash-by-course">
+                                                            <h3 class="dash-subhead">"By course"</h3>
+                                                            {if courses.is_empty() {
+                                                                view! {
+                                                                    <p class="caption">"Enroll in a course to see your progress by course. "<a class="panel-link" href="/courses">"Browse courses →"</a></p>
+                                                                }.into_any()
                                                             } else {
                                                                 view! {
-                                                                    <div class="dash-course-grid">
-                                                                        {progress_rows.iter().map(|(course, progress)| {
+                                                                    <ul class="dash-course-list">
+                                                                        {courses.iter().take(5).map(|(course, progress)| {
+                                                                            let lang = dash_lang_name(course.programming_language.as_deref());
+                                                                            let tile: String = lang.chars().take(2).collect::<String>().to_uppercase();
+                                                                            let title = course.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled course".to_string());
                                                                             let percent = progress_percent(*progress);
-                                                                            let title = course.title.clone().unwrap_or_default();
-                                                                            let level = course.level.clone().unwrap_or_default();
-                                                                            let media = dash_media_class(course.programming_language.as_deref());
-                                                                            let href = format!("/courses/{}?resume=1", course_slug_of(course));
                                                                             view! {
-                                                                                <article class="dash-course-card">
-                                                                                    <div class=media aria-hidden="true"></div>
-                                                                                    <div class="dash-course-body">
-                                                                                        <span class="dash-course-badge">{format!("{} of {} lessons", progress.0, progress.1)}</span>
-                                                                                        <h3 class="dash-course-title">{title.clone()}</h3>
-                                                                                        {(!level.is_empty()).then(|| view! { <p class="caption">{level.clone()}</p> })}
-                                                                                        <div class="dash-course-progress">
-                                                                                            <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{}", percent.min(100)) aria-label=format!("{title} progress")>
-                                                                                                <span class="progress-bar" style=format!("width: {percent}%;")></span>
-                                                                                            </div>
-                                                                                            <span class="dash-course-pct">{format!("{percent}%")}</span>
-                                                                                        </div>
-                                                                                        <a class="dash-course-link" href=href aria-label=format!("Continue learning {title}")>"Continue →"</a>
-                                                                                    </div>
-                                                                                </article>
+                                                                                <li class="dash-course-row">
+                                                                                    <span class=format!("dash-lang-tile {}", dash_lang_tint(course.programming_language.as_deref())) aria-hidden="true">{tile}</span>
+                                                                                    <span class="dash-course-meta">
+                                                                                        <span class="dash-course-name">{title}</span>
+                                                                                        <span class="caption">{format!("{} of {} lessons", progress.0, progress.1)}</span>
+                                                                                    </span>
+                                                                                    <span class="dash-course-pct">{format!("{percent}%")}</span>
+                                                                                </li>
                                                                             }.into_any()
                                                                         }).collect::<Vec<_>>()}
-                                                                    </div>
+                                                                    </ul>
                                                                 }.into_any()
                                                             }}
                                                         </div>
                                                     </section>
-                                                    <section class="panel" aria-labelledby="dashRecommendedTitle">
-                                                        <div class="panel-head"><h2 id="dashRecommendedTitle">"Recommended for You"</h2></div>
-                                                        {if recommended.is_empty() {
-                                                            view! { <p class="caption">"You are enrolled in every available course."</p> }.into_any()
+                                                    <section class="panel dash-card dash-progress" id="progressCard" aria-labelledby="dashProgressTitle">
+                                                        <div class="panel-head dash-card-head"><h2 id="dashProgressTitle">"Progress"</h2></div>
+                                                        {if courses.is_empty() {
+                                                            view! {
+                                                                <div class="dash-stat-row">
+                                                                    <div class="dash-stat-main">
+                                                                        <p class="dash-stat-value">"—"</p>
+                                                                        <p class="stat-label">"Overall completion"</p>
+                                                                    </div>
+                                                                    <p class="caption dash-stat-side">"No enrolled courses yet."</p>
+                                                                </div>
+                                                                <p class="caption dash-progress-empty">"Enroll in a course to see your progress rings."</p>
+                                                            }.into_any()
                                                         } else {
                                                             view! {
-                                                                <div class="dash-course-grid">
-                                                                    {recommended.iter().map(|course| {
-                                                                        let title = course.title.clone().unwrap_or_default();
-                                                                        let description = course.description.clone().unwrap_or_default();
-                                                                        let level = course.level.clone().unwrap_or_default();
-                                                                        let media = dash_media_class(course.programming_language.as_deref());
-                                                                        let href = format!("/courses/{}", course_slug_of(course));
+                                                                <div class="dash-stat-row">
+                                                                    <div class="dash-stat-main">
+                                                                        <p class="dash-stat-value">{format!("{}%", overall.0)}</p>
+                                                                        <p class="stat-label">"Overall completion"</p>
+                                                                    </div>
+                                                                    <p class="caption dash-stat-side">{format!("{} of {} lessons completed", overall.1, overall.2)}</p>
+                                                                </div>
+                                                                <div class="dash-rings">
+                                                                    {courses.iter().take(3).map(|(course, progress)| {
+                                                                        let title = course.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled course".to_string());
+                                                                        dash_progress_ring(progress_percent(*progress), &title)
+                                                                    }).collect::<Vec<_>>()}
+                                                                </div>
+                                                            }.into_any()
+                                                        }}
+                                                        <div class="dash-counts">
+                                                            <div class="dash-count"><span class="dash-count-value">{in_progress}</span><span class="stat-label">"In Progress"</span></div>
+                                                            <div class="dash-count"><span class="dash-count-value">{lessons_done}</span><span class="stat-label">"Lessons Completed"</span></div>
+                                                            <div class="dash-count"><span class="dash-count-value">{upcoming_total}</span><span class="stat-label">"Upcoming"</span></div>
+                                                        </div>
+                                                    </section>
+                                                    <section class="panel dash-card dash-course" id="courseCard" aria-labelledby="dashCourseTitle">
+                                                        <div class="panel-head dash-card-head"><h2 id="dashCourseTitle">"Course"</h2></div>
+                                                        {match featured {
+                                                            None => view! {
+                                                                <p class="empty-state">"You have no enrolled courses yet. "<a class="panel-link" href="/courses">"Browse courses →"</a></p>
+                                                            }.into_any(),
+                                                            Some((course, progress)) => {
+                                                                let title = course.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled course".to_string());
+                                                                let percent = progress_percent(progress);
+                                                                let language = course.programming_language.as_deref().map(str::trim).filter(|value| !value.is_empty());
+                                                                let level = course.level.as_deref().map(str::trim).filter(|value| !value.is_empty());
+                                                                let description = course.description.as_deref().map(str::trim).filter(|value| !value.is_empty());
+                                                                let learners = snap.catalogue.learner_counts.get(&course.id).map(|n| indian_grouped(*n)).unwrap_or_else(|| "—".to_string());
+                                                                let href = format!("/courses/{}?resume=1", course_slug_of(course));
+                                                                view! {
+                                                                    <div class="dash-featured">
+                                                                        <h3 class="dash-featured-title">{title.clone()}</h3>
+                                                                        {(language.is_some() || level.is_some()).then(|| view! {
+                                                                            <div class="dash-tags">
+                                                                                {language.map(|lang| view! { <span class="badge">{dash_lang_name(Some(lang))}</span> })}
+                                                                                {level.map(|lvl| view! { <span class="badge">{lvl.to_string()}</span> })}
+                                                                            </div>
+                                                                        })}
+                                                                        {description.map(|desc| view! { <p class="dash-featured-desc">{desc.to_string()}</p> })}
+                                                                        <div class="dash-facts">
+                                                                            <div class="dash-fact">
+                                                                                <span class="stat-label">"Learners"</span>
+                                                                                <span class="dash-fact-value">{learners}</span>
+                                                                            </div>
+                                                                            <div class="dash-fact">
+                                                                                <span class="stat-label">"Progress"</span>
+                                                                                <div class="dash-fact-progress">
+                                                                                    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{}", percent.min(100)) aria-label=format!("{title} progress")>
+                                                                                        <span class="progress-bar" style=format!("width: {percent}%;")></span>
+                                                                                    </div>
+                                                                                    <span class="dash-fact-pct">{format!("{percent}%")}</span>
+                                                                                </div>
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <a class="btn btn-solid dash-featured-cta" href=href aria-label=format!("Continue learning {title}")>"Continue Learning →"</a>
+                                                                }.into_any()
+                                                            }
+                                                        }}
+                                                    </section>
+                                                    <section class="panel dash-card dash-schedule" id="scheduleCard" aria-labelledby="dashScheduleTitle">
+                                                        <form class="dash-range-form" method="get" action="/dashboard">
+                                                            {(!raw_range.is_empty()).then(|| view! { <input type="hidden" name="range" value=raw_range.clone() /> })}
+                                                            {(!raw_from.is_empty()).then(|| view! { <input type="hidden" name="from" value=raw_from.clone() /> })}
+                                                            {(!raw_to.is_empty()).then(|| view! { <input type="hidden" name="to" value=raw_to.clone() /> })}
+                                                            <div class="panel-head dash-card-head">
+                                                                <h2 id="dashScheduleTitle">"Schedule"</h2>
+                                                                <div class="dash-range-control">
+                                                                    <label class="sr-only" for="scheduleRange">"Schedule date range"</label>
+                                                                    <select class="select dash-range-select" id="scheduleRange" name="srange">
+                                                                        <option value="all" selected=schedule_range.preset == "all">"All upcoming"</option>
+                                                                        <option value="7d" selected=schedule_range.preset == "7d">"Next 7 days"</option>
+                                                                        <option value="30d" selected=schedule_range.preset == "30d">"Next 30 days"</option>
+                                                                        <option value="custom" selected=schedule_range.preset == "custom">"Custom dates"</option>
+                                                                    </select>
+                                                                </div>
+                                                            </div>
+                                                            {(schedule_range.preset != "custom").then(|| view! {
+                                                                <>
+                                                                    <input type="hidden" name="sfrom" value=format_iso_day(schedule_seed_start) />
+                                                                    <input type="hidden" name="sto" value=format_iso_day(schedule_seed_end) />
+                                                                </>
+                                                            })}
+                                                            {(schedule_range.preset == "custom").then(|| view! {
+                                                                <div class="dash-custom-dates">
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="scheduleFrom">"From"</label>
+                                                                        <div class="control">
+                                                                            <input id="scheduleFrom" name="sfrom" type="date" value=format_iso_day(schedule_range.start) />
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="scheduleTo">"To"</label>
+                                                                        <div class="control">
+                                                                            <input id="scheduleTo" name="sto" type="date" value=format_iso_day(schedule_range.end) />
+                                                                        </div>
+                                                                    </div>
+                                                                    <button class="btn btn-solid btn-sm" type="submit">"Apply"</button>
+                                                                </div>
+                                                            })}
+                                                        </form>
+                                                        {schedule_range.notice.map(|notice| view! { <p class="dash-range-notice" role="status">{notice}</p> })}
+                                                        {(schedule_range.preset != "all").then(|| view! {
+                                                            <p class="caption">{format!("Start dates: {}", format_day_range(schedule_range.start, schedule_range.end))}</p>
+                                                        })}
+                                                        {if schedule_items.is_empty() {
+                                                            let empty_text = if schedule_range.preset == "all" {
+                                                                "There are no upcoming competitions right now."
+                                                            } else {
+                                                                "No upcoming competitions in this date range."
+                                                            };
+                                                            view! {
+                                                                <div class="empty-state dash-schedule-empty" id="scheduleEmpty">{empty_text}</div>
+                                                            }.into_any()
+                                                        } else {
+                                                            view! {
+                                                                <div class="dash-schedule-grid">
+                                                                    {schedule_items.iter().take(3).map(|comp| {
+                                                                        let deadline = comp.registration_deadline.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(|value| format!("Registration closes {}", ist_datetime_text(value)));
+                                                                        let prize = (comp.prize_inr > 0).then(|| format!("{} prize", format_price_inr(comp.prize_inr as f64)));
+                                                                        let fee = if comp.entry_fee_inr > 0 {
+                                                                            format!("{} entry", format_price_inr(comp.entry_fee_inr as f64))
+                                                                        } else {
+                                                                            "Free entry".to_string()
+                                                                        };
                                                                         view! {
-                                                                            <article class="dash-course-card">
-                                                                                <div class=media aria-hidden="true"></div>
-                                                                                <div class="dash-course-body">
-                                                                                    {(!level.is_empty()).then(|| view! { <span class="badge">{level.clone()}</span> })}
-                                                                                    <h3 class="dash-course-title">{title.clone()}</h3>
-                                                                                    {(!description.is_empty()).then(|| view! { <p class="caption dash-course-desc">{description.clone()}</p> })}
-                                                                                    <a class="dash-course-link" href=href aria-label=format!("View course {title}")>"View course →"</a>
+                                                                            <article class="dash-event">
+                                                                                <div class="dash-event-top">
+                                                                                    <span class="status status-done-soft">"Upcoming"</span>
+                                                                                    <span class="dash-event-points">{format!("{} pts", indian_grouped(comp.points_available))}</span>
+                                                                                </div>
+                                                                                <h3>{comp.title.clone()}</h3>
+                                                                                <p class="dash-event-when">{format!("Starts {}", ist_datetime_text(&comp.start_at))}</p>
+                                                                                {deadline.map(|text| view! { <p class="caption">{text}</p> })}
+                                                                                <div class="dash-event-tags">
+                                                                                    {prize.map(|text| view! { <span class="badge">{text}</span> })}
+                                                                                    <span class="badge">{fee}</span>
+                                                                                    {comp.is_registered.then(|| view! { <span class="status status-done">"Registered"</span> })}
                                                                                 </div>
                                                                             </article>
                                                                         }.into_any()
@@ -2002,96 +2241,6 @@ fn DashboardPage() -> impl IntoView {
                                                                 </div>
                                                             }.into_any()
                                                         }}
-                                                    </section>
-                                                </div>
-                                                <div class="dash-rail">
-                                                    <section class="panel dash-personal" aria-labelledby="dashPersonalTitle">
-                                                        <div class="panel-head"><h2 id="dashPersonalTitle">"Personal Progress"</h2></div>
-                                                        <div class="dash-user">
-                                                            {avatar_view(&profile_avatar, &name, "avatar", None)}
-                                                            <span class="dash-user-name">{name.clone()}</span>
-                                                            {own_rank.filter(|rank| *rank > 0.0).map(|rank| view! { <span class="dash-pill">{format!("Rank {}", indian_grouped(rank.round() as i64))}</span> })}
-                                                        </div>
-                                                        <div class="dash-block">
-                                                            <h3 class="dash-subhead">"Skill overview"</h3>
-                                                            {if skill_rows.is_empty() {
-                                                                view! { <p class="caption">"Enroll in a course to see your skill progress."</p> }.into_any()
-                                                            } else {
-                                                                view! {
-                                                                    <div class="dash-skill-list">
-                                                                        {skill_rows.iter().map(|(label, done, total)| {
-                                                                            let percent = progress_percent((*done, *total));
-                                                                            view! {
-                                                                                <div class="dash-skill">
-                                                                                    <div class="dash-skill-row">
-                                                                                        <span>{label.clone()}</span>
-                                                                                        <span class="dash-skill-pct">{format!("{percent}%")}</span>
-                                                                                    </div>
-                                                                                    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{}", percent.min(100)) aria-label=format!("{label} skill progress")>
-                                                                                        <span class="progress-bar" style=format!("width: {percent}%;")></span>
-                                                                                    </div>
-                                                                                </div>
-                                                                            }.into_any()
-                                                                        }).collect::<Vec<_>>()}
-                                                                    </div>
-                                                                }.into_any()
-                                                            }}
-                                                        </div>
-                                                        <div class="dash-block">
-                                                            <h3 class="dash-subhead">"Practice trend"</h3>
-                                                            {dash_activity_chart(&attempt_points)}
-                                                            {(!attempt_points.is_empty()).then(|| view! { <p class="caption">"Points earned per competition submission."</p> })}
-                                                        </div>
-                                                        {streak_days.map(|days| view! {
-                                                            <div class="dash-streak">
-                                                                <span class="dash-streak-label">"Streak"</span>
-                                                                <span class="dash-pill">{format!("{} days", days.round() as i64)}</span>
-                                                            </div>
-                                                        })}
-                                                        {last_submission.map(|date| view! { <p class="caption">"Last submission " {date}</p> })}
-                                                    </section>
-                                                    <section class="panel" aria-labelledby="dashUpcomingTitle">
-                                                        <div class="panel-head"><h2 id="dashUpcomingTitle">"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                                                        <div id="upcomingCompetitionList">
-                                                            {if upcoming.is_empty() {
-                                                                view! { <p class="caption">"There are no upcoming competitions right now."</p> }.into_any()
-                                                            } else {
-                                                                view! {
-                                                                    {upcoming.iter().map(|comp| {
-                                                                        view! {
-                                                                            <div class="event-row">
-                                                                                <div>
-                                                                                    <h3>{comp.title.clone()}</h3>
-                                                                                    <p class="caption">{format!("Starts {} · Registration closes {}", fmt_date_med(&comp.start_at), fmt_date_med(comp.registration_deadline.as_deref().unwrap_or("")))}</p>
-                                                                                </div>
-                                                                                <span class="status status-done">{if comp.is_registered { "Registered" } else { "Upcoming" }}</span>
-                                                                            </div>
-                                                                        }.into_any()
-                                                                    }).collect::<Vec<_>>()}
-                                                                }.into_any()
-                                                            }}
-                                                        </div>
-                                                    </section>
-                                                    <section class="panel" aria-labelledby="dashBoardTitle">
-                                                        <div class="panel-head"><h2 id="dashBoardTitle">"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                                                        <div id="overviewLeaderboard">
-                                                            {if board.is_empty() {
-                                                                view! { <p class="caption">"The leaderboard will appear after students complete a competition."</p> }.into_any()
-                                                            } else {
-                                                                view! {
-                                                                    {board.iter().map(|row| {
-                                                                        view! {
-                                                                            <div class=if row.is_you { "lb-row me" } else { "lb-row" }>
-                                                                                <span class="lb-rank">{row.rank.to_string()}</span>
-                                                                                {avatar_view(&row.avatar_choice(), row.full_name.as_deref().unwrap_or("Student"), "avatar avatar-sm", None)}
-                                                                                <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
-                                                                                <span class="lb-pts">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</span>
-                                                                            </div>
-                                                                        }.into_any()
-                                                                    }).collect::<Vec<_>>()}
-                                                                }.into_any()
-                                                            }}
-                                                        </div>
                                                     </section>
                                                 </div>
                                             </div>
@@ -18440,13 +18589,13 @@ fn install_client_effects() {
         cb.forget();
     }
 
-    // --- Select auto-submit (course/competition filters) ---
+    // --- Select auto-submit (course/competition filters and dashboard ranges) ---
     {
         let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
             let Some(target) = event.target() else { return };
             let Ok(el) = target.dyn_into::<web_sys::Element>() else { return };
             if !el
-                .matches("#filterDifficulty,#filterLanguage,#sortBy")
+                .matches("#filterDifficulty,#filterLanguage,#sortBy,#activityRange,#scheduleRange")
                 .unwrap_or(false)
             {
                 return;
