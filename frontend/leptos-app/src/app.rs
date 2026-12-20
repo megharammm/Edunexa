@@ -254,6 +254,83 @@ fn initials_of(name: &str) -> String {
     }
 }
 
+/// The student's chosen profile picture: one Inkfolk Studio preset, a photo
+/// uploaded to Supabase Storage, or neither (initials).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct AvatarChoice {
+    pub avatar_id: Option<String>,
+    pub avatar_image_path: Option<String>,
+}
+
+fn avatar_public_url(path: &str) -> String {
+    format!(
+        "{}/storage/v1/object/public/{}",
+        supabase_url(),
+        path.trim_start_matches('/')
+    )
+}
+
+/// The picture circle: uploaded photo, then Studio preset, then initials.
+fn avatar_view(
+    choice: &AvatarChoice,
+    name: &str,
+    class: &'static str,
+    id: Option<&'static str>,
+) -> AnyView {
+    let id_attr = id.map(|value| value.to_string());
+    if let Some(path) = choice
+        .avatar_image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        let url = avatar_public_url(path);
+        return view! {
+            <span class=class id=id_attr.clone() aria-hidden="true">
+                <img src=url alt="" />
+            </span>
+        }
+        .into_any();
+    }
+    if let Some(preset_id) = choice
+        .avatar_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        if let Some(svg) = crate::inkfolk_studio::studio_svg_for_preset(preset_id) {
+            return view! {
+                <span class=class id=id_attr.clone() aria-hidden="true" inner_html=svg />
+            }
+            .into_any();
+        }
+    }
+    view! {
+        <span class=class id=id_attr aria-hidden="true">{initials_of(name)}</span>
+    }
+    .into_any()
+}
+
+/// Open the profile picture picker (browser only).
+#[cfg(feature = "hydrate")]
+fn open_avatar_picker() {
+    use wasm_bindgen::JsCast;
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let Some(element) = document.get_element_by_id("avatarPickerDialog") else {
+        return;
+    };
+    if let Ok(dialog) = element.dyn_into::<web_sys::HtmlDialogElement>() {
+        if !dialog.open() {
+            let _ = dialog.show_modal();
+        }
+    }
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn open_avatar_picker() {}
+
 fn display_name_of(user: &SessionUser) -> String {
     if !user.name.trim().is_empty() {
         return user.name.clone();
@@ -419,6 +496,14 @@ async fn load_courses_cached(token: &str) -> Vec<Course> {
     courses
 }
 
+/// The topbar chip: name, degree and the chosen profile picture.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct ChipData {
+    pub full_name: String,
+    pub degree: String,
+    pub avatar: AvatarChoice,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AnnouncementItem {
     pub id: String,
@@ -493,7 +578,7 @@ fn ist_date_text(value: &str) -> String {
 }
 
 #[cfg(feature = "ssr")]
-async fn load_chip(user: &SessionUser) -> Option<(String, String)> {
+async fn load_chip(user: &SessionUser) -> Option<ChipData> {
     if let Some(cached) = user_cache_get("chip", &user.sub) {
         return Some(cached);
     }
@@ -501,22 +586,29 @@ async fn load_chip(user: &SessionUser) -> Option<(String, String)> {
     struct ProfileRow {
         full_name: Option<String>,
         degree: Option<String>,
+        avatar_id: Option<String>,
+        avatar_image_path: Option<String>,
     }
+    // select=* so a missing avatar column cannot break the name and degree.
     let rows: Vec<ProfileRow> = sb_get(
         &user.token,
-        &format!("/rest/v1/student_profiles?select=full_name,degree&id=eq.{}", user.sub),
+        &format!("/rest/v1/student_profiles?select=*&id=eq.{}", user.sub),
     )
     .await?;
     let row = rows.into_iter().next()?;
-    let out = (
-        row.full_name.unwrap_or_default(),
-        row.degree.unwrap_or_default(),
-    );
+    let out = ChipData {
+        full_name: row.full_name.unwrap_or_default(),
+        degree: row.degree.unwrap_or_default(),
+        avatar: AvatarChoice {
+            avatar_id: row.avatar_id,
+            avatar_image_path: row.avatar_image_path,
+        },
+    };
     user_cache_put("chip", &user.sub, out.clone());
     Some(out)
 }
 #[cfg(not(feature = "ssr"))]
-async fn load_chip(_user: &SessionUser) -> Option<(String, String)> {
+async fn load_chip(_user: &SessionUser) -> Option<ChipData> {
     None
 }
 
@@ -895,7 +987,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                         {move || {
                             view! {
                                 <span id="userDegree">
-                                    {chip.get().flatten().map(|c| c.1).unwrap_or_default()}
+                                    {chip.get().flatten().map(|c| c.degree).unwrap_or_default()}
                                 </span>
                             }
                         }}
@@ -972,14 +1064,15 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                             </span>
                         }>
                             {move || {
-                                let profile_name = chip
-                                    .get()
-                                    .flatten()
-                                    .map(|c| c.0)
+                                let data = chip.get().flatten();
+                                let profile_name = data
+                                    .as_ref()
+                                    .map(|c| c.full_name.clone())
                                     .filter(|n| !n.is_empty())
                                     .unwrap_or_else(|| jwt_name_for_chip.clone());
+                                let choice = data.as_ref().map(|c| c.avatar.clone()).unwrap_or_default();
                                 view! {
-                                    <span class="avatar" id="userAvatar" aria-hidden="true">{initials_of(&profile_name)}</span>
+                                    {avatar_view(&choice, &profile_name, "avatar", Some("userAvatar"))}
                                     <span class="user-meta">
                                         <b id="userName">{profile_name}</b>
                                         <small id="userEmail">{jwt_email_for_chip.clone()}</small>
@@ -1014,6 +1107,100 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
     }
 }
 
+/// Full language name for a dashboard label.
+fn dash_lang_name(language: Option<&str>) -> String {
+    language
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Other")
+        .to_string()
+}
+
+/// Course media wash for a dashboard card: the same language identity as the
+/// course cards, and no wash for languages without one.
+fn dash_media_class(language: Option<&str>) -> &'static str {
+    match language.unwrap_or("").trim().to_lowercase().as_str() {
+        "python" => "resume-media media-python-sm dash-course-media",
+        "java" => "resume-media media-java-sm dash-course-media",
+        "c" | "c++" | "cpp" => "resume-media media-c-sm dash-course-media",
+        _ => "resume-media dash-course-media",
+    }
+}
+
+/// Competition points per submission, oldest first, as a line chart.
+fn dash_activity_chart(points: &[f64]) -> AnyView {
+    if points.is_empty() {
+        return view! {
+            <p class="caption">"Your competition activity will appear here after your first submission."</p>
+        }
+        .into_any();
+    }
+    let max = points.iter().copied().fold(0.0_f64, f64::max).max(1.0);
+    let last = (points.len().max(2) - 1) as f64;
+    let coords: Vec<(f64, f64)> = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i as f64 * 100.0 / last, 38.0 - (p / max) * 34.0))
+        .collect();
+    let line = coords
+        .iter()
+        .map(|(x, y)| format!("{x:.1},{y:.1}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let area = format!("0,40 {line} 100,40");
+    let summary = points
+        .iter()
+        .map(|p| format!("{p:.0}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    view! {
+        <svg class="dash-line" viewBox="0 0 100 40" role="img" aria-label=format!("Competition points per submission, oldest to newest: {summary}.")>
+            <polygon class="dash-line-area" points=area />
+            <polyline class="dash-line-stroke" points=line />
+            {coords
+                .iter()
+                .map(|(x, y)| view! { <circle class="dash-line-dot" cx=format!("{x:.1}") cy=format!("{y:.1}") r="1.2" /> })
+                .collect::<Vec<_>>()}
+        </svg>
+    }
+    .into_any()
+}
+
+/// Dashboard body while data loads or when it cannot be shown: the real panel
+/// frame with one quiet caption each.
+fn dash_placeholder(caption: &'static str, status: bool) -> AnyView {
+    let status_role = status.then_some("status");
+    view! {
+        <div class="dash-columns">
+            <div class="dash-main">
+                <section class="panel">
+                    <div class="panel-head"><h2>"Continue Learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
+                    <div id="courseProgressList"><p class="caption" role=status_role>{caption}</p></div>
+                </section>
+                <section class="panel">
+                    <div class="panel-head"><h2>"Recommended for You"</h2></div>
+                    <p class="caption" role=status_role>{caption}</p>
+                </section>
+            </div>
+            <div class="dash-rail">
+                <section class="panel">
+                    <div class="panel-head"><h2>"Personal Progress"</h2></div>
+                    <p class="caption" role=status_role>{caption}</p>
+                </section>
+                <section class="panel">
+                    <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
+                    <div id="upcomingCompetitionList"><p class="caption" role=status_role>{caption}</p></div>
+                </section>
+                <section class="panel">
+                    <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
+                    <div id="overviewLeaderboard"><p class="caption" role=status_role>{caption}</p></div>
+                </section>
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
 #[component]
 fn DashboardPage() -> impl IntoView {
     let data = Resource::new(
@@ -1041,56 +1228,14 @@ fn DashboardPage() -> impl IntoView {
                 <main class="content">
                     <Suspense fallback=|| view! {
                         <p class="overview-greeting" id="greeting"></p>
-                        <section class="stat-grid" aria-label="Your stats">
-                            <article class="stat-card"><span class="stat-label">"Courses in progress"</span><strong class="stat-value" id="coursesInProgress">"—"</strong></article>
-                            <article class="stat-card"><span class="stat-label">"Completed courses"</span><strong class="stat-value" id="coursesCompleted">"—"</strong></article>
-                            <article class="stat-card"><span class="stat-label">"Competitions participated"</span><strong class="stat-value" id="competitionsParticipated">"—"</strong></article>
-                            <article class="stat-card"><span class="stat-label">"Competition points"</span><strong class="stat-value" id="competitionPoints">"—"</strong></article>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Continue learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
-                            <div id="courseProgressList"><p class="caption" role="status">"Loading your courses..."</p></div>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                            <div id="upcomingCompetitionList"><p class="caption" role="status">"Loading competitions..."</p></div>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                            <div id="overviewLeaderboard"><p class="caption" role="status">"Loading leaderboard..."</p></div>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Recent competition results"</h2><a class="panel-link" href="/competitions">"View competitions →"</a></div>
-                            <div id="recentCompetitionResults"><p class="caption" role="status">"Loading recent results..."</p></div>
-                        </section>
+                        {dash_placeholder("Loading your dashboard...", true)}
                     }>
                         {move || {
                             data.get().map(|snap_opt| {
                                 match snap_opt {
                                     None => view! {
                                         <p class="overview-greeting" id="greeting"></p>
-                                        <section class="stat-grid" aria-label="Your stats">
-                                            <article class="stat-card"><span class="stat-label">"Courses in progress"</span><strong class="stat-value" id="coursesInProgress">"—"</strong></article>
-                                            <article class="stat-card"><span class="stat-label">"Completed courses"</span><strong class="stat-value" id="coursesCompleted">"—"</strong></article>
-                                            <article class="stat-card"><span class="stat-label">"Competitions participated"</span><strong class="stat-value" id="competitionsParticipated">"—"</strong></article>
-                                            <article class="stat-card"><span class="stat-label">"Competition points"</span><strong class="stat-value" id="competitionPoints">"—"</strong></article>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Continue learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
-                                            <div id="courseProgressList"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                                            <div id="upcomingCompetitionList"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                                            <div id="overviewLeaderboard"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Recent competition results"</h2><a class="panel-link" href="/competitions">"View competitions →"</a></div>
-                                            <div id="recentCompetitionResults"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
+                                        {dash_placeholder("This information is temporarily unavailable.", false)}
                                     }.into_any(),
                                     Some(snap) => {
                                         let jwt_name = ssr_session_user().map(|u| display_name_of(&u)).unwrap_or_else(|| "Student".to_string());
@@ -1101,34 +1246,10 @@ fn DashboardPage() -> impl IntoView {
                                             .filter(|n| !n.is_empty())
                                             .unwrap_or(jwt_name);
                                         let greeting_text = format!("Good {}, {}", greeting_part(), name);
-                                        let active_courses = snap
-                                            .catalogue
-                                            .enrollments
-                                            .iter()
-                                            .filter(|e| {
-                                                let p = snap.catalogue.progress.get(&e.course_id);
-                                                p.map(|(_, total)| *total == 0 || progress_percent(*p.unwrap()) < 100)
-                                                    .unwrap_or(true)
-                                            })
-                                            .count();
-                                        let complete_courses = snap
-                                            .catalogue
-                                            .enrollments
-                                            .iter()
-                                            .filter(|e| {
-                                                snap.catalogue
-                                                    .progress
-                                                    .get(&e.course_id)
-                                                    .map(|p| p.1 > 0 && progress_percent(*p) == 100)
-                                                    .unwrap_or(false)
-                                            })
-                                            .count();
-                                        let participated = snap.competitions.iter().filter(|c| c.is_registered).count();
-                                        let earned_points: i64 = snap
-                                            .attempts
-                                            .iter()
-                                            .map(|a| a.points_awarded.round() as i64)
-                                            .sum();
+                                        let profile_avatar = AvatarChoice {
+                                            avatar_id: snap.profile.as_ref().and_then(|p| p.avatar_id.clone()),
+                                            avatar_image_path: snap.profile.as_ref().and_then(|p| p.avatar_image_path.clone()),
+                                        };
                                         let mut progress_rows: Vec<(&Course, (usize, usize))> = snap
                                             .catalogue
                                             .enrollments
@@ -1141,6 +1262,40 @@ fn DashboardPage() -> impl IntoView {
                                             .collect();
                                         progress_rows.sort_by_key(|(_, p)| progress_percent(*p));
                                         progress_rows.truncate(3);
+                                        let enrolled_ids: std::collections::HashSet<&str> = snap
+                                            .catalogue
+                                            .enrollments
+                                            .iter()
+                                            .map(|e| e.course_id.as_str())
+                                            .collect();
+                                        let recommended: Vec<&Course> = snap
+                                            .catalogue
+                                            .courses
+                                            .iter()
+                                            .filter(|c| !enrolled_ids.contains(c.id.as_str()))
+                                            .take(3)
+                                            .collect();
+                                        let mut skill_rows: Vec<(String, usize, usize)> = Vec::new();
+                                        for enrollment in &snap.catalogue.enrollments {
+                                            let Some(course) = snap.catalogue.courses.iter().find(|c| c.id == enrollment.course_id) else {
+                                                continue;
+                                            };
+                                            let (done, total) = snap
+                                                .catalogue
+                                                .progress
+                                                .get(&enrollment.course_id)
+                                                .copied()
+                                                .unwrap_or((0, 0));
+                                            let label = dash_lang_name(course.programming_language.as_deref());
+                                            match skill_rows.iter().position(|(name, _, _)| name.as_str() == label.as_str()) {
+                                                Some(index) => {
+                                                    skill_rows[index].1 += done;
+                                                    skill_rows[index].2 += total;
+                                                }
+                                                None => skill_rows.push((label, done, total)),
+                                            }
+                                        }
+                                        skill_rows.truncate(3);
                                         let mut upcoming: Vec<&CompetitionRow> = snap
                                             .competitions
                                             .iter()
@@ -1154,113 +1309,198 @@ fn DashboardPage() -> impl IntoView {
                                             .filter(|r| r.rank <= 5 || r.is_you)
                                             .collect();
                                         board.sort_by_key(|r| r.rank);
+                                        let streak_days = snap
+                                            .profile
+                                            .as_ref()
+                                            .and_then(|p| p.streak_days.or(p.streak));
+                                        let own_rank = snap
+                                            .profile
+                                            .as_ref()
+                                            .and_then(|p| p.rank)
+                                            .or_else(|| {
+                                                snap.leaderboard
+                                                    .iter()
+                                                    .find(|r| r.is_you)
+                                                    .map(|r| r.rank as f64)
+                                            });
+                                        let last_submission = snap
+                                            .attempts
+                                            .iter()
+                                            .map(|a| a.submitted_at.as_str())
+                                            .max()
+                                            .map(fmt_date_med);
+                                        let mut attempt_series: Vec<(String, f64)> = snap
+                                            .attempts
+                                            .iter()
+                                            .map(|a| (a.submitted_at.clone(), a.points_awarded))
+                                            .collect();
+                                        attempt_series.sort_by(|a, b| a.0.cmp(&b.0));
+                                        let attempt_points: Vec<f64> = attempt_series.into_iter().map(|(_, p)| p).collect();
                                         view! {
                                             <p class="overview-greeting" id="greeting">{greeting_text}</p>
-                                            <section class="stat-grid" aria-label="Your stats">
-                                                <article class="stat-card"><span class="stat-label">"Courses in progress"</span><strong class="stat-value" id="coursesInProgress">{indian_grouped(active_courses as i64)}</strong></article>
-                                                <article class="stat-card"><span class="stat-label">"Completed courses"</span><strong class="stat-value" id="coursesCompleted">{indian_grouped(complete_courses as i64)}</strong></article>
-                                                <article class="stat-card"><span class="stat-label">"Competitions participated"</span><strong class="stat-value" id="competitionsParticipated">{indian_grouped(participated as i64)}</strong></article>
-                                                <article class="stat-card"><span class="stat-label">"Competition points"</span><strong class="stat-value" id="competitionPoints">{indian_grouped(earned_points)}</strong></article>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Continue learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
-                                                <div id="courseProgressList">
-                                                    {if progress_rows.is_empty() {
-                                                        view! { <p class="caption">"You have no enrolled courses yet. Explore courses to get started."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {progress_rows.iter().map(|(course, progress)| {
-                                                                let percent = progress_percent(*progress);
-                                                                let title = course.title.clone().unwrap_or_default();
+                                            <div class="dash-columns">
+                                                <div class="dash-main">
+                                                    <section class="panel" aria-labelledby="dashContinueTitle">
+                                                        <div class="panel-head">
+                                                            <h2 id="dashContinueTitle">"Continue Learning"</h2>
+                                                            <a class="panel-link" href="/courses">"View all courses →"</a>
+                                                        </div>
+                                                        <div id="courseProgressList">
+                                                            {if progress_rows.is_empty() {
+                                                                view! { <p class="caption">"You have no enrolled courses yet. Explore courses to get started."</p> }.into_any()
+                                                            } else {
                                                                 view! {
-                                                                    <div class="resume-row">
-                                                                        <div class="resume-media media-python-sm" aria-hidden="true"></div>
-                                                                        <div class="resume-copy">
-                                                                            <h3>{title.clone()}</h3>
-                                                                            <p class="caption">{format!("{} of {} lessons · {}% complete", progress.0, progress.1, percent)}</p>
-                                                                            <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{percent}") aria-label=format!("{title} progress")>
-                                                                                <span class="progress-bar" style=format!("width: {percent}%;")></span>
+                                                                    <div class="dash-course-grid">
+                                                                        {progress_rows.iter().map(|(course, progress)| {
+                                                                            let percent = progress_percent(*progress);
+                                                                            let title = course.title.clone().unwrap_or_default();
+                                                                            let level = course.level.clone().unwrap_or_default();
+                                                                            let media = dash_media_class(course.programming_language.as_deref());
+                                                                            let href = format!("/courses/{}?resume=1", course_slug_of(course));
+                                                                            view! {
+                                                                                <article class="dash-course-card">
+                                                                                    <div class=media aria-hidden="true"></div>
+                                                                                    <div class="dash-course-body">
+                                                                                        <span class="dash-course-badge">{format!("{} of {} lessons", progress.0, progress.1)}</span>
+                                                                                        <h3 class="dash-course-title">{title.clone()}</h3>
+                                                                                        {(!level.is_empty()).then(|| view! { <p class="caption">{level.clone()}</p> })}
+                                                                                        <div class="dash-course-progress">
+                                                                                            <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{}", percent.min(100)) aria-label=format!("{title} progress")>
+                                                                                                <span class="progress-bar" style=format!("width: {percent}%;")></span>
+                                                                                            </div>
+                                                                                            <span class="dash-course-pct">{format!("{percent}%")}</span>
+                                                                                        </div>
+                                                                                        <a class="dash-course-link" href=href aria-label=format!("Continue learning {title}")>"Continue →"</a>
+                                                                                    </div>
+                                                                                </article>
+                                                                            }.into_any()
+                                                                        }).collect::<Vec<_>>()}
+                                                                    </div>
+                                                                }.into_any()
+                                                            }}
+                                                        </div>
+                                                    </section>
+                                                    <section class="panel" aria-labelledby="dashRecommendedTitle">
+                                                        <div class="panel-head"><h2 id="dashRecommendedTitle">"Recommended for You"</h2></div>
+                                                        {if recommended.is_empty() {
+                                                            view! { <p class="caption">"You are enrolled in every available course."</p> }.into_any()
+                                                        } else {
+                                                            view! {
+                                                                <div class="dash-course-grid">
+                                                                    {recommended.iter().map(|course| {
+                                                                        let title = course.title.clone().unwrap_or_default();
+                                                                        let description = course.description.clone().unwrap_or_default();
+                                                                        let level = course.level.clone().unwrap_or_default();
+                                                                        let media = dash_media_class(course.programming_language.as_deref());
+                                                                        let href = format!("/courses/{}", course_slug_of(course));
+                                                                        view! {
+                                                                            <article class="dash-course-card">
+                                                                                <div class=media aria-hidden="true"></div>
+                                                                                <div class="dash-course-body">
+                                                                                    {(!level.is_empty()).then(|| view! { <span class="badge">{level.clone()}</span> })}
+                                                                                    <h3 class="dash-course-title">{title.clone()}</h3>
+                                                                                    {(!description.is_empty()).then(|| view! { <p class="caption dash-course-desc">{description.clone()}</p> })}
+                                                                                    <a class="dash-course-link" href=href aria-label=format!("View course {title}")>"View course →"</a>
+                                                                                </div>
+                                                                            </article>
+                                                                        }.into_any()
+                                                                    }).collect::<Vec<_>>()}
+                                                                </div>
+                                                            }.into_any()
+                                                        }}
+                                                    </section>
+                                                </div>
+                                                <div class="dash-rail">
+                                                    <section class="panel dash-personal" aria-labelledby="dashPersonalTitle">
+                                                        <div class="panel-head"><h2 id="dashPersonalTitle">"Personal Progress"</h2></div>
+                                                        <div class="dash-user">
+                                                            {avatar_view(&profile_avatar, &name, "avatar", None)}
+                                                            <span class="dash-user-name">{name.clone()}</span>
+                                                            {own_rank.filter(|rank| *rank > 0.0).map(|rank| view! { <span class="dash-pill">{format!("Rank {}", indian_grouped(rank.round() as i64))}</span> })}
+                                                        </div>
+                                                        <div class="dash-block">
+                                                            <h3 class="dash-subhead">"Skill overview"</h3>
+                                                            {if skill_rows.is_empty() {
+                                                                view! { <p class="caption">"Enroll in a course to see your skill progress."</p> }.into_any()
+                                                            } else {
+                                                                view! {
+                                                                    <div class="dash-skill-list">
+                                                                        {skill_rows.iter().map(|(label, done, total)| {
+                                                                            let percent = progress_percent((*done, *total));
+                                                                            view! {
+                                                                                <div class="dash-skill">
+                                                                                    <div class="dash-skill-row">
+                                                                                        <span>{label.clone()}</span>
+                                                                                        <span class="dash-skill-pct">{format!("{percent}%")}</span>
+                                                                                    </div>
+                                                                                    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{}", percent.min(100)) aria-label=format!("{label} skill progress")>
+                                                                                        <span class="progress-bar" style=format!("width: {percent}%;")></span>
+                                                                                    </div>
+                                                                                </div>
+                                                                            }.into_any()
+                                                                        }).collect::<Vec<_>>()}
+                                                                    </div>
+                                                                }.into_any()
+                                                            }}
+                                                        </div>
+                                                        <div class="dash-block">
+                                                            <h3 class="dash-subhead">"Practice trend"</h3>
+                                                            {dash_activity_chart(&attempt_points)}
+                                                            {(!attempt_points.is_empty()).then(|| view! { <p class="caption">"Points earned per competition submission."</p> })}
+                                                        </div>
+                                                        {streak_days.map(|days| view! {
+                                                            <div class="dash-streak">
+                                                                <span class="dash-streak-label">"Streak"</span>
+                                                                <span class="dash-pill">{format!("{} days", days.round() as i64)}</span>
+                                                            </div>
+                                                        })}
+                                                        {last_submission.map(|date| view! { <p class="caption">"Last submission " {date}</p> })}
+                                                    </section>
+                                                    <section class="panel" aria-labelledby="dashUpcomingTitle">
+                                                        <div class="panel-head"><h2 id="dashUpcomingTitle">"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
+                                                        <div id="upcomingCompetitionList">
+                                                            {if upcoming.is_empty() {
+                                                                view! { <p class="caption">"There are no upcoming competitions right now."</p> }.into_any()
+                                                            } else {
+                                                                view! {
+                                                                    {upcoming.iter().map(|comp| {
+                                                                        view! {
+                                                                            <div class="event-row">
+                                                                                <div>
+                                                                                    <h3>{comp.title.clone()}</h3>
+                                                                                    <p class="caption">{format!("Starts {} · Registration closes {}", fmt_date_med(&comp.start_at), fmt_date_med(comp.registration_deadline.as_deref().unwrap_or("")))}</p>
+                                                                                </div>
+                                                                                <span class="status status-done">{if comp.is_registered { "Registered" } else { "Upcoming" }}</span>
                                                                             </div>
-                                                                        </div>
-                                                                        <a class="btn btn-primary btn-sm" href=format!("/courses/{}?resume=1", course_slug_of(course)) aria-label=format!("Continue learning {title}")>"Continue"</a>
-                                                                    </div>
+                                                                        }.into_any()
+                                                                    }).collect::<Vec<_>>()}
                                                                 }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
-                                                </div>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                                                <div id="upcomingCompetitionList">
-                                                    {if upcoming.is_empty() {
-                                                        view! { <p class="caption">"There are no upcoming competitions right now."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {upcoming.iter().map(|comp| {
+                                                            }}
+                                                        </div>
+                                                    </section>
+                                                    <section class="panel" aria-labelledby="dashBoardTitle">
+                                                        <div class="panel-head"><h2 id="dashBoardTitle">"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
+                                                        <div id="overviewLeaderboard">
+                                                            {if board.is_empty() {
+                                                                view! { <p class="caption">"The leaderboard will appear after students complete a competition."</p> }.into_any()
+                                                            } else {
                                                                 view! {
-                                                                    <div class="event-row">
-                                                                        <div>
-                                                                            <h3>{comp.title.clone()}</h3>
-                                                                            <p class="caption">{format!("Starts {} · Registration closes {}", fmt_date_med(&comp.start_at), fmt_date_med(comp.registration_deadline.as_deref().unwrap_or("")))}</p>
-                                                                        </div>
-                                                                        <span class="status status-done">{if comp.is_registered { "Registered" } else { "Upcoming" }}</span>
-                                                                    </div>
+                                                                    {board.iter().map(|row| {
+                                                                        view! {
+                                                                            <div class=if row.is_you { "lb-row me" } else { "lb-row" }>
+                                                                                <span class="lb-rank">{row.rank.to_string()}</span>
+                                                                                {avatar_view(&row.avatar_choice(), row.full_name.as_deref().unwrap_or("Student"), "avatar avatar-sm", None)}
+                                                                                <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
+                                                                                <span class="lb-pts">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</span>
+                                                                            </div>
+                                                                        }.into_any()
+                                                                    }).collect::<Vec<_>>()}
                                                                 }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
+                                                            }}
+                                                        </div>
+                                                    </section>
                                                 </div>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                                                <div id="overviewLeaderboard">
-                                                    {if board.is_empty() {
-                                                        view! { <p class="caption">"The leaderboard will appear after students complete a competition."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {board.iter().map(|row| {
-                                                                view! {
-                                                                    <div class=if row.is_you { "lb-row me" } else { "lb-row" }>
-                                                                        <span class="lb-rank">{row.rank.to_string()}</span>
-                                                                        <span class="avatar avatar-sm" aria-hidden="true">{initials_of(row.full_name.as_deref().unwrap_or("Student"))}</span>
-                                                                        <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
-                                                                        <span class="lb-pts">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</span>
-                                                                    </div>
-                                                                }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
-                                                </div>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Recent competition results"</h2><a class="panel-link" href="/competitions">"View competitions →"</a></div>
-                                                <div id="recentCompetitionResults">
-                                                    {if snap.attempts.is_empty() {
-                                                        view! { <p class="caption">"Your submitted competition results will appear here."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {snap.attempts.iter().take(5).map(|attempt| {
-                                                                let comp_title = snap
-                                                                    .competitions
-                                                                    .iter()
-                                                                    .find(|c| c.id == attempt.competition_id)
-                                                                    .map(|c| c.title.clone())
-                                                                    .unwrap_or_else(|| "Competition".to_string());
-                                                                view! {
-                                                                    <div class="event-row">
-                                                                        <div>
-                                                                            <h3>{comp_title}</h3>
-                                                                            <p class="caption">{format!("Submitted {} · {} of {} correct", fmt_date_med(&attempt.submitted_at), attempt.correct_answers, attempt.total_questions)}</p>
-                                                                        </div>
-                                                                        <span class="status status-done-soft">{format!("{} pts", indian_grouped(attempt.points_awarded.round() as i64))}</span>
-                                                                    </div>
-                                                                }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
-                                                </div>
-                                            </section>
+                                            </div>
                                         }.into_any()
                                     }
                                 }
@@ -1271,8 +1511,6 @@ fn DashboardPage() -> impl IntoView {
             </div>
         </div>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
     }
 }
 
@@ -16354,7 +16592,7 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
             </div>
             {if enrolled {
                 view! {
-                    <a class="course-arrow" href=format!("/courses/{slug}?resume=1") aria-label=action_label>
+                    <a class="course-arrow" href=format!("/courses/{slug}") aria-label=action_label>
                         {course_arrow_icon()}
                     </a>
                 }.into_any()
@@ -17016,6 +17254,19 @@ pub struct LeaderboardRow {
     pub is_you: bool,
     pub full_name: Option<String>,
     pub total_points: f64,
+    #[serde(default)]
+    pub avatar_id: Option<String>,
+    #[serde(default)]
+    pub avatar_image_path: Option<String>,
+}
+
+impl LeaderboardRow {
+    fn avatar_choice(&self) -> AvatarChoice {
+        AvatarChoice {
+            avatar_id: self.avatar_id.clone(),
+            avatar_image_path: self.avatar_image_path.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -17024,6 +17275,10 @@ pub struct ProfileFull {
     pub mobile: Option<String>,
     pub college: Option<String>,
     pub degree: Option<String>,
+    #[serde(default)]
+    pub avatar_id: Option<String>,
+    #[serde(default)]
+    pub avatar_image_path: Option<String>,
     pub created_at: Option<String>,
     pub courses_completed: Option<f64>,
     pub completed_courses: Option<f64>,
@@ -17637,6 +17892,102 @@ fn install_client_effects() {
         cb.forget();
     }
 
+    // --- Profile photo preview before upload (delegated) ---
+    {
+        let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else { return };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else { return };
+            if input.id() != "avatarPhotoInput" {
+                return;
+            }
+            let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+            let Some(preview) = document.get_element_by_id("avatarUploadPreview") else { return };
+            let Some(preview_name) = document.get_element_by_id("avatarUploadPreviewName") else { return };
+            let Some(status) = document.get_element_by_id("avatarUploadStatus") else { return };
+            let Some(submit) = document
+                .query_selector("form.avatar-upload button[type='submit']")
+                .ok()
+                .flatten()
+                .and_then(|el| el.dyn_into::<web_sys::HtmlButtonElement>().ok())
+            else { return };
+            let Some(preview_img) = document
+                .get_element_by_id("avatarUploadPreviewImg")
+                .and_then(|el| el.dyn_into::<web_sys::HtmlImageElement>().ok())
+            else { return };
+            if let Some(old) = preview_img.get_attribute("src") {
+                if old.starts_with("blob:") {
+                    let _ = web_sys::Url::revoke_object_url(&old);
+                }
+            }
+            let Some(file) = input.files().and_then(|files| files.get(0)) else {
+                let _ = preview.set_attribute("hidden", "");
+                let _ = preview_img.remove_attribute("src");
+                preview_name.set_text_content(Some(""));
+                status.set_text_content(Some("PNG, JPG, WEBP or GIF, up to 2 MB. Pick a file to preview it before saving."));
+                let _ = status.class_list().remove_1("is-error");
+                submit.set_disabled(false);
+                return;
+            };
+            let kind = file.type_();
+            let kind_ok = matches!(kind.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif");
+            let size = file.size();
+            let size_ok = size > 0.0 && size <= 2_097_152.0;
+            if !kind_ok || !size_ok {
+                let _ = preview.set_attribute("hidden", "");
+                let _ = preview_img.remove_attribute("src");
+                preview_name.set_text_content(Some(""));
+                status.set_text_content(Some(if !kind_ok {
+                    "That file is not a PNG, JPG, WEBP or GIF image."
+                } else {
+                    "That photo is larger than 2 MB. Choose a smaller image."
+                }));
+                let _ = status.class_list().add_1("is-error");
+                submit.set_disabled(true);
+                return;
+            }
+            let Ok(url) = web_sys::Url::create_object_url_with_blob(&file) else { return };
+            let _ = preview_img.set_attribute("src", &url);
+            preview_name.set_text_content(Some(&file.name()));
+            status.set_text_content(Some("Preview ready. Nothing is saved until you click Upload photo."));
+            let _ = status.class_list().remove_1("is-error");
+            let _ = preview.remove_attribute("hidden");
+            submit.set_disabled(false);
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = document.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // --- Upload photo opens the file picker when no photo is chosen ---
+    {
+        let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else { return };
+            let Ok(el) = target.dyn_into::<web_sys::Element>() else { return };
+            if !el
+                .matches("form.avatar-upload button[type='submit']")
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let Some(input) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id("avatarPhotoInput"))
+                .and_then(|el| el.dyn_into::<web_sys::HtmlInputElement>().ok())
+            else {
+                return;
+            };
+            if input.files().map(|files| files.length() > 0).unwrap_or(false) {
+                return;
+            }
+            event.prevent_default();
+            if let Some(window) = web_sys::window() {
+                let _ = window.focus();
+            }
+            input.click();
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = document.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
     // --- Password eye toggles (delegated) ---
     {
         let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -17766,6 +18117,16 @@ fn install_client_effects() {
                     }
                 }
                 return;
+            }
+
+            if let Ok(Some(dialog)) = el.closest("dialog.avatar-picker") {
+                // A click on the backdrop lands on the dialog itself.
+                if let Ok(dialog_el) = dialog.dyn_into::<web_sys::HtmlDialogElement>() {
+                    if dialog_el.is_same_node(Some(&el)) {
+                        dialog_el.close();
+                        return;
+                    }
+                }
             }
 
             if let Ok(Some(_btn)) = el.closest("button[value=\"reset-storage\"]") {
@@ -17998,7 +18359,13 @@ fn CoursesPage() -> impl IntoView {
                                 } else {
                                     None
                                 };
-                                let page_view = v2_home_view.or(stage_page_view).or(overview_page_view);
+                                // The Python V2 course home is a full-page
+                                // experience with its own header; it never
+                                // renders inside the dashboard shell.
+                                if let Some(page) = v2_home_view {
+                                    return page;
+                                }
+                                let page_view = stage_page_view.or(overview_page_view);
                                 let dialog_view = if page_view.is_some() {
                                     None
                                 } else {
@@ -18941,7 +19308,10 @@ fn CompetitionsPage() -> impl IntoView {
                                                                 <tr class=if row.is_you { Some("me") } else { None }>
                                                                     <td>{row.rank.to_string()}</td>
                                                                     <td>
-                                                                        {row.full_name.clone().unwrap_or_else(|| "Student".to_string())}
+                                                                        <span class="board-student">
+                                                                            {avatar_view(&row.avatar_choice(), row.full_name.as_deref().unwrap_or("Student"), "avatar avatar-sm", None)}
+                                                                            <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
+                                                                        </span>
                                                                         <span class="board-points-sub">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</span>
                                                                     </td>
                                                                     <td class="board-col-points">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</td>
@@ -19365,14 +19735,24 @@ fn ProfilePage() -> impl IntoView {
     let err_degree = query.with(|p| p.get("err_degree").as_deref() == Some("1"));
     let err_auth = query.with(|p| p.get("err_auth").filter(|s| !s.is_empty()));
     let saved_flag = query.with(|p| p.get("saved").as_deref() == Some("1"));
+    let avatar_saved = query.with(|p| p.get("avatar_saved").as_deref() == Some("1"));
+    let err_avatar = query.with(|p| p.get("err_avatar").as_deref() == Some("1"));
     let v_name = query.with(|p| p.get("name").unwrap_or_default());
     let v_mobile = query.with(|p| p.get("mobile").unwrap_or_default());
     let v_college = query.with(|p| p.get("college").unwrap_or_default());
     let v_degree = query.with(|p| p.get("degree").unwrap_or_default());
-    let toast_text = err_auth
-        .clone()
-        .unwrap_or_else(|| if saved_flag { "Profile updated.".to_string() } else { String::new() });
-    let toast_show = err_auth.is_some() || saved_flag;
+    let toast_text = err_auth.clone().unwrap_or_else(|| {
+        if err_avatar {
+            "Could not update your profile picture.".to_string()
+        } else if avatar_saved {
+            "Profile picture updated.".to_string()
+        } else if saved_flag {
+            "Profile updated.".to_string()
+        } else {
+            String::new()
+        }
+    });
+    let toast_show = err_auth.is_some() || saved_flag || err_avatar || avatar_saved;
     let profile_res = Resource::new(
         || (),
         move |()| async move {
@@ -19573,9 +19953,22 @@ fn ProfilePage() -> impl IntoView {
                             let form_mobile = if has_form_err { v_mobile.clone() } else { profile.mobile.clone().unwrap_or_default() };
                             let form_college = if has_form_err { v_college.clone() } else { profile.college.clone().unwrap_or_default() };
                             let form_degree = if has_form_err { v_degree.clone() } else { profile.degree.clone().unwrap_or_default() };
+                            let profile_avatar = AvatarChoice {
+                                avatar_id: profile.avatar_id.clone(),
+                                avatar_image_path: profile.avatar_image_path.clone(),
+                            };
                             view! {
                                 <section class="profile-head card-lite">
-                                    <span class="avatar avatar-xl" id="profileAvatar" aria-hidden="true">{initials_of(&name)}</span>
+                                    <button
+                                        type="button"
+                                        class="avatar-btn"
+                                        id="profileAvatarBtn"
+                                        aria-label="Change profile picture"
+                                        aria-haspopup="dialog"
+                                        on:click=move |_| open_avatar_picker()
+                                    >
+                                        {avatar_view(&profile_avatar, &name, "avatar avatar-xl", Some("profileAvatar"))}
+                                    </button>
                                     <div class="profile-id">
                                         <h2 class="heading-sm" id="profileName">{name.clone()}</h2>
                                         <p class="caption" id="profileEmail">{email.clone()}</p>
@@ -19629,6 +20022,51 @@ fn ProfilePage() -> impl IntoView {
                                         <p class="caption">"Certificates will appear here when they are available for your account."</p>
                                     </section>
                                 </div>
+                                <dialog id="avatarPickerDialog" class="avatar-picker" aria-labelledby="avatarPickerTitle">
+                                    <div class="dlg">
+                                        <h3 id="avatarPickerTitle">"Choose your profile picture"</h3>
+                                        <p class="caption">"Pick one of the six Studio avatars, or upload a photo from your device."</p>
+                                        <div class="avatar-picker-grid">
+                                            {crate::inkfolk_studio::AVATAR_PRESETS.iter().map(|preset| {
+                                                let svg = crate::inkfolk_studio::studio_svg_for_preset(preset.id).unwrap_or_default();
+                                                let current = profile_avatar.avatar_id.as_deref() == Some(preset.id);
+                                                view! {
+                                                    <form method="post" action="/profile/avatar">
+                                                        <input type="hidden" name="avatar_id" value=preset.id />
+                                                        <button
+                                                            type="submit"
+                                                            class=if current { "avatar-tile current" } else { "avatar-tile" }
+                                                            aria-pressed=if current { "true" } else { "false" }
+                                                            aria-label=format!("Use the {} avatar", preset.label)
+                                                        >
+                                                            <span class="avatar avatar-xl" inner_html=svg />
+                                                            <span class="avatar-tile-name">{preset.label}</span>
+                                                        </button>
+                                                    </form>
+                                                }
+                                            }).collect::<Vec<_>>()}
+                                        </div>
+                                        <form class="avatar-upload" method="post" action="/profile/avatar/upload" enctype="multipart/form-data">
+                                            <div class="avatar-upload-row">
+                                                <label class="btn btn-outline" for="avatarPhotoInput">"Upload from device"</label>
+                                                <input id="avatarPhotoInput" type="file" name="photo" accept="image/png,image/jpeg,image/webp,image/gif" required=true />
+                                                <button class="btn btn-primary" type="submit">"Upload photo"</button>
+                                            </div>
+                                            <p class="caption avatar-upload-status" id="avatarUploadStatus" role="status">"PNG, JPG, WEBP or GIF, up to 2 MB. Pick a file to preview it before saving."</p>
+                                            <div class="avatar-upload-preview" id="avatarUploadPreview" hidden>
+                                                <span class="avatar avatar-xl avatar-preview"><img id="avatarUploadPreviewImg" alt="Selected photo preview" /></span>
+                                                <div class="avatar-upload-preview-text">
+                                                    <strong id="avatarUploadPreviewName"></strong>
+                                                    <p class="caption">"Preview only — click Upload photo to save this picture."</p>
+                                                </div>
+                                            </div>
+                                        </form>
+                                        {profile_avatar.avatar_image_path.as_deref().map(|_| view! { <p class="caption">"Your uploaded photo is your current picture."</p> })}
+                                        <div class="actions">
+                                            <button class="btn btn-outline" type="button" data-close-dialog>"Close"</button>
+                                        </div>
+                                    </div>
+                                </dialog>
                             }
                         })
                     }}

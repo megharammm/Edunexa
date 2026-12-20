@@ -35,3 +35,49 @@ Do not put a service-role or secret key in frontend code. Student pages use the 
 The Module 1 content update is a data-only script at `content/python_beginner_module_1.sql`. Run it only after confirming the expected course/module IDs, zero progress on the two reused lessons, and an unpublished course. It reuses the existing course/module and lesson IDs, inserts the remaining eight lessons, leaves all ten lessons unpublished, and does not change Modules 2 or 3, schema, authentication, RLS, enrollments, or progress rows.
 
 The script does not publish the course or lessons. Publishing must use the existing admin workflow, which requires approved pricing and preserves the existing enrollment checks.
+
+## Profile avatar migration (20261219040137)
+
+Apply `migrations/20261219040137_profile_avatar_choice.sql` in **SQL Editor** as one query. It adds `avatar_id` and `avatar_image_path` to `student_profiles`, creates the public `avatars` bucket, and recreates `get_leaderboard(integer)` with both avatar fields. It is idempotent and ends with `notify pgrst, 'reload schema'`. If the bucket insert is rejected with `42501`, create the public bucket in **Storage > Buckets** and rerun the file; the insert then only re-asserts `public = true`.
+
+The SQL Editor runs as `postgres`, which does not own `storage.objects`, so `create policy` there fails with `SQLSTATE 42501: must be owner of table objects`. Create the four object policies in **Storage > Policies** instead:
+
+1. Open **Storage > Policies**, find the `OBJECTS` table, and click **Add Policies** (or **New policy**).
+2. For each row below, choose the operation, role **authenticated**, enter the policy name, and paste the expression. "USING" is the policy expression; "WITH CHECK" is the check expression.
+3. Use this expression in every row:
+   `bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text`
+
+| Policy name | Operation | Clause |
+| --- | --- | --- |
+| `avatar select own` | SELECT | USING |
+| `avatar insert own` | INSERT | WITH CHECK |
+| `avatar update own` | UPDATE | USING and WITH CHECK |
+| `avatar delete own` | DELETE | USING |
+
+The frontend uploads with `x-upsert: true`, which Storage permits only with SELECT, INSERT, and UPDATE; the SELECT policy scopes listing and overwrite checks to the student's own folder. Uploads are stored as `<student-id>/avatar.<ext>` inside the bucket, so the first folder is the signed-in student's user id. Because the bucket is public, images load through `/storage/v1/object/public/avatars/<student-id>/avatar.<ext>` without a SELECT policy.
+
+Verify (read-only):
+
+```sql
+select column_name, data_type, is_nullable
+  from information_schema.columns
+ where table_schema = 'public' and table_name = 'student_profiles'
+   and column_name in ('avatar_id', 'avatar_image_path');
+-- expect avatar_id text nullable, avatar_image_path text nullable.
+
+select id, name, public from storage.buckets where id = 'avatars';
+-- expect one row: avatars, avatars, true.
+
+select policyname, cmd, roles
+  from pg_catalog.pg_policies
+ where schemaname = 'storage' and tablename = 'objects'
+   and policyname like 'avatar % own'
+ order by policyname;
+-- expect 4 rows, each with {authenticated}.
+
+select rank, full_name, avatar_id, avatar_image_path
+  from public.get_leaderboard(10);
+-- expect the two avatar columns; both null until a student chooses.
+```
+
+Rollback: delete the four policies in **Storage > Policies**, delete the `avatars` bucket in **Storage > Buckets**, then follow the database rollback in the migration header (recreate the original 5-column `get_leaderboard` from `20261210184300_edunexa_learning_platform.sql`, restore its grants, and drop the two profile columns).
