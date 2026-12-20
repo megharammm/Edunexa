@@ -419,6 +419,79 @@ async fn load_courses_cached(token: &str) -> Vec<Course> {
     courses
 }
 
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct AnnouncementItem {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub created_at: Option<String>,
+}
+
+#[cfg(feature = "ssr")]
+async fn load_active_announcements(user: &SessionUser) -> Vec<AnnouncementItem> {
+    let rows: Vec<AnnouncementItem> = sb_post(
+        &user.token,
+        "/rest/v1/rpc/list_active_announcements",
+        serde_json::json!({}),
+    )
+    .await
+    .unwrap_or_default();
+    rows
+}
+
+#[cfg(not(feature = "ssr"))]
+async fn load_active_announcements(_user: &SessionUser) -> Vec<AnnouncementItem> {
+    Vec::new()
+}
+
+/// Formats an RFC 3339 timestamp as IST "DD Mon YYYY, HH:MM" with integer math only, so the
+/// server and hydrate branches render identical text (no chrono/JS in the client bundle).
+fn ist_date_text(value: &str) -> String {
+    if value.len() < 16 || !value.is_ascii() {
+        return "Date not available".to_string();
+    }
+    let number = |range: std::ops::Range<usize>| value[range].parse::<i64>().ok();
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute)) = (
+        number(0..4),
+        number(5..7),
+        number(8..10),
+        number(11..13),
+        number(14..16),
+    ) else {
+        return "Date not available".to_string();
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return "Date not available".to_string();
+    }
+    let mut minutes = hour * 60 + minute + 330;
+    let (mut year, mut month, mut day) = (year, month, day);
+    if minutes >= 24 * 60 {
+        minutes -= 24 * 60;
+        day += 1;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => if leap { 29 } else { 28 },
+    };
+    if day > days_in_month {
+        day = 1;
+        month += 1;
+        if month > 12 {
+            month = 1;
+            year += 1;
+        }
+    }
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!(
+        "{day:02} {} {year}, {:02}:{:02} IST",
+        names[(month - 1) as usize],
+        minutes / 60,
+        minutes % 60
+    )
+}
+
 #[cfg(feature = "ssr")]
 async fn load_chip(user: &SessionUser) -> Option<(String, String)> {
     if let Some(cached) = user_cache_get("chip", &user.sub) {
@@ -788,6 +861,26 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
             }
         },
     );
+    let announcements = Resource::new(
+        || (),
+        move |()| async move {
+            match ssr_session_user() {
+                Some(user) => load_active_announcements(&user).await,
+                None => Vec::new(),
+            }
+        },
+    );
+    let notif_label = move || {
+        if announcements
+            .get()
+            .map(|items| !items.is_empty())
+            .unwrap_or(false)
+        {
+            "Notifications, announcements"
+        } else {
+            "Notifications"
+        }
+    };
     let jwt_name_for_chip = jwt_name.clone();
     let jwt_email_for_chip = jwt_email.clone();
     let fb_name = jwt_name_for_chip.clone();
@@ -813,17 +906,62 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                 <form class="control global-search" method="get" action=search_action>
                     <input id="globalSearch" name="q" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search" value=search_value />
                 </form>
-                <details class="notif-menu" style="position:relative">
-                    <summary class="icon-btn" id="notificationBtn" aria-label="Notifications">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                            <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-                        </svg>
-                    </summary>
-                    <div class="user-pop" data-glass="panel">
-                        <p class="notif-text">"Notifications are not available yet."</p>
-                    </div>
-                </details>
+                <Suspense fallback=|| view! {
+                    <details class="notif-menu" style="position:relative">
+                        <summary class="icon-btn" id="notificationBtn" aria-label="Notifications">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+                            </svg>
+                        </summary>
+                        <div class="user-pop notif-pop" data-glass="panel">
+                            <p class="notif-text">"Loading announcements…"</p>
+                        </div>
+                    </details>
+                }>
+                    <details class="notif-menu" style="position:relative">
+                        <summary class="icon-btn" id="notificationBtn" aria-label=notif_label>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+                            </svg>
+                            {move || {
+                                announcements
+                                    .get()
+                                    .map(|items| !items.is_empty())
+                                    .unwrap_or(false)
+                                    .then(|| view! { <span class="notif-dot" aria-hidden="true"></span> })
+                            }}
+                        </summary>
+                        <div class="user-pop notif-pop" data-glass="panel">
+                            {move || {
+                                let items = announcements.get().unwrap_or_default();
+                                if items.is_empty() {
+                                    view! { <p class="notif-text">"No announcements"</p> }.into_any()
+                                } else {
+                                    view! {
+                                        <ul class="notif-list" aria-label="Announcements">
+                                            {items.into_iter().map(|item| {
+                                                let date = item
+                                                    .created_at
+                                                    .as_deref()
+                                                    .filter(|value| !value.is_empty())
+                                                    .map(ist_date_text);
+                                                view! {
+                                                    <li class="notif-item">
+                                                        <strong class="notif-title">{item.title}</strong>
+                                                        <p class="notif-body">{item.body}</p>
+                                                        {date.map(|value| view! { <span class="notif-date">{value}</span> })}
+                                                    </li>
+                                                }
+                                            }).collect::<Vec<_>>()}
+                                        </ul>
+                                    }.into_any()
+                                }
+                            }}
+                        </div>
+                    </details>
+                </Suspense>
                 <details class="user-menu">
                     <summary class="user-btn" id="userMenuBtn" aria-label="Account menu" aria-haspopup="true" aria-controls="userMenu">
                         <Suspense fallback=move || view! {
