@@ -2,7 +2,8 @@
 // sliding lens on click/drag/keys, rolling digit counter. Re-binds if the
 // competitions tabs DOM node is replaced (Leptos Suspense stream swap).
 (function () {
-  var SPRING_MS = 450;
+  // Navigation is immediate; the sliding thumb is CSS-driven (and the
+  // stylesheet disables its transition under prefers-reduced-motion).
   function bind(box) {
     if (box.getAttribute("data-glass-bound") === "1") return;
     var thumb = box.querySelector(".seg-thumb");
@@ -70,8 +71,8 @@
       commitSelection(t);
       if (t !== active) {
         suppressClick = true;
-        setTimeout(function () { window.location.href = t.getAttribute("href"); }, SPRING_MS);
-        setTimeout(function () { suppressClick = false; }, SPRING_MS + 80);
+        window.location.href = t.getAttribute("href");
+        setTimeout(function () { suppressClick = false; }, 80);
       }
     }
     function back() { current = active; place(active, true); }
@@ -87,7 +88,7 @@
         if (suppressClick) { e.preventDefault(); return; }
         e.preventDefault();
         current = t; place(t, true); commitSelection(t);
-        if (t !== active) setTimeout(function () { window.location.href = t.getAttribute("href"); }, SPRING_MS);
+        if (t !== active) window.location.href = t.getAttribute("href");
       });
     });
     box.addEventListener("mouseleave", function () { if (!dragging) back(); });
