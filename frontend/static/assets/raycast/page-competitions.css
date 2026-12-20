@@ -223,6 +223,13 @@
   font-weight: 500;
 }
 
+.board-student {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
 .board-table tbody tr {
   transition: background-color var(--dur-fast) var(--ease-out);
 }
