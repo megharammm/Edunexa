@@ -1107,6 +1107,308 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
     }
 }
 
+const IST_OFFSET_SECS: i64 = 19_800;
+
+/// Leap year in the proleptic Gregorian calendar.
+fn day_is_leap(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if day_is_leap(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn month_abbr(month: i64) -> &'static str {
+    match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        12 => "Dec",
+        _ => "",
+    }
+}
+
+/// Days since 1970-01-01 (Howard Hinnant's civil-from-days algorithm).
+fn civil_day_number(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn ymd_from_day_number(day: i64) -> (i64, i64, i64) {
+    let z = day + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Strict YYYY-MM-DD calendar date; surrounding whitespace is trimmed.
+fn parse_ymd(value: &str) -> Option<i64> {
+    let value = value.trim();
+    if !value.is_ascii() || value.len() != 10 {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = &value[range];
+        if part.bytes().all(|b| b.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let year = digits(0..4)?;
+    let month = digits(5..7)?;
+    let day = digits(8..10)?;
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some(civil_day_number(year, month, day))
+}
+
+fn format_iso_day(day: i64) -> String {
+    let (year, month, dom) = ymd_from_day_number(day);
+    format!("{year:04}-{month:02}-{dom:02}")
+}
+
+fn weekday_name(day: i64) -> &'static str {
+    const NAMES: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    NAMES[(day + 4).rem_euclid(7) as usize]
+}
+
+fn month_name(month: i64) -> &'static str {
+    match month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "",
+    }
+}
+
+fn format_day_month(day: i64) -> String {
+    let (_, month, dom) = ymd_from_day_number(day);
+    format!("{dom} {}", month_abbr(month))
+}
+
+fn format_day_month_year(day: i64) -> String {
+    let (year, month, dom) = ymd_from_day_number(day);
+    format!("{dom} {} {year}", month_abbr(month))
+}
+
+fn format_day_range(start: i64, end: i64) -> String {
+    if start == end {
+        return format_day_month_year(start);
+    }
+    let (y1, m1, d1) = ymd_from_day_number(start);
+    let (y2, m2, d2) = ymd_from_day_number(end);
+    if y1 == y2 && m1 == m2 {
+        format!("{d1}\u{2013}{d2} {} {y1}", month_abbr(m1))
+    } else if y1 == y2 {
+        format!(
+            "{d1} {} \u{2013} {d2} {} {y1}",
+            month_abbr(m1),
+            month_abbr(m2)
+        )
+    } else {
+        format!(
+            "{d1} {} {y1} \u{2013} {d2} {} {y2}",
+            month_abbr(m1),
+            month_abbr(m2)
+        )
+    }
+}
+
+/// RFC3339-ish timestamp to UTC epoch seconds; integer math only so SSR and
+/// hydrate agree without chrono (missing zone suffix is UTC).
+fn ist_epoch(value: &str) -> Option<i64> {
+    if !value.is_ascii() || value.len() < 16 {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[13] != b':'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+    {
+        return None;
+    }
+    let two_digits = |part: &str| -> Option<i64> {
+        if part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let year_part = &value[0..4];
+    if !year_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year: i64 = year_part.parse().ok()?;
+    let month = two_digits(&value[5..7])?;
+    let day = two_digits(&value[8..10])?;
+    let hour = two_digits(&value[11..13])?;
+    let minute = two_digits(&value[14..16])?;
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+    {
+        return None;
+    }
+    let mut rest = &value[16..];
+    let mut second = 0;
+    if let Some(after) = rest.strip_prefix(':') {
+        second = two_digits(after.get(0..2)?)?;
+        if second > 59 {
+            return None;
+        }
+        rest = &after[2..];
+    }
+    if let Some(after) = rest.strip_prefix('.') {
+        let digits = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &after[digits..];
+    }
+    let offset_secs = if rest.is_empty() || rest == "Z" || rest == "z" {
+        0
+    } else {
+        let sign = match rest.as_bytes()[0] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        let zone = &rest[1..];
+        let (offset_hour, offset_minute) = if zone.len() == 5 && zone.as_bytes()[2] == b':' {
+            (two_digits(&zone[0..2])?, two_digits(&zone[3..5])?)
+        } else if zone.len() == 4 {
+            (two_digits(&zone[0..2])?, two_digits(&zone[2..4])?)
+        } else {
+            return None;
+        };
+        if offset_hour > 23 || offset_minute > 59 {
+            return None;
+        }
+        sign * (offset_hour * 3600 + offset_minute * 60)
+    };
+    Some(
+        civil_day_number(year, month, day) * 86_400
+            + hour * 3600
+            + minute * 60
+            + second
+            - offset_secs,
+    )
+}
+
+fn ist_day_from_epoch(epoch_secs: i64) -> i64 {
+    (epoch_secs + IST_OFFSET_SECS).div_euclid(86_400)
+}
+
+fn ist_hour_from_epoch(epoch_secs: i64) -> i64 {
+    (epoch_secs + IST_OFFSET_SECS).rem_euclid(86_400) / 3600
+}
+
+fn ist_day_of(value: &str) -> Option<i64> {
+    ist_epoch(value).map(ist_day_from_epoch)
+}
+
+fn ist_datetime_text(value: &str) -> String {
+    let Some(epoch_secs) = ist_epoch(value) else {
+        return "Date not available".to_string();
+    };
+    let local = epoch_secs + IST_OFFSET_SECS;
+    let (year, month, dom) = ymd_from_day_number(local.div_euclid(86_400));
+    let secs = local.rem_euclid(86_400);
+    let hour24 = secs / 3600;
+    let minute = (secs % 3600) / 60;
+    let (hour12, suffix) = match hour24 {
+        0 => (12, "am"),
+        1..=11 => (hour24, "am"),
+        12 => (12, "pm"),
+        _ => (hour24 - 12, "pm"),
+    };
+    format!(
+        "{dom} {} {year}, {hour12}:{minute:02} {suffix} IST",
+        month_abbr(month)
+    )
+}
+
+fn greeting_for_hour(hour: i64) -> &'static str {
+    match hour {
+        0..=11 => "morning",
+        12..=16 => "afternoon",
+        _ => "evening",
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn now_epoch_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(not(feature = "ssr"))]
+fn now_epoch_secs() -> i64 {
+    (js_sys::Date::now() / 1000.0) as i64
+}
+
+fn current_ist_day() -> i64 {
+    ist_day_from_epoch(now_epoch_secs())
+}
+
 /// Full language name for a dashboard label.
 fn dash_lang_name(language: Option<&str>) -> String {
     language
@@ -21338,3 +21640,136 @@ fn admin_lesson_editor(course_id: &str, lesson: &LessonData) -> AnyView {
     }.into_any()
 }
 
+#[cfg(test)]
+mod dashboard_tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_parse_ymd_roundtrips_real_dates() {
+        assert_eq!(parse_ymd("1970-01-01"), Some(0));
+        assert_eq!(ymd_from_day_number(0), (1970, 1, 1));
+        for value in ["2024-02-29", "2023-03-01", "2026-12-20", "1969-12-31"] {
+            let day = parse_ymd(value).unwrap();
+            let (year, month, dom) = ymd_from_day_number(day);
+            assert_eq!(format!("{year:04}-{month:02}-{dom:02}"), value);
+            assert_eq!(format_iso_day(day), value);
+        }
+        assert_eq!(format_iso_day(parse_ymd("2026-12-20").unwrap()), "2026-12-20");
+    }
+
+    #[test]
+    fn dashboard_parse_ymd_rejects_impossible_dates() {
+        for value in [
+            "2025-02-29",
+            "2026-02-30",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-1-1",
+            "",
+            "abcd-ef-gh",
+        ] {
+            assert_eq!(parse_ymd(value), None, "expected None for {value:?}");
+        }
+        assert!(parse_ymd(" 2024-02-29 ").is_some());
+    }
+
+    #[test]
+    fn dashboard_weekday_and_month_names() {
+        assert_eq!(weekday_name(parse_ymd("1970-01-01").unwrap()), "Thursday");
+        assert_eq!(weekday_name(parse_ymd("2026-12-20").unwrap()), "Sunday");
+        assert_eq!(month_name(12), "December");
+        assert_eq!(month_name(1), "January");
+    }
+
+    #[test]
+    fn dashboard_formats_day_and_ranges() {
+        let day = parse_ymd("2026-12-20").unwrap();
+        assert_eq!(format_day_month(day), "20 Dec");
+        assert_eq!(format_day_month_year(day), "20 Dec 2026");
+        assert_eq!(format_day_range(day, day), "20 Dec 2026");
+        assert_eq!(
+            format_day_range(parse_ymd("2026-12-14").unwrap(), day),
+            "14–20 Dec 2026"
+        );
+        assert_eq!(
+            format_day_range(parse_ymd("2026-11-28").unwrap(), parse_ymd("2026-12-03").unwrap()),
+            "28 Nov – 3 Dec 2026"
+        );
+        assert_eq!(
+            format_day_range(parse_ymd("2025-12-28").unwrap(), parse_ymd("2026-01-03").unwrap()),
+            "28 Dec 2025 – 3 Jan 2026"
+        );
+    }
+
+    #[test]
+    fn dashboard_ist_epoch_parses_offsets_and_rejects_garbage() {
+        assert_eq!(ist_epoch("1970-01-01T00:00:00+00:00"), Some(0));
+        assert_eq!(ist_epoch("1970-01-01T00:00:00Z"), Some(0));
+        let utc = ist_epoch("2026-12-20T00:00:00Z");
+        assert_eq!(ist_epoch("2026-12-20T05:30:00+05:30"), utc);
+        assert_eq!(ist_epoch("2026-12-20T05:30:00+0530"), utc);
+        assert_eq!(
+            ist_epoch("2026-12-20T10:00:00.123456+00:00"),
+            ist_epoch("2026-12-20T10:00:00+00:00")
+        );
+        assert_eq!(ist_epoch("2026-12-20T10:00"), ist_epoch("2026-12-20T10:00:00Z"));
+        assert_eq!(ist_epoch("2026-12-20 10:00:00Z"), ist_epoch("2026-12-20T10:00:00Z"));
+        for value in [
+            "nope",
+            "2026-12-20T25:00:00Z",
+            "2026-02-30T10:00:00Z",
+            "2026-12-20T10:60:00Z",
+        ] {
+            assert_eq!(ist_epoch(value), None, "expected None for {value:?}");
+        }
+    }
+
+    #[test]
+    fn dashboard_ist_day_and_time_text() {
+        assert_eq!(
+            ist_day_of("2026-12-20T18:29:59+00:00"),
+            parse_ymd("2026-12-20")
+        );
+        assert_eq!(
+            ist_day_of("2026-12-20T18:30:00+00:00"),
+            parse_ymd("2026-12-21")
+        );
+        assert_eq!(
+            ist_datetime_text("2026-12-20T10:00:00+00:00"),
+            "20 Dec 2026, 3:30 pm IST"
+        );
+        assert_eq!(
+            ist_datetime_text("2026-12-19T18:30:00+00:00"),
+            "20 Dec 2026, 12:00 am IST"
+        );
+        assert_eq!(
+            ist_datetime_text("2026-12-20T06:30:00+00:00"),
+            "20 Dec 2026, 12:00 pm IST"
+        );
+        assert_eq!(ist_datetime_text("invalid"), "Date not available");
+    }
+
+    #[test]
+    fn dashboard_ist_hour_and_greeting() {
+        assert_eq!(ist_hour_from_epoch(0), 5);
+        assert_eq!(ist_day_from_epoch(0), 0);
+        assert_eq!(ist_day_from_epoch(-19_801), -1);
+        assert_eq!(ist_day_from_epoch(-19_800), 0);
+        assert_eq!(ist_day_from_epoch(-106_200), -1);
+        assert_eq!(ist_day_from_epoch(-106_201), -2);
+        for hour in [0, 11] {
+            assert_eq!(greeting_for_hour(hour), "morning");
+        }
+        for hour in [12, 16] {
+            assert_eq!(greeting_for_hour(hour), "afternoon");
+        }
+        for hour in [17, 23] {
+            assert_eq!(greeting_for_hour(hour), "evening");
+        }
+    }
+
+    #[test]
+    fn dashboard_current_ist_day_is_sane() {
+        assert!(current_ist_day() > parse_ymd("2020-01-01").unwrap());
+    }
+}
