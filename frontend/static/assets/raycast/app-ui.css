@@ -519,6 +519,153 @@ dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 
+/* Profile picture picker: six Studio avatars plus a device upload. */
+.avatar-picker {
+  width: min(calc(92vw / var(--site-zoom, 1)), 560px);
+  max-width: 560px;
+  overflow-y: auto;
+}
+
+.avatar-picker .dlg {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-24);
+}
+
+.avatar-picker .dlg h3 {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-18);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.avatar-picker .dlg p {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.6;
+}
+
+.avatar-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-12);
+}
+
+.avatar-picker-grid form {
+  display: grid;
+}
+
+.avatar-tile {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-6);
+  width: 100%;
+  padding: var(--space-10);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background: transparent;
+  color: var(--color-ash);
+  font: inherit;
+  cursor: pointer;
+}
+
+.avatar-tile:hover {
+  border-color: var(--line);
+  background-color: var(--color-graphite);
+}
+
+.avatar-tile.current {
+  border-color: var(--color-electric-sky);
+  color: var(--color-pure-white);
+}
+
+.avatar-tile-name {
+  font-size: var(--text-12);
+}
+
+.avatar-upload {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.avatar-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.avatar-upload input[type="file"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.avatar-upload input[type="file"]:focus-visible + button {
+  outline: 2px solid var(--color-electric-sky);
+  outline-offset: 2px;
+}
+
+.avatar-upload-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background-color: var(--color-graphite);
+}
+
+.avatar-upload-preview[hidden] {
+  display: none;
+}
+
+.avatar.avatar-preview {
+  width: 72px;
+  height: 72px;
+}
+
+.avatar-upload-preview-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.avatar-upload-preview-text strong {
+  color: var(--color-pure-white);
+  font-size: var(--text-12);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.avatar-upload-status.is-error {
+  color: var(--color-coral-pulse);
+}
+
+.avatar-picker .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+
+@media (max-width: 480px) {
+  .avatar-picker-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .avatar-picker .dlg {
+    padding: var(--space-16);
+  }
+}
+
 .course-dialog-inner,
 .competition-dialog-inner {
   display: grid;
