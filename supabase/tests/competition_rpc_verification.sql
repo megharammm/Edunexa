@@ -370,6 +370,120 @@ begin
 end $$;
 reset role;
 
+-- 14. get_my_competition_ranks (Phase 3B): own ranks only, completed only,
+--     raw score (not capped points), RANK() tie semantics, anon denial.
+-- Fixture (owner role, rolled back with everything above):
+--   C (completed, points_available 80): X seeded score 40/pts 40;
+--     Y inserted score 70/pts 50 and Z score 65/pts 50. Raw ranks must be
+--     Y=1, Z=2, X=3 - points ranking would tie Y/Z at 50 (both rank 1).
+--   F (new completed comp): X and Y tie at raw 90, Z at 80 -> ranks 1,1,3.
+--   B (live) attempts by X/Y and a D (cancelled) attempt by Z plus an
+--   A (upcoming) attempt by X must never appear.
+insert into public.competition_attempts (competition_id, student_id, score, correct_answers, total_questions, points_awarded) values
+  ('55555555-5555-4555-8555-555555555553', '99999999-9999-4999-8999-999999999992', 70, 2, 2, 50),
+  ('55555555-5555-4555-8555-555555555553', '99999999-9999-4999-8999-999999999993', 65, 2, 2, 50),
+  ('55555555-5555-4555-8555-555555555554', '99999999-9999-4999-8999-999999999993', 10, 1, 2, 10),
+  ('55555555-5555-4555-8555-555555555551', '99999999-9999-4999-8999-999999999991', 10, 1, 2, 10);
+insert into public.competitions (id, title, slug, description, start_at, end_at, registration_deadline, status, points_available) values
+  ('55555555-5555-4555-8555-555555555555', 'RPC test completed ties', 'test-rpc-completed-ties', 'F', now() - interval '3 days', now() - interval '2 days', now() - interval '4 days', 'live', 100);
+insert into public.competition_attempts (competition_id, student_id, score, correct_answers, total_questions, points_awarded) values
+  ('55555555-5555-4555-8555-555555555555', '99999999-9999-4999-8999-999999999991', 90, 2, 2, 90),
+  ('55555555-5555-4555-8555-555555555555', '99999999-9999-4999-8999-999999999992', 90, 2, 2, 90),
+  ('55555555-5555-4555-8555-555555555555', '99999999-9999-4999-8999-999999999993', 80, 2, 2, 80);
+insert into auth.users (id, email) values
+  ('99999999-9999-4999-8999-999999999994', 'rpc.w@example.com');
+
+-- Privilege shape (owner context): anon denied, authenticated allowed.
+do $$
+begin
+  if pg_catalog.has_function_privilege('anon', 'public.get_my_competition_ranks()', 'EXECUTE') then
+    raise exception 'ASSERT 14a failed: anon can execute get_my_competition_ranks.';
+  end if;
+  if not pg_catalog.has_function_privilege('authenticated', 'public.get_my_competition_ranks()', 'EXECUTE') then
+    raise exception 'ASSERT 14b failed: authenticated cannot execute get_my_competition_ranks.';
+  end if;
+end $$;
+
+-- X: C rank 3 of 3, F rank 1 (tied) of 3; live B and upcoming A absent.
+select set_config('request.jwt.claims', json_build_object('sub', '99999999-9999-4999-8999-999999999991', 'role', 'authenticated')::text, false);
+select set_config('test.uid', '99999999-9999-4999-8999-999999999991', false);
+set local role authenticated;
+do $$
+declare v_count int; v_rank bigint; v_total bigint;
+begin
+  select count(*) into v_count from public.get_my_competition_ranks();
+  if v_count <> 2 then raise exception 'ASSERT 14c failed: X sees % rank rows, expected 2 (C and F only).', v_count; end if;
+  select rank, total_attempts into v_rank, v_total from public.get_my_competition_ranks()
+    where competition_id = '55555555-5555-4555-8555-555555555553';
+  if v_rank <> 3 or v_total <> 3 then raise exception 'ASSERT 14d failed: X on C rank=% total=%, expected 3/3.', v_rank, v_total; end if;
+  select rank, total_attempts into v_rank, v_total from public.get_my_competition_ranks()
+    where competition_id = '55555555-5555-4555-8555-555555555555';
+  if v_rank <> 1 or v_total <> 3 then raise exception 'ASSERT 14e failed: X on F rank=% total=%, expected tied 1/3.', v_rank, v_total; end if;
+end $$;
+reset role;
+
+-- Y: raw score beats capped points on C (70 raw/50 pts = rank 1, not tied);
+--    tied rank 1 on F.
+select set_config('request.jwt.claims', json_build_object('sub', '99999999-9999-4999-8999-999999999992', 'role', 'authenticated')::text, false);
+select set_config('test.uid', '99999999-9999-4999-8999-999999999992', false);
+set local role authenticated;
+do $$
+declare v_rank bigint;
+begin
+  select rank into v_rank from public.get_my_competition_ranks()
+    where competition_id = '55555555-5555-4555-8555-555555555553';
+  if v_rank <> 1 then raise exception 'ASSERT 14f failed: Y on C rank=%, expected 1 by raw score.', v_rank; end if;
+  select rank into v_rank from public.get_my_competition_ranks()
+    where competition_id = '55555555-5555-4555-8555-555555555555';
+  if v_rank <> 1 then raise exception 'ASSERT 14g failed: Y on F rank=%, expected tied 1.', v_rank; end if;
+end $$;
+reset role;
+
+-- Z: C rank 2 by raw score despite equal capped points with Y; F rank 3
+--    (RANK() gap after the tie at 1); cancelled D attempt excluded.
+select set_config('request.jwt.claims', json_build_object('sub', '99999999-9999-4999-8999-999999999993', 'role', 'authenticated')::text, false);
+select set_config('test.uid', '99999999-9999-4999-8999-999999999993', false);
+set local role authenticated;
+do $$
+declare v_count int; v_rank bigint;
+begin
+  select count(*) into v_count from public.get_my_competition_ranks();
+  if v_count <> 2 then raise exception 'ASSERT 14h failed: Z sees % rank rows, expected 2 (C and F; cancelled D excluded).', v_count; end if;
+  select rank into v_rank from public.get_my_competition_ranks()
+    where competition_id = '55555555-5555-4555-8555-555555555553';
+  if v_rank <> 2 then raise exception 'ASSERT 14i failed: Z on C rank=%, expected 2 by raw score.', v_rank; end if;
+  select rank into v_rank from public.get_my_competition_ranks()
+    where competition_id = '55555555-5555-4555-8555-555555555555';
+  if v_rank <> 3 then raise exception 'ASSERT 14j failed: Z on F rank=%, expected 3 after tie at 1.', v_rank; end if;
+end $$;
+reset role;
+
+-- W (no attempts anywhere): zero rows.
+select set_config('request.jwt.claims', json_build_object('sub', '99999999-9999-4999-8999-999999999994', 'role', 'authenticated')::text, false);
+select set_config('test.uid', '99999999-9999-4999-8999-999999999994', false);
+set local role authenticated;
+do $$
+declare v_count int;
+begin
+  select count(*) into v_count from public.get_my_competition_ranks();
+  if v_count <> 0 then raise exception 'ASSERT 14k failed: W sees % rank rows, expected 0.', v_count; end if;
+end $$;
+reset role;
+
+-- Anonymous cannot execute the ranks RPC.
+set local role anon;
+do $$
+declare v_err text;
+begin
+  begin
+    perform * from public.get_my_competition_ranks();
+    v_err := null;
+  exception when insufficient_privilege then v_err := '42501';
+  end;
+  if v_err is distinct from '42501' then raise exception 'ASSERT 14l failed: anon executed get_my_competition_ranks (%).', v_err; end if;
+end $$;
+reset role;
+
 select set_config('request.jwt.claims', '', false);
 select set_config('test.uid', '', false);
 
