@@ -18880,7 +18880,7 @@ fn install_client_effects() {
             let Some(target) = event.target() else { return };
             let Ok(el) = target.dyn_into::<web_sys::Element>() else { return };
             if !el
-                .matches("#filterDifficulty,#filterLanguage,#sortBy,#activityRange,#scheduleRange")
+                .matches("#activityRange,#scheduleRange")
                 .unwrap_or(false)
             {
                 return;
@@ -19445,27 +19445,6 @@ fn CoursesPage() -> impl IntoView {
                                     <section class="explore" id="courses">
                                         <h2 class="heading-sm">"Explore Courses"</h2>
                                         <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
-                                        <form class="course-toolbar" method="get" action="/courses">
-                                            <select class="select" id="filterDifficulty" name="level" aria-label="Filter by difficulty">
-                                                <option value="all" selected=level == "all">"Difficulty: All"</option>
-                                                <option value="Basic" selected=level == "Basic">"Basic"</option>
-                                                <option value="Intermediate" selected=level == "Intermediate">"Intermediate"</option>
-                                                <option value="Advanced" selected=level == "Advanced">"Advanced"</option>
-                                            </select>
-                                            <select class="select" id="filterLanguage" name="language" aria-label="Filter by programming language">
-                                                <option value="all" selected=effective_language == "all">"Language: All"</option>
-                                                {languages.iter().map(|lang| {
-                                                    view! {
-                                                        <option value=lang.clone() selected=*lang == effective_language>{lang.clone()}</option>
-                                                    }
-                                                }).collect::<Vec<_>>()}
-                                            </select>
-                                            <select class="select" id="sortBy" name="sort" aria-label="Sort courses">
-                                                <option value="title" selected=sort == "title">"Sort by: Title"</option>
-                                                <option value="price" selected=sort == "price">"Price: Low to high"</option>
-                                                <option value="level" selected=sort == "level">"Difficulty"</option>
-                                            </select>
-                                        </form>
                                         
                                         <div class="chips" id="topicChips" role="group" aria-label="Topics">
                                             <a class=if effective_language == "all" { "chip active" } else { "chip" } href=courses_href(&q, &level, "all", &sort) aria-pressed=if effective_language == "all" { "true" } else { "false" }>"All Courses"</a>
