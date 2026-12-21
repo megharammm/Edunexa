@@ -17126,6 +17126,31 @@ mod competition_status_tests {
         assert_eq!(effective_competition_status("cancelled", START, END, start), "cancelled");
         assert_eq!(effective_competition_status("cancelled", START, END, end + 3600), "cancelled");
     }
+
+    #[test]
+    fn featured_prefers_live_then_next_upcoming() {
+        let row = |status: &str, start_at: &str| CompetitionRow {
+            status: status.to_string(),
+            start_at: start_at.to_string(),
+            ..Default::default()
+        };
+        let live = row("live", "2026-12-20T12:00:00+00:00");
+        let soon = row("upcoming", "2026-12-20T11:00:00+00:00");
+        let later = row("upcoming", "2026-12-21T11:00:00+00:00");
+        let done = row("completed", "2026-12-19T11:00:00+00:00");
+        let cancelled = row("cancelled", "2026-12-20T09:00:00+00:00");
+        assert_eq!(
+            featured_competition(&[&soon, &live, &later]).map(|c| c.start_at.as_str()),
+            Some("2026-12-20T12:00:00+00:00")
+        );
+        assert_eq!(
+            featured_competition(&[&later, &soon, &done]).map(|c| c.start_at.as_str()),
+            Some("2026-12-20T11:00:00+00:00")
+        );
+        assert!(featured_competition(&[&done, &cancelled]).is_none());
+        let empty: Vec<&CompetitionRow> = Vec::new();
+        assert!(featured_competition(&empty).is_none());
+    }
 }
 
 fn fmt_date_med(value: &str) -> String {
@@ -19158,17 +19183,22 @@ fn CompetitionsPage() -> impl IntoView {
                                                 status_match && (query_lower.is_empty() || text.contains(&query_lower))
                                             })
                                             .collect();
-                                        let counts = (
-                                            d.competitions.len(),
-                                            d.competitions.iter().filter(|c| c.status == "live").count(),
-                                            d.competitions.iter().filter(|c| c.status == "upcoming").count(),
-                                            d.competitions.iter().filter(|c| c.status == "completed").count(),
-                                        );
-                                        let featured: Option<&CompetitionRow> = visible
+                                        let q_matches: Vec<&CompetitionRow> = d
+                                            .competitions
                                             .iter()
-                                            .find(|c| c.status == "live")
-                                            .copied()
-                                            .or_else(|| visible.first().copied());
+                                            .filter(|c| {
+                                                let text = format!("{} {}", c.title, c.description.clone().unwrap_or_default()).to_lowercase();
+                                                query_lower.is_empty() || text.contains(&query_lower)
+                                            })
+                                            .collect();
+                                        let counts = (
+                                            q_matches.len(),
+                                            q_matches.iter().filter(|c| c.status == "live").count(),
+                                            q_matches.iter().filter(|c| c.status == "upcoming").count(),
+                                            q_matches.iter().filter(|c| c.status == "completed").count(),
+                                        );
+                                        let featured: Option<&CompetitionRow> =
+                                            featured_competition(&visible);
                                         let board: Vec<&LeaderboardRow> = d
                                             .leaderboard
                                             .iter()
@@ -19177,6 +19207,16 @@ fn CompetitionsPage() -> impl IntoView {
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
                                             {comp_tabs(&tab, &q, Some(counts))}
+                                            {if q.is_empty() {
+                                                view! { <span></span> }.into_any()
+                                            } else {
+                                                view! {
+                                                    <div class="comp-search-row">
+                                                        <span class="caption">{format!("Showing results for \"{}\"", q.clone())}</span>
+                                                        <a class="comp-clear-search" href=format!("/competitions?tab={}", tab.clone())>"Clear search ×"</a>
+                                                    </div>
+                                                }.into_any()
+                                            }}
                                             {{
                                                 let rank_text = match own.map(|r| r.rank).or_else(|| d.own_rank.filter(|v| *v > 0.0).map(|v| v as i64)) {
                                                     Some(rank) => format!("#{}", rank),
@@ -19219,15 +19259,39 @@ fn CompetitionsPage() -> impl IntoView {
                                                     .collect::<Vec<_>>()}
                                             </div>
                                             {if visible.is_empty() {
-                                                view! {
-                                                    <p class="empty-state" id="compEmpty">
-                                                        {if d.competitions.is_empty() {
-                                                            "No competitions are scheduled yet. Check back soon."
-                                                        } else {
-                                                            "No competitions match your filters."
-                                                        }}
-                                                    </p>
-                                                }.into_any()
+                                                if d.competitions.is_empty() {
+                                                    view! { <p class="empty-state" id="compEmpty">"No competitions are scheduled yet. Check back soon."</p> }.into_any()
+                                                } else if !q.is_empty() {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            {format!("No competitions match \"{}\". ", q.clone())}
+                                                            <a class="comp-empty-link" href=format!("/competitions?tab={}", tab.clone())>"Clear search"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else if tab == "live" {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            "No live competitions right now. "
+                                                            <a class="comp-empty-link" href="/competitions?tab=upcoming">"Browse upcoming competitions"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else if tab == "upcoming" {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            "No upcoming competitions are scheduled. "
+                                                            <a class="comp-empty-link" href="/competitions?tab=past">"View past competitions"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else if tab == "past" {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            "No past competitions yet. "
+                                                            <a class="comp-empty-link" href="/competitions?tab=all">"View all competitions"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else {
+                                                    view! { <p class="empty-state" id="compEmpty">"No competitions match your filters."</p> }.into_any()
+                                                }
                                             } else {
                                                 view! { <p class="empty-state" id="compEmpty" hidden=true>"No competitions match your filters."</p> }.into_any()
                                             }}
@@ -19248,8 +19312,9 @@ fn CompetitionsPage() -> impl IntoView {
                                                                             {avatar_view(&row.avatar_choice(), row.full_name.as_deref().unwrap_or("Student"), "avatar avatar-sm", None)}
                                                                             <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
                                                                         </span>
+                                                                        <span class="board-points-sub">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</span>
                                                                     </td>
-                                                                    <td>{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</td>
+                                                                    <td class="board-col-points">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</td>
                                                                 </tr>
                                                             }.into_any()
                                                         }).collect::<Vec<_>>()}
@@ -19402,6 +19467,19 @@ fn competition_action(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: 
     }
 }
 
+/// Featured slot: a live competition wins; otherwise the next upcoming
+/// one (earliest start). Ended/cancelled competitions are never featured.
+fn featured_competition<'a>(visible: &[&'a CompetitionRow]) -> Option<&'a CompetitionRow> {
+    if let Some(live) = visible.iter().find(|c| c.status == "live").copied() {
+        return Some(live);
+    }
+    visible
+        .iter()
+        .filter(|c| c.status == "upcoming")
+        .copied()
+        .min_by_key(|c| comp_epoch(&c.start_at))
+}
+
 fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64) -> AnyView {
     let end_at = comp.end_at.clone().unwrap_or_default();
     let time_text = comp_countdown_text(&end_at, now);
@@ -19417,8 +19495,10 @@ fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>
                 <p class="comp-time">
                     {if comp.status == "live" {
                         view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
-                    } else {
+                    } else if comp.status == "upcoming" {
                         comp_starts_view(comp, now)
+                    } else {
+                        comp_ended_view(comp)
                     }}
                     <span>{format!("• {} registered", indian_grouped(comp.registered_count))}</span>
                 </p>
@@ -19437,14 +19517,12 @@ fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>
 fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64) -> AnyView {
     let end_at = comp.end_at.clone().unwrap_or_default();
     let time_text = comp_countdown_text(&end_at, now);
-    let meta_line = match comp_duration_text(comp) {
-        Some(duration) => format!("{} • {} registered", duration, indian_grouped(comp.registered_count)),
-        None => format!("{} registered", indian_grouped(comp.registered_count)),
+    let meta_suffix = match comp_duration_text(comp) {
+        Some(duration) => format!("• {} • {} registered", duration, indian_grouped(comp.registered_count)),
+        None => format!("• {} registered", indian_grouped(comp.registered_count)),
     };
     let fee_text = if comp.entry_fee_inr > 0 {
         format!("Fee: ₹{}", indian_grouped(comp.entry_fee_inr))
-    } else if comp.status == "completed" {
-        "Completed".to_string()
     } else {
         "Entry: Free".to_string()
     };
@@ -19461,8 +19539,7 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
                         <span class="comp-prize">{comp_prize_text(comp)}</span>
                     </div>
                     <h3 class="comp-title">{comp.title.clone()}</h3>
-                    <p class="comp-meta">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
-                    <p class="comp-meta">{meta_line}</p>
+                    <p class="comp-meta comp-desc">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
                     <p class="comp-time">
                         {if comp.status == "live" {
                             view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
@@ -19471,12 +19548,13 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
                         } else {
                             comp_ended_view(comp)
                         }}
+                        <span>{meta_suffix.clone()}</span>
+                        {if comp.status == "upcoming" {
+                            view! { <span>"• Registration closes "<span class="comp-local-time" data-local-time=comp.registration_deadline.clone().unwrap_or_default()>{comp_date_text(comp.registration_deadline.as_deref().unwrap_or(""))}</span></span> }.into_any()
+                        } else {
+                            view! { <span></span> }.into_any()
+                        }}
                     </p>
-                    {if comp.status == "upcoming" {
-                        view! { <p class="comp-time">"Registration closes "<span class="comp-local-time" data-local-time=comp.registration_deadline.clone().unwrap_or_default()>{comp_date_text(comp.registration_deadline.as_deref().unwrap_or(""))}</span></p> }.into_any()
-                    } else {
-                        view! { <span></span> }.into_any()
-                    }}
                 </div>
             </div>
             <div class="comp-foot">
