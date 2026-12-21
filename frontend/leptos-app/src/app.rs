@@ -5,8 +5,6 @@ use leptos_router::{
     ParamSegment, StaticSegment, WildcardSegment,
 };
 
-#[allow(dead_code)]
-mod competition_achievements;
 mod guided_slides;
 mod learn_v2;
 #[allow(dead_code)]
@@ -52,10 +50,6 @@ pub fn App() -> impl IntoView {
             <Routes fallback=|| view! { <NotFoundPage /> }>
                 <Route path=StaticSegment("") view=LandingPage />
                 <Route path=StaticSegment("competitions") view=CompetitionsPage />
-                <Route
-                    path=(StaticSegment("competitions"), ParamSegment("id"))
-                    view=CompetitionDetailPage
-                />
                 <Route
                     path=(StaticSegment("competitions"), ParamSegment("id"), StaticSegment("exam"))
                     view=ExamPage
@@ -17157,39 +17151,6 @@ mod competition_status_tests {
         let empty: Vec<&CompetitionRow> = Vec::new();
         assert!(featured_competition(&empty).is_none());
     }
-
-    #[test]
-    fn leaderboard_row_defaults_participated_when_rpc_omits_it() {
-        let row: LeaderboardRow = serde_json::from_str(r#"{"rank":1,"is_you":false,"full_name":"A","total_points":10}"#).expect("deserialize");
-        assert_eq!(row.competitions_participated, 0);
-        let row: LeaderboardRow = serde_json::from_str(r#"{"rank":2,"is_you":true,"full_name":"B","total_points":5,"competitions_participated":3}"#).expect("deserialize");
-        assert_eq!(row.competitions_participated, 3);
-    }
-
-    #[test]
-    fn rank_row_defaults_when_rpc_omits_fields() {
-        let row: CompetitionRankRow = serde_json::from_str(r#"{}"#).expect("deserialize");
-        assert_eq!(row.competition_id, "");
-        assert_eq!(row.rank, 0);
-        assert_eq!(row.total_attempts, 0);
-        let row: CompetitionRankRow =
-            serde_json::from_str(r#"{"competition_id":"c1","rank":2,"total_attempts":37}"#)
-                .expect("deserialize");
-        assert_eq!(row.competition_id, "c1");
-        assert_eq!(row.rank, 2);
-        assert_eq!(row.total_attempts, 37);
-    }
-
-    #[test]
-    fn attempt_lookup_finds_own_attempt_only() {
-        let attempts = vec![AttemptRow {
-            competition_id: "c1".to_string(),
-            ..Default::default()
-        }];
-        assert!(competition_attempt(&attempts, "c1").is_some());
-        assert!(competition_attempt(&attempts, "c2").is_none());
-        assert!(competition_attempt(&[], "c1").is_none());
-    }
 }
 
 fn fmt_date_med(value: &str) -> String {
@@ -17294,8 +17255,6 @@ pub struct LeaderboardRow {
     pub full_name: Option<String>,
     pub total_points: f64,
     #[serde(default)]
-    pub competitions_participated: i64,
-    #[serde(default)]
     pub avatar_id: Option<String>,
     #[serde(default)]
     pub avatar_image_path: Option<String>,
@@ -17308,19 +17267,6 @@ impl LeaderboardRow {
             avatar_image_path: self.avatar_image_path.clone(),
         }
     }
-}
-
-/// One row of the caller's own get_my_competition_ranks result: the
-/// finishing rank in one effectively completed competition. No peer
-/// data is ever returned by that RPC.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct CompetitionRankRow {
-    #[serde(default)]
-    pub competition_id: String,
-    #[serde(default)]
-    pub rank: i64,
-    #[serde(default)]
-    pub total_attempts: i64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -17358,8 +17304,6 @@ pub struct SnapshotData {
 pub struct CompetitionsData {
     pub competitions: Vec<CompetitionRow>,
     pub attempts: Vec<AttemptRow>,
-    #[serde(default)]
-    pub ranks: Vec<CompetitionRankRow>,
     pub leaderboard: Vec<LeaderboardRow>,
     pub streak_days: Option<f64>,
     pub own_rank: Option<f64>,
@@ -17396,20 +17340,14 @@ async fn load_competitions_data(user: &SessionUser) -> CompetitionsData {
         "/rest/v1/competition_attempts?select=id,competition_id,score,correct_answers,total_questions,points_awarded,submitted_at&student_id=eq.{}&order=submitted_at.desc",
         user.sub
     );
-    let (competitions, attempts, ranks, leaderboard, profile): (
+    let (competitions, attempts, leaderboard, profile): (
         Option<Vec<CompetitionRow>>,
         Option<Vec<AttemptRow>>,
-        Option<Vec<CompetitionRankRow>>,
         Option<Vec<LeaderboardRow>>,
         Option<ProfileFull>,
     ) = tokio::join!(
         sb_post(&user.token, "/rest/v1/rpc/list_competitions", serde_json::json!({})),
         sb_get(&user.token, &attempts_path),
-        sb_post(
-            &user.token,
-            "/rest/v1/rpc/get_my_competition_ranks",
-            serde_json::json!({})
-        ),
         sb_post(
             &user.token,
             "/rest/v1/rpc/get_leaderboard",
@@ -17434,7 +17372,6 @@ async fn load_competitions_data(user: &SessionUser) -> CompetitionsData {
     let data = CompetitionsData {
         competitions,
         attempts: attempts.unwrap_or_default(),
-        ranks: ranks.unwrap_or_default(),
         leaderboard: leaderboard.unwrap_or_default(),
         streak_days: profile.as_ref().and_then(|p| p.streak_days.or(p.streak)),
         own_rank: profile.as_ref().and_then(|p| p.rank),
@@ -19121,14 +19058,13 @@ fn LandingPage() -> impl IntoView {
     }
 }
 
-fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize, usize)>) -> AnyView {
-    let (all, live, upcoming, past, history) = counts.unwrap_or((0, 0, 0, 0, 0));
-    let items: [(&str, String); 5] = [
+fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize)>) -> AnyView {
+    let (all, live, upcoming, past) = counts.unwrap_or((0, 0, 0, 0));
+    let items: [(&str, String); 4] = [
         ("all", if counts.is_some() { format!("All ({})", all) } else { "All".to_string() }),
         ("live", if counts.is_some() { format!("Live ({})", live) } else { "Live".to_string() }),
         ("upcoming", if counts.is_some() { format!("Upcoming ({})", upcoming) } else { "Upcoming".to_string() }),
         ("past", if counts.is_some() { format!("Past ({})", past) } else { "Past".to_string() }),
-        ("history", if counts.is_some() { format!("My History ({})", history) } else { "My History".to_string() }),
     ];
     view! {
                                 <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
@@ -19242,8 +19178,6 @@ fn CompetitionsPage() -> impl IntoView {
                                             .filter(|c| {
                                                 let status_match = tab == "all"
                                                     || (tab == "past" && c.status == "completed")
-                                                    || (tab == "history"
-                                                        && competition_attempt(&d.attempts, &c.id).is_some())
                                                     || c.status == tab;
                                                 let text = format!("{} {}", c.title, c.description.clone().unwrap_or_default()).to_lowercase();
                                                 status_match && (query_lower.is_empty() || text.contains(&query_lower))
@@ -19262,10 +19196,6 @@ fn CompetitionsPage() -> impl IntoView {
                                             q_matches.iter().filter(|c| c.status == "live").count(),
                                             q_matches.iter().filter(|c| c.status == "upcoming").count(),
                                             q_matches.iter().filter(|c| c.status == "completed").count(),
-                                            q_matches
-                                                .iter()
-                                                .filter(|c| competition_attempt(&d.attempts, &c.id).is_some())
-                                                .count(),
                                         );
                                         let featured: Option<&CompetitionRow> =
                                             featured_competition(&visible);
@@ -19325,14 +19255,7 @@ fn CompetitionsPage() -> impl IntoView {
                                             <div class="comp-grid" id="compGrid">
                                                 {visible.iter()
                                                     .filter(|c| featured.map(|f| f.id != c.id).unwrap_or(true))
-                                                    .map(|comp| {
-                                                        let earned_here = if tab == "history" {
-                                                            achievements_earned_by(&d.attempts, &d.ranks, &comp.id)
-                                                        } else {
-                                                            Vec::new()
-                                                        };
-                                                        competition_card(comp, d.attempts.iter().find(|a| a.competition_id == comp.id), now, &earned_here)
-                                                    })
+                                                    .map(|comp| competition_card(comp, d.attempts.iter().find(|a| a.competition_id == comp.id), now))
                                                     .collect::<Vec<_>>()}
                                             </div>
                                             {if visible.is_empty() {
@@ -19343,13 +19266,6 @@ fn CompetitionsPage() -> impl IntoView {
                                                         <p class="empty-state" id="compEmpty">
                                                             {format!("No competitions match \"{}\". ", q.clone())}
                                                             <a class="comp-empty-link" href=format!("/competitions?tab={}", tab.clone())>"Clear search"</a>
-                                                        </p>
-                                                    }.into_any()
-                                                } else if tab == "history" {
-                                                    view! {
-                                                        <p class="empty-state" id="compEmpty">
-                                                            "You have not attempted any competitions yet. "
-                                                            <a class="comp-empty-link" href="/competitions?tab=all">"Browse competitions"</a>
                                                         </p>
                                                     }.into_any()
                                                 } else if tab == "live" {
@@ -19385,22 +19301,20 @@ fn CompetitionsPage() -> impl IntoView {
                                                     <span class="caption" id="leaderboardStatus">"Current competition standings"</span>
                                                 </div>
                                                 <table class="board-table">
-                                                    <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th><th scope="col">"Competitions"</th></tr></thead>
+                                                    <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
                                                     <tbody id="leaderboardBody">
                                                         {board.iter().map(|row| {
                                                             view! {
                                                                 <tr class=if row.is_you { Some("me") } else { None }>
-                                                                    <td><span class=match row.rank { 1 => "board-rank board-rank-1", 2 => "board-rank board-rank-2", 3 => "board-rank board-rank-3", _ => "board-rank" }>{row.rank.to_string()}</span></td>
+                                                                    <td>{row.rank.to_string()}</td>
                                                                     <td>
                                                                         <span class="board-student">
                                                                             {avatar_view(&row.avatar_choice(), row.full_name.as_deref().unwrap_or("Student"), "avatar avatar-sm", None)}
                                                                             <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
                                                                         </span>
-                                                                        {if row.is_you { view! { <span class="board-you">"You"</span> }.into_any() } else { view! { <span></span> }.into_any() }}
-                                                                        <span class="board-points-sub">{format!("{} pts • {} {}", indian_grouped(row.total_points.round() as i64), row.competitions_participated, if row.competitions_participated == 1 { "competition" } else { "competitions" })}</span>
+                                                                        <span class="board-points-sub">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</span>
                                                                     </td>
                                                                     <td class="board-col-points">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</td>
-                                                                    <td class="board-col-participated">{row.competitions_participated.to_string()}</td>
                                                                 </tr>
                                                             }.into_any()
                                                         }).collect::<Vec<_>>()}
@@ -19553,94 +19467,6 @@ fn competition_action(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: 
     }
 }
 
-fn competition_attempt<'a>(attempts: &'a [AttemptRow], competition_id: &str) -> Option<&'a AttemptRow> {
-    attempts.iter().find(|a| a.competition_id == competition_id)
-}
-
-/// Maps the existing competition_attempts rows onto the pure Phase 3A
-/// derivation input. No data is fetched or persisted here.
-fn attempt_snapshots(
-    attempts: &[AttemptRow],
-) -> Vec<competition_achievements::AttemptSnapshot> {
-    attempts
-        .iter()
-        .map(|attempt| {
-            competition_achievements::AttemptSnapshot::new(
-                attempt.competition_id.clone(),
-                attempt.correct_answers,
-                attempt.total_questions,
-                attempt.submitted_at.clone(),
-            )
-        })
-        .collect()
-}
-
-fn rank_snapshots(
-    ranks: &[CompetitionRankRow],
-) -> Vec<competition_achievements::RankSnapshot> {
-    ranks
-        .iter()
-        .map(|row| {
-            competition_achievements::RankSnapshot::new(
-                row.competition_id.clone(),
-                row.rank,
-                row.total_attempts,
-            )
-        })
-        .collect()
-}
-
-fn derive_competition_achievements(
-    attempts: &[AttemptRow],
-    ranks: &[CompetitionRankRow],
-) -> competition_achievements::DerivedAchievements {
-    competition_achievements::derive_achievements_with_ranks(
-        &attempt_snapshots(attempts),
-        &rank_snapshots(ranks),
-    )
-}
-
-/// Achievements genuinely earned by this competition's submission.
-fn achievements_earned_by(
-    attempts: &[AttemptRow],
-    ranks: &[CompetitionRankRow],
-    competition_id: &str,
-) -> Vec<competition_achievements::AchievementSummary> {
-    derive_competition_achievements(attempts, ranks).earned_by_competition(competition_id)
-}
-
-/// Truthful locked progress, e.g. "2 of 5 competitions". Perfect Score
-/// has no numeric progress and returns None; no percentage is invented.
-fn achievement_progress_text(
-    summary: &competition_achievements::AchievementSummary,
-) -> Option<String> {
-    let current = summary.progress_current?;
-    let target = summary.progress_target?;
-    Some(match summary.kind {
-        competition_achievements::AchievementKind::FirstSteps => {
-            format!("{} of {} attempt", current, target)
-        }
-        competition_achievements::AchievementKind::ConsistentCompetitor => {
-            format!("{} of {} competitions", current, target)
-        }
-        competition_achievements::AchievementKind::PerfectScore
-        | competition_achievements::AchievementKind::Champion
-        | competition_achievements::AchievementKind::TopPerformer => return None,
-    })
-}
-
-fn achievement_earned_text(summary: &competition_achievements::AchievementSummary) -> String {
-    // Phase 3B rank achievements carry no earned date in v1; the final
-    // rank is the truthful earned line.
-    if let Some(rank) = summary.rank {
-        return format!("Final rank #{}", rank);
-    }
-    match &summary.earned_at {
-        Some(submitted_at) => format!("Earned on {}", fmt_datetime_med(submitted_at)),
-        None => "Earned - date unavailable".to_string(),
-    }
-}
-
 /// Featured slot: a live competition wins; otherwise the next upcoming
 /// one (earliest start). Ended/cancelled competitions are never featured.
 fn featured_competition<'a>(visible: &[&'a CompetitionRow]) -> Option<&'a CompetitionRow> {
@@ -19664,7 +19490,7 @@ fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>
                     {comp_status_pill(&comp.status)}
                     <span class="comp-prize">{comp_prize_text(comp)}</span>
                 </div>
-                <h3 class="comp-title comp-featured-title"><a class="comp-title-link" href=format!("/competitions/{}", comp.id)>{comp.title.clone()}</a></h3>
+                <h3 class="comp-title comp-featured-title">{comp.title.clone()}</h3>
                 <p class="comp-meta">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
                 <p class="comp-time">
                     {if comp.status == "live" {
@@ -19681,23 +19507,21 @@ fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>
                 </div>
             </div>
             {match &comp.image_url {
-                Some(url) if !url.is_empty() => view! { <a href=format!("/competitions/{}", comp.id)><img class="comp-featured-img" src=url.clone() alt=comp.title.clone() /></a> }.into_any(),
+                Some(url) if !url.is_empty() => view! { <img class="comp-featured-img" src=url.clone() alt="" /> }.into_any(),
                 _ => view! { <span></span> }.into_any(),
             }}
         </article>
     }.into_any()
 }
 
-fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64, earned: &[competition_achievements::AchievementSummary]) -> AnyView {
+fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64) -> AnyView {
     let end_at = comp.end_at.clone().unwrap_or_default();
     let time_text = comp_countdown_text(&end_at, now);
     let meta_suffix = match comp_duration_text(comp) {
         Some(duration) => format!("• {} • {} registered", duration, indian_grouped(comp.registered_count)),
         None => format!("• {} registered", indian_grouped(comp.registered_count)),
     };
-    let fee_text = if let Some(att) = attempt {
-        format!("Score: {} pts", indian_grouped(att.points_awarded.round() as i64))
-    } else if comp.entry_fee_inr > 0 {
+    let fee_text = if comp.entry_fee_inr > 0 {
         format!("Fee: ₹{}", indian_grouped(comp.entry_fee_inr))
     } else {
         "Entry: Free".to_string()
@@ -19706,7 +19530,7 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
         <article class="comp-card" data-competition-id=comp.id.clone() data-status=comp.status.clone() data-points=format!("{}", comp.points_available) data-participants=format!("{}", comp.registered_count) data-title=comp.title.clone()>
             <div class="comp-card-body">
                 {match &comp.image_url {
-                    Some(url) if !url.is_empty() => view! { <a href=format!("/competitions/{}", comp.id)><img class="comp-thumb" src=url.clone() alt=comp.title.clone() /></a> }.into_any(),
+                    Some(url) if !url.is_empty() => view! { <img class="comp-thumb" src=url.clone() alt="" /> }.into_any(),
                     _ => view! { <span></span> }.into_any(),
                 }}
                 <div class="comp-card-main">
@@ -19714,7 +19538,7 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
                         {comp_status_pill(&comp.status)}
                         <span class="comp-prize">{comp_prize_text(comp)}</span>
                     </div>
-                    <h3 class="comp-title"><a class="comp-title-link" href=format!("/competitions/{}", comp.id)>{comp.title.clone()}</a></h3>
+                    <h3 class="comp-title">{comp.title.clone()}</h3>
                     <p class="comp-meta comp-desc">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
                     <p class="comp-time">
                         {if comp.status == "live" {
@@ -19731,22 +19555,6 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
                             view! { <span></span> }.into_any()
                         }}
                     </p>
-                    {if earned.is_empty() {
-                        view! { <span></span> }.into_any()
-                    } else {
-                        view! {
-                            <div class="comp-achievement-chips" aria-label="Achievements earned in this competition">
-                                {earned.iter().map(|summary| {
-                                    view! {
-                                        <span class="comp-achievement-chip" aria-label=format!("{} achievement earned", summary.kind.title())>
-                                            <span class="comp-achievement-chip-mark" aria-hidden="true">{"✓"}</span>
-                                            <span>{summary.kind.title()}</span>
-                                        </span>
-                                    }.into_any()
-                                }).collect::<Vec<_>>()}
-                            </div>
-                        }.into_any()
-                    }}
                 </div>
             </div>
             <div class="comp-foot">
@@ -19919,156 +19727,6 @@ fn ResultPage() -> impl IntoView {
 }
 
 #[component]
-fn CompetitionDetailPage() -> impl IntoView {
-    let params = leptos_router::hooks::use_params_map();
-    let competition_id = params.with(|p| p.get("id").unwrap_or_default());
-    let competition_id_for_res = competition_id.clone();
-    let data = Resource::new(
-        move || competition_id_for_res.clone(),
-        move |cid| async move {
-            let Some(user) = ssr_session_user() else {
-                return None;
-            };
-            let comps = load_competitions_data(&user).await;
-            let comp = comps.competitions.iter().find(|c| c.id == cid).cloned();
-            let attempt = competition_attempt(&comps.attempts, &cid).cloned();
-            let achievements = derive_competition_achievements(&comps.attempts, &comps.ranks);
-            comp.map(|c| (c, attempt, achievements))
-        },
-    );
-    view! {
-        <Title text="Competition details - EduNexa" />
-        <Stylesheet href="/assets/raycast/tokens.css" />
-        <Stylesheet href="/assets/raycast/base.css" />
-        <Stylesheet href="/assets/raycast/app-shell.css" />
-        <Stylesheet href="/assets/raycast/app-ui.css" />
-        <Stylesheet href="/assets/raycast/glass.css" />
-        <Stylesheet href="/assets/edunexa-glass-island.css" />
-        <Stylesheet href="/assets/raycast/page-competitions.css" />
-        <script src="/assets/competitions-countdown.js" defer=true></script>
-        <div class="dash-layout">
-            <Sidebar active="competitions" />
-            <div class="main">
-                <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/competitions" search_value=String::new() />
-                <main class="content">
-                    <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
-                    <Suspense fallback=|| view! { <p class="body-sm">"Loading competition…"</p> }>
-                        {move || {
-                            data.get().map(|found| {
-                                match found {
-                                    Some((comp, attempt, achievements)) => {
-                                        #[cfg(feature = "ssr")]
-                                        let now = epoch_of(&chrono::Local::now().to_rfc3339());
-                                        #[cfg(not(feature = "ssr"))]
-                                        let now = (js_sys::Date::now() / 1000.0) as i64;
-                                        let status_label = match comp.status.as_str() {
-                                            "live" => "Live",
-                                            "completed" => "Completed",
-                                            "cancelled" => "Cancelled",
-                                            _ => "Upcoming",
-                                        };
-                                        let end_at = comp.end_at.clone().unwrap_or_default();
-                                        let time_text = comp_countdown_text(&end_at, now);
-                                        let earned_here = achievements.earned_by_competition(&comp.id);
-                                        view! {
-                                            <article class="comp-detail">
-                                                <div class="comp-top">
-                                                    {comp_status_pill(&comp.status)}
-                                                    <span class="comp-prize">{comp_prize_text(&comp)}</span>
-                                                </div>
-                                                <h2 class="comp-detail-title">{comp.title.clone()}</h2>
-                                                <p class="comp-detail-desc">{comp.description.clone().unwrap_or_default()}</p>
-                                                {match &comp.image_url {
-                                                    Some(url) if !url.is_empty() => view! { <img class="comp-detail-img" src=url.clone() alt=comp.title.clone() /> }.into_any(),
-                                                    _ => view! { <span></span> }.into_any(),
-                                                }}
-                                                <p class="comp-time">
-                                                    {if comp.status == "live" {
-                                                        view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
-                                                    } else if comp.status == "upcoming" {
-                                                        comp_starts_view(&comp, now)
-                                                    } else {
-                                                        comp_ended_view(&comp)
-                                                    }}
-                                                    <span>{format!("• {} registered", indian_grouped(comp.registered_count))}</span>
-                                                </p>
-                                                <div class="comp-stats">
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Status"</span><span class="comp-stat-value">{status_label}</span></div>
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Starts"</span><span class="comp-stat-value"><span class="comp-local-time" data-local-time=comp.start_at.clone()>{comp_date_text(&comp.start_at)}</span></span></div>
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Ends"</span><span class="comp-stat-value"><span class="comp-local-time" data-local-time=comp.end_at.clone().unwrap_or_default()>{comp_date_text(comp.end_at.as_deref().unwrap_or(""))}</span></span></div>
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Registration deadline"</span><span class="comp-stat-value"><span class="comp-local-time" data-local-time=comp.registration_deadline.clone().unwrap_or_default()>{comp_date_text(comp.registration_deadline.as_deref().unwrap_or(""))}</span></span></div>
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Prize"</span><span class="comp-stat-value">{if comp.prize_inr > 0 { format!("₹{}", indian_grouped(comp.prize_inr)) } else { "—".to_string() }}</span></div>
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Entry fee"</span><span class="comp-stat-value">{if comp.entry_fee_inr > 0 { format!("₹{}", indian_grouped(comp.entry_fee_inr)) } else { "Free".to_string() }}</span></div>
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Registered students"</span><span class="comp-stat-value">{indian_grouped(comp.registered_count)}</span></div>
-                                                    <div class="comp-stat"><span class="comp-stat-label">"Points available"</span><span class="comp-stat-value">{indian_grouped(comp.points_available)}</span></div>
-                                                </div>
-                                                <section class="panel comp-detail-panel">
-                                                    <div class="panel-head"><h2>"Your participation"</h2></div>
-                                                    <p class="body-sm">{if comp.is_registered { "Registration: Registered" } else { "Registration: Not registered" }}</p>
-                                                    {match &attempt {
-                                                        Some(a) => view! {
-                                                            <div>
-                                                                <p class="body-sm">{format!("Score: {}", indian_grouped(a.score.unwrap_or(0.0).round() as i64))}</p>
-                                                                <p class="body-sm">{format!("Correct answers: {} of {}", a.correct_answers, a.total_questions)}</p>
-                                                                <p class="body-sm">{format!("Points earned: {}", indian_grouped(a.points_awarded.round() as i64))}</p>
-                                                                <p class="caption">{format!("Submitted {}", fmt_datetime_med(&a.submitted_at))}</p>
-                                                            </div>
-                                                        }.into_any(),
-                                                        None => view! { <p class="body-sm">"Not attempted yet."</p> }.into_any(),
-                                                    }}
-                                                    {if earned_here.is_empty() {
-                                                        view! { <span></span> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            <div class="comp-detail-achievements">
-                                                                <p class="comp-detail-achievements-title">"Achievements earned in this competition"</p>
-                                                                <ul class="comp-detail-achievement-list" aria-label="Achievements earned in this competition">
-                                                                    {earned_here.iter().map(|summary| {
-                                                                        view! {
-                                                                            <li class="comp-detail-achievement">
-                                                                                <span class="comp-achievement-chip" aria-label=format!("{} achievement earned", summary.kind.title())>
-                                                                                    <span class="comp-achievement-chip-mark" aria-hidden="true">{"✓"}</span>
-                                                                                    <span>{summary.kind.title()}</span>
-                                                                                </span>
-                                                                                <span class="comp-detail-achievement-date">{achievement_earned_text(summary)}</span>
-                                                                            </li>
-                                                                        }.into_any()
-                                                                    }).collect::<Vec<_>>()}
-                                                                </ul>
-                                                            </div>
-                                                        }.into_any()
-                                                    }}
-                                                    <div class="comp-featured-actions">{competition_action(&comp, attempt.as_ref(), now, true)}</div>
-                                                </section>
-                                                <section class="panel comp-detail-panel">
-                                                    <div class="panel-head"><h2>"How it works"</h2></div>
-                                                    <ol class="comp-detail-steps">
-                                                        <li>"Register before the registration deadline."</li>
-                                                        <li>"Enter the exam room when the competition is live."</li>
-                                                        <li>"Submit your answers, then view your result and points."</li>
-                                                    </ol>
-                                                </section>
-                                            </article>
-                                        }.into_any()
-                                    }
-                                    None => view! {
-                                        <p class="empty-state" style="margin-top: var(--space-16);">
-                                            "Competition not found. "
-                                            <a class="comp-empty-link" href="/competitions">"View all competitions"</a>
-                                        </p>
-                                    }.into_any(),
-                                }
-                            })
-                        }}
-                    </Suspense>
-                </main>
-            </div>
-        </div>
-        <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-    }
-}
-
-#[component]
 fn ProfilePage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
     let err_name = query.with(|p| p.get("err_name").as_deref() == Some("1"));
@@ -20099,12 +19757,8 @@ fn ProfilePage() -> impl IntoView {
         || (),
         move |()| async move {
             match ssr_session_user() {
-                Some(user) => {
-                    let profile = load_profile_full(&user).await;
-                    let competitions = load_competitions_data(&user).await;
-                    (profile, competitions.attempts, competitions.ranks)
-                }
-                None => (None, Vec::new(), Vec::new()),
+                Some(user) => load_profile_full(&user).await,
+                None => None,
             }
         },
     );
@@ -20179,14 +19833,6 @@ fn ProfilePage() -> impl IntoView {
                                 {"–"}
                             </strong>
                         </div>
-                    </section>
-                    <section class="settings-card profile-achievements" aria-label="Achievements">
-                        <h2 class="heading-sm" id="profileAchievementsTitle">
-                            {"Achievements"}
-                        </h2>
-                        <p class="caption" role="status">
-                            {"Loading achievements…"}
-                        </p>
                     </section>
                     <div class="profile-grid">
                         <section class="settings-card">
@@ -20267,7 +19913,7 @@ fn ProfilePage() -> impl IntoView {
                     </div>
                  }>
                     {move || {
-                        profile_res.get().map(|(prof_opt, attempts, ranks)| {
+                        profile_res.get().map(|prof_opt| {
                             let profile = prof_opt.unwrap_or_default();
                             let user = ssr_session_user();
                             let display = user
@@ -20300,7 +19946,6 @@ fn ProfilePage() -> impl IntoView {
                             let points_val = profile.points.or(profile.total_points);
                             let rank_val = profile.rank;
                             let streak_val = profile.streak.or(profile.streak_days);
-                            let achievements = derive_competition_achievements(&attempts, &ranks);
                             // Error redirects preserve every submitted value; echo
                             // all of them, or untouched fields revert to DB values.
                             let has_form_err = err_name || err_mobile || err_college || err_degree || err_auth.is_some();
@@ -20337,43 +19982,6 @@ fn ProfilePage() -> impl IntoView {
                                     <div class="stat-mini" data-stat="points" hidden=points_val.is_none()><span class="stat-label">"Points"</span><strong class="stat-value" data-stat-value>{points_val.map(|n| indian_grouped(n.round() as i64)).unwrap_or_else(|| "–".to_string())}</strong></div>
                                     <div class="stat-mini" data-stat="rank" hidden=rank_val.is_none()><span class="stat-label">"Rank"</span><strong class="stat-value" data-stat-value>{rank_val.map(|n| format!("#{}", n as i64)).unwrap_or_else(|| "–".to_string())}</strong></div>
                                     <div class="stat-mini" data-stat="streak" hidden=streak_val.is_none()><span class="stat-label">"Streak"</span><strong class="stat-value" data-stat-value>{streak_val.map(|n| format!("{} days", n as i64)).unwrap_or_else(|| "–".to_string())}</strong></div>
-                                </section>
-                                <section class="settings-card profile-achievements" aria-labelledby="profileAchievementsTitle">
-                                    <h2 class="heading-sm" id="profileAchievementsTitle">"Achievements"</h2>
-                                    <p class="caption">"Competition achievements derived from your submitted attempts."</p>
-                                    <ul class="achievement-grid" aria-label="Competition achievements">
-                                        {achievements.summaries.iter().map(|summary| {
-                                            let earned = summary.earned;
-                                            let state_text = if earned { "Earned" } else { "Locked" };
-                                            let meta_text = if earned {
-                                                achievement_earned_text(summary)
-                                            } else {
-                                                match achievement_progress_text(summary) {
-                                                    Some(text) => text,
-                                                    None => match summary.kind {
-                                                        competition_achievements::AchievementKind::Champion => {
-                                                            "No champion finish yet.".to_string()
-                                                        }
-                                                        competition_achievements::AchievementKind::TopPerformer => {
-                                                            "No top-three finish yet.".to_string()
-                                                        }
-                                                        _ => "No perfect-score attempt yet.".to_string(),
-                                                    },
-                                                }
-                                            };
-                                            view! {
-                                                <li class=format!("achievement-card {}", if earned { "achievement-earned" } else { "achievement-locked" })>
-                                                    <div class="achievement-card-top">
-                                                        <span class="achievement-mark" aria-hidden="true">{if earned { "✓" } else { "–" }}</span>
-                                                        <h3 class="achievement-name">{summary.kind.title()}</h3>
-                                                        <span class=format!("achievement-state {}", if earned { "achievement-state-earned" } else { "achievement-state-locked" }) aria-label=format!("Status: {}", state_text)>{state_text}</span>
-                                                    </div>
-                                                    <p class="achievement-desc">{summary.kind.description()}</p>
-                                                    <p class="achievement-meta">{meta_text}</p>
-                                                </li>
-                                            }.into_any()
-                                        }).collect::<Vec<_>>()}
-                                    </ul>
                                 </section>
                                 <div class="profile-grid">
                                     <section class="settings-card">
