@@ -108,3 +108,130 @@
     justify-content: flex-start;
   }
 }
+
+/* Competition achievements (Phase 3A): derived from competition_attempts,
+   separate from the stored profile badges in .badge-list above. Earned
+   cards carry the violet accent used by the course gradients (#7c3aed);
+   locked cards stay on the neutral washes. */
+
+.achievement-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.achievement-card {
+  display: grid;
+  gap: var(--space-8);
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-16);
+  background-color: var(--wash-1);
+}
+
+.achievement-earned {
+  border-color: rgba(167, 139, 250, .45);
+  background: linear-gradient(160deg, rgba(124, 58, 237, .16), rgba(255, 255, 255, .02) 55%), var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+.achievement-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.achievement-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-circle);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.achievement-earned .achievement-mark {
+  border-color: transparent;
+  background-color: #7c3aed;
+  color: var(--color-pure-white);
+}
+
+.achievement-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-mist);
+  font-size: var(--text-14);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+.achievement-earned .achievement-name {
+  color: var(--color-pure-white);
+}
+
+.achievement-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-geistmono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: .06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.achievement-state-earned {
+  border-color: rgba(167, 139, 250, .45);
+  background-color: rgba(124, 58, 237, .18);
+  color: #ddd6fe;
+}
+
+.achievement-state-locked {
+  background-color: var(--wash-2);
+  color: var(--color-ash);
+}
+
+.achievement-desc {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.5;
+}
+
+.achievement-meta {
+  margin: 0;
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.achievement-earned .achievement-meta {
+  color: #c4b5fd;
+}
+
+@media (max-width: 640px) {
+  .achievement-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
