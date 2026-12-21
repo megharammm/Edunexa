@@ -35,4 +35,10 @@ Read docs/senior_engineer.md before implementing: investigate first, then produc
 - Secrets (service_role key, DB password, SMTP password, test passwords) are env-only on the developer's machine. NEVER commit them, print them, log them, or ask for them in chat. Check .gitignore coverage before creating any .env file.
 - Before implementing beyond a small fix: read docs/senior_engineer.md and produce Goal / Blocking questions / Assumptions / Plan, then wait for approval.
 - Git: git fetch and fast-forward pull origin/main first; work on a feature branch; NEVER push to main under any circumstances or instruction; ask the user before pushing anything; no Pull Request unless the user asks. Never commit tools/rea or tools/archive (gitignored).
-- Verify per feature, separately: ssr cargo check, hydrate wasm cargo check, and cargo leptos build --release for the final binary. Paste actual command output — never claim a check passed without showing it.
+- Verify per feature, separately: ssr cargo check, hydrate wasm cargo check, and cargo leptos build --release for the final binary. Paste actual command output - never claim a check passed without showing it.
+
+## Rule enforcement (`correct` log)
+| Rule | Enforcement |
+|---|---|
+| Continue/resume courses have one owner: the dashboard (`#courseProgressList`). Do not rebuild an enrolled-courses/continue section on other pages (Courses had a duplicate `#myCourses`). | Eliminated 2026-12-15: both `#myCourses` sections, the `my_courses` derivation and `my_course_card` deleted from CoursesPage. Check: `rg myCourses frontend/leptos-app/src/app.rs` stays empty. |
+| Error redirects that preserve submitted form values must echo ALL fields back, not only the invalid ones. | Fixed 2026-12-15 in ProfilePage (`has_form_err`): per-field echo (`if err_mobile`) silently reverted valid typed values when another field failed (degree). Degree is also optional on profile edit so a blank degree cannot block phone/college updates. |

@@ -1,13 +1,4 @@
-import { lesson as lesson01 } from "./lesson-01.mjs";
-import { lesson as lesson02 } from "./lesson-02.mjs";
-import { lesson as lesson03 } from "./lesson-03.mjs";
-import { lesson as lesson04 } from "./lesson-04.mjs";
-import { lesson as lesson05 } from "./lesson-05.mjs";
-import { lesson as lesson06 } from "./lesson-06.mjs";
-import { lesson as lesson07 } from "./lesson-07.mjs";
-import { lesson as lesson08 } from "./lesson-08.mjs";
-import { lesson as lesson09 } from "./lesson-09.mjs";
-import { lesson as lesson10 } from "./lesson-10.mjs";
+import { PYTHON_MODULE_ONE_LESSONS } from "./module1-redesign.mjs";
 import { lesson as module2Lesson01 } from "./module2-lesson-01.mjs";
 import { lesson as module2Lesson02 } from "./module2-lesson-02.mjs";
 import { lesson as module2Lesson03 } from "./module2-lesson-03.mjs";
@@ -18,24 +9,20 @@ import { lesson as module3Lesson02 } from "./module3-lesson-02.mjs";
 import { lesson as module3Lesson03 } from "./module3-lesson-03.mjs";
 import { lesson as module3Lesson04 } from "./module3-lesson-04.mjs";
 import { lesson as module3Lesson05 } from "./module3-lesson-05.mjs";
+import { lesson as module3Lesson06 } from "./module3-lesson-06.mjs";
+import { lesson as module3Lesson07 } from "./module3-lesson-07.mjs";
+import { lesson as module3Lesson08 } from "./module3-lesson-08.mjs";
 export const PYTHON_MODULE_ONE_COURSE_SLUG = "python-programming-basic";
 export const PYTHON_MODULE_ONE_SORT_ORDER = 1;
 
-export const PYTHON_MODULE_ONE_LESSONS = [
-  lesson01,
-  lesson02,
-  lesson03,
-  lesson04,
-  lesson05,
-  lesson06,
-  lesson07,
-  lesson08,
-  lesson09,
-  lesson10
-];
+export { PYTHON_MODULE_ONE_LESSONS };
 
 export const PYTHON_MODULE_TWO_SORT_ORDER = 2;
 export const PYTHON_MODULE_THREE_SORT_ORDER = 3;
+
+// The Module 1 project host is a separate row at this sort order. It is not a
+// guided lesson, so the project appendix must never be attached to lessons 1-7.
+export const PYTHON_PROJECT_LESSON_SORT_ORDER = 10;
 
 export const PYTHON_MODULE_TWO_LESSONS = [
   module2Lesson01,
@@ -50,7 +37,10 @@ export const PYTHON_MODULE_THREE_LESSONS = [
   module3Lesson02,
   module3Lesson03,
   module3Lesson04,
-  module3Lesson05
+  module3Lesson05,
+  module3Lesson06,
+  module3Lesson07,
+  module3Lesson08
 ];
 
 export const PYTHON_BEGINNER_LESSONS = [
@@ -135,16 +125,13 @@ export const MODULE_REVISION = `## Key concepts
 
 ## Module completion checklist
 
-- [ ] Lesson 1 -- What is Programming?
-- [ ] Lesson 2 -- Introduction to Python
-- [ ] Lesson 3 -- Real-World Applications of Python
-- [ ] Lesson 4 -- Understanding Programming Languages
-- [ ] Lesson 5 -- Installing Python
-- [ ] Lesson 6 -- Setting Up VS Code
-- [ ] Lesson 7 -- Writing Your First Python Program
-- [ ] Lesson 8 -- Understanding print()
-- [ ] Lesson 9 -- Comments in Python
-- [ ] Lesson 10 -- Python Syntax and Indentation
+- [ ] Lesson 1 -- Understanding Programming and Algorithms
+- [ ] Lesson 2 -- Introduction to Python and Its Applications
+- [ ] Lesson 3 -- Installing and Running Python
+- [ ] Lesson 4 -- Print, Comments and Clean Output
+- [ ] Lesson 5 -- Variables, Values and Comparisons
+- [ ] Lesson 6 -- Indentation, Decisions and Errors
+- [ ] Lesson 7 -- Putting It All Together
 - [ ] Personal Introduction Generator completed
 - [ ] Project self-review checklist completed
 - [ ] Final code tested successfully
@@ -287,7 +274,7 @@ export const MODULE_TWO_REVISION = `## Key concepts
 - [ ] Lesson 2 -- Decisions with if, elif and else
 - [ ] Lesson 3 -- Loops and Repeated Work
 - [ ] Lesson 4 -- While Loops, break and continue
-- [ ] Lesson 5 -- Module 2 Assessment and Project
+- [ ] Lesson 5 -- Module 2 Assessment
 - [ ] Study Session Tracker project completed
 - [ ] Final project code tested successfully
 
@@ -308,9 +295,9 @@ export const BEGINNER_REVISION = `## Key concepts
 
 ## Beginner completion checklist
 
-- [ ] Module 1 -- Introduction to Python and Programming (10 lessons and Personal Introduction Generator)
+- [ ] Module 1 -- Introduction to Python and Programming (7 lessons and Personal Introduction Generator)
 - [ ] Module 2 -- Conditions and Loops (5 lessons and Study Session Tracker)
-- [ ] Module 3 -- Functions and Collections (5 lessons and Study Progress Tracker)
+- [ ] Module 3 -- Functions and Collections (8 lessons and Study Progress Tracker)
 - [ ] All three module assessments completed
 - [ ] Comprehensive final project code tested successfully
 
@@ -356,7 +343,7 @@ function appendProjectMarkdown(lines, brief, heading, revisionHeading, revision)
   lines.push("");
   lines.push("This shows the expected shape of the finished program. It is an example, not code to copy.");
   lines.push("");
-  lines.push("```text");
+  lines.push("```example-output");
   lines.push(brief.sampleOutput);
   lines.push("```");
   lines.push("");
@@ -420,10 +407,17 @@ function activityMarkdown(step) {
       lines.push("**Starter code:**\n\n```python\n" + step.starterCode.replace(/\n$/, "") + "\n```");
     }
     if (step.expectedOutput !== undefined) {
-      lines.push("**Expected output:**\n\n```text\n" + String(step.expectedOutput).replace(/\n$/, "") + "\n```");
+      lines.push("**Expected output:**\n\n```output\n" + String(step.expectedOutput).replace(/\n$/, "") + "\n```");
     }
     if (step.expectedBehaviour) lines.push(`**Expected behaviour:** ${step.expectedBehaviour}`);
     if (step.explanation) lines.push(`**Why this works:** ${step.explanation}`);
+  }
+
+  if (step.support) {
+    lines.push("#### Need another explanation?");
+    if (step.support.simpler) lines.push(`**Explain it more simply:** ${step.support.simpler}`);
+    if (step.support.example) lines.push(`**Another example:**\n\n\`\`\`example\n${step.support.example}\n\`\`\``);
+    if (step.support.steps) lines.push(`**Step by step:**\n\n${step.support.steps}`);
   }
 
   if (step.hints?.length) {
@@ -482,7 +476,7 @@ export function lessonToMarkdown(lesson) {
   for (const point of lesson.summary) lines.push(`- ${point}`);
   lines.push("");
 
-  if (lesson.sortOrder === 10) {
+  if (lesson.sortOrder === PYTHON_PROJECT_LESSON_SORT_ORDER) {
     lines.push("------------------------------------------------------------------------");
     lines.push("");
     lines.push("# Final Project -- Personal Introduction Generator");
@@ -511,7 +505,7 @@ export function lessonToMarkdown(lesson) {
     lines.push("");
     lines.push("This shows the expected shape of the finished program. It is an example, not code to copy.");
     lines.push("");
-    lines.push("```text");
+    lines.push("```example-output");
     lines.push(FINAL_PROJECT_BRIEF.sampleOutput);
     lines.push("```");
     lines.push("");
@@ -537,7 +531,7 @@ export function lessonToMarkdown(lesson) {
 
   if (moduleSort === 2 && lesson.sortOrder === 5) {
     appendProjectMarkdown(lines, MODULE_TWO_PROJECT_BRIEF, "# Module 2 Project -- Study Session Tracker", "# Module 2 -- Final Revision", MODULE_TWO_REVISION);
-  } else if (moduleSort === 3 && lesson.sortOrder === 5) {
+  } else if (moduleSort === 3 && lesson.sortOrder === 8) {
     appendProjectMarkdown(lines, BEGINNER_FINAL_PROJECT_BRIEF, "# Final Project -- Study Progress Tracker", "# Python Beginner -- Final Revision", BEGINNER_REVISION);
   }
 

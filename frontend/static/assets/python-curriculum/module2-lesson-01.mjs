@@ -12,8 +12,8 @@ export const lesson = {
     "Choose an explicit comparison instead of relying on truthiness when the rule has a clear threshold."
   ],
   prerequisites: [
-    "Module 1 Lesson 10: variables, assignment, the Boolean values True and False, and indented blocks.",
-    "Module 1 Lessons 2 and 8: print() with numbers and strings, and the sep argument.",
+    "Module 1 Lessons 5 and 6: variables, assignment, the Boolean values True and False, and indented blocks.",
+    "Module 1 Lesson 4: print() with numbers and strings, and the sep argument.",
     "School arithmetic with +, -, * and % written inside print() calls."
   ],
   steps: [
@@ -24,6 +24,17 @@ Notice the pattern: a value is compared with a rule. Is the fine amount greater 
 
 In this lesson you will learn the six comparison operators, how to combine them with \`and\`, \`or\` and \`not\`, and how Python decides whether a single value counts as True or False when it is used in a condition.
 `),
+    choice("recall-module-one", "Quick recall: store or compare?", {
+      prompt: "Before you start, retrieve one idea from Module 1. Which line stores the number 82 in a variable named score?",
+      options: [
+        { value: "assign", label: "score = 82", feedback: "Correct. A single = assigns a value to a name." },
+        { value: "compare", label: "score == 82", feedback: "== compares two values and produces True or False; it stores nothing." },
+        { value: "quoted", label: "\"score = 82\"", feedback: "Quotes turn the line into text, so nothing is assigned." },
+        { value: "colon", label: "score: 82", feedback: "That is not Python assignment. Python uses = to store a value." }
+      ],
+      correct: "assign",
+      explanation: "Module 1 Lesson 5: = assigns a value, while == compares two values. This module uses both, so keep them separate."
+    }),
     read("comparisons", "Comparing values with six operators", `
 A **comparison** asks a yes-or-no question about two values and produces a Boolean answer: \`True\` or \`False\`.
 
@@ -45,7 +56,7 @@ print(score < 60)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 True
 False
 False
@@ -70,7 +81,7 @@ print(not score >= 90)
 
 Expected output:
 
-\`\`\`text
+\`\`\`output
 True
 False
 True

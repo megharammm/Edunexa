@@ -1,196 +1,299 @@
-import { choice, code, debug, read, summary } from "./helpers.mjs";
+import { choice, code, debug, read, summary, text } from "./helpers.mjs";
 
 export const lesson = {
   moduleSortOrder: 3,
   sortOrder: 3,
   title: "Lists and Dictionaries",
-  minutes: 30,
+  minutes: 36,
   objectives: [
-    "Create lists and access items by index, including negative indexes from the end.",
-    "Measure a list with len(), test membership with in, and slice a range of items.",
-    "Update lists with append() and item assignment without losing track of positions.",
-    "Create a dictionary, look values up by key, and use get() with a default for missing keys."
+    "Explain what a collection is and why one name holding many values is useful.",
+    "Create a list, read items by index (including negative indexes), and update an item.",
+    "Add and remove list items with append() and remove(), and measure a list with len().",
+    "Create a dictionary, read values by key, and add, update or delete entries.",
+    "Test membership with in for both lists and dictionaries, and explain what in checks for each.",
+    "Choose a list for ordered positions or a dictionary for lookup by a unique key."
   ],
   prerequisites: [
-    "Module 3 Lessons 1 and 2: functions, parameters and return values used with collections.",
+    "Module 3 Lessons 1 and 2: functions, parameters, return values and scope.",
     "Module 2 Lesson 3: for loops and the accumulator pattern over repeated values.",
-    "Module 1 Lessons 2 and 10: strings, indexing by position is introduced here for lists."
+    "Module 1 Lessons 4 to 6: strings, variables and indentation."
   ],
   steps: [
-    read("hook", "Ordered lists and lookup dictionaries", `
-A shopping list is ordered: milk before eggs matters, and the first item is special. Your phone contacts work differently: you look someone up **by name** and get their number back. Neither shape replaces the other; programs constantly need both.
+    read("hook", "Many values under one name", `
+A shopping list, a class register and a stack of exam scores have something in common: each is a **group of related values** handled together. A **collection** stores many values under one name so a program can loop over them, count them, or look one up without inventing a variable per item.
 
-Python gives you both shapes. A **list** keeps values in order, addressable by position: \`scores[0]\` is the first score. A **dictionary** maps keys to values, addressable by name: \`record["name"]\` fetches the value stored under the key \`"name"\`. Choosing between them is a design decision you will make in almost every program from now on, so this lesson makes both concrete: indexing, measuring, updating and looking up.
+Python's two everyday collections are the **list** and the **dictionary**. A list keeps items in order and addresses them by position - the first student, the last score. A dictionary addresses values by a **key** you choose - \`student["name"]\` - which is perfect when the thing you know is a name or label rather than a position.
+
+This lesson builds both from the ground up: creating them, reading and changing their contents, adding and removing items, checking what they contain, and deciding which one a problem actually needs.
 `),
-    read("lists", "Lists: order, indexes and len()", `
-A list literal stores values between square brackets, separated by commas. Items are addressed by **index**, starting at 0. Negative indexes count back from the end, so \`-1\` is the last item:
+    read("lists", "Lists: order, indexes and length", `
+A list literal puts values between square brackets, separated by commas. Items are addressed by **index**, and the first item is index 0 - not 1. Think of the index as an offset from the start: the first item is zero steps away.
 
 \`\`\`python
-scores = [70, 82, 65]
-print(scores[0])
-print(scores[-1])
-print(len(scores))
-print(90 in scores)
-print(scores)
+names = ["Asha", "Ravi", "Mia"]
+print(names[0])
+print(names[-1])
+print(len(names))
+print("Ravi" in names)
 \`\`\`
 
 Expected output:
 
-\`\`\`text
-70
-65
-3
-False
-[70, 82, 65]
-\`\`\`
-
-\`len(scores)\` counts the items (indexes run 0 to 2 for three items). \`90 in scores\` tests membership and answers True or False. Printing the list itself shows the whole sequence in brackets. Two traps deserve attention now: index 3 does not exist in a three-item list (indexes stop at \`len - 1\`), and asking for it raises an **IndexError**; and lists keep whatever order you put them in - there is no automatic sorting unless you ask for it.
-`),
-    read("updating-dicts", "Updating lists and reading dictionaries", `
-Lists are mutable: you can grow and edit them in place. \`append()\` adds one item at the end, and item assignment replaces the value at an index. A **slice** \`scores[:2]\` copies out a range of items - here, everything before index 2:
-
-\`\`\`python
-scores = [70, 82, 65]
-scores.append(90)
-scores[1] = 88
-print(scores)
-print(scores[:2])
-\`\`\`
-
-Expected output:
-
-\`\`\`text
-[70, 88, 65, 90]
-[70, 88]
-\`\`\`
-
-Read the last line carefully: after the update the list is \`[70, 88, 65, 90]\`, and the slice \`scores[:2]\` copies everything before index 2, namely \`[70, 88]\`. Predicting slices exactly, item by item, is a skill this module keeps testing.
-
-A dictionary maps keys to values with braces and colons. Lookup uses the key, not a position:
-
-\`\`\`python
-record = {"name": "Asha", "score": 82}
-print(record["name"])
-print(record.get("course", "Not set"))
-\`\`\`
-
-Expected output:
-
-\`\`\`text
+\`\`\`output
 Asha
-Not set
+Mia
+3
+True
 \`\`\`
 
-Direct indexing \`record["course"]\` would raise a **KeyError** because that key does not exist. \`record.get("course", "Not set")\` returns the default instead, which is the safe way to read values that may be absent. Keys are usually strings (names, labels) or numbers; the same key stored twice keeps only the latest value.
+Index 0 is Asha, index 1 is Ravi and index 2 is Mia. Negative indexes count from the end: -1 is the last item, -2 the one before it. \`len(names)\` is 3, so the valid indexes are 0, 1 and 2 - asking for \`names[3]\` raises an **IndexError** because there is no fourth item. \`in\` tests whether a value appears anywhere in the list.
+
+Lists can be changed after creation. Item assignment replaces one position, \`append()\` adds at the end, and \`remove()\` deletes the first matching value:
+
+\`\`\`python
+scores = [70, 82, 65]
+scores[1] = 88
+scores.append(90)
+scores.remove(70)
+print(scores)
+print(len(scores))
+\`\`\`
+
+Expected output:
+
+\`\`\`output
+[88, 65, 90]
+3
+\`\`\`
+
+After the update the list is [70, 88, 65]; append makes it [70, 88, 65, 90]; remove(70) deletes the first 70, leaving [88, 65, 90]. Notice that \`append\` and \`remove\` change the list **in place** and return None - writing \`scores = scores.append(90)\` would replace your list with None. \`remove\` also raises a ValueError if the value is absent, so check with \`in\` first when unsure.
 `),
-    choice("check-negative", "Knowledge check: counting from the end", {
-      prompt: "scores = [70, 82, 65, 90]. Which expressions give the last and first items correctly?",
+    read("dicts", "Dictionaries: values under named keys", `
+A dictionary stores **key-value pairs** in braces. Instead of a position, each value is reached through a key you choose - usually a string that names the value.
+
+\`\`\`python
+student = {"name": "Asha", "course": "Python", "score": 82}
+print(student["name"])
+student["score"] = 90
+student["city"] = "Pune"
+del student["course"]
+print(student)
+print("score" in student)
+print("course" in student)
+\`\`\`
+
+Expected output:
+
+\`\`\`output
+Asha
+{'name': 'Asha', 'score': 90, 'city': 'Pune'}
+True
+False
+\`\`\`
+
+Reading uses the key in square brackets. Assigning to an existing key **updates** it (score became 90); assigning to a new key **adds** it (city). \`del\` removes an entry by key. Keys are unique - storing \`"score"\` twice keeps only the latest value - while different keys may hold equal values.
+
+Asking for a key that does not exist raises a **KeyError**: \`student["email"]\` fails after the deletion above if no email key exists. \`in\` checks the **keys**, not the values: \`"score" in student\` is True, while \`90 in student\` is False even though 90 is a value. When a key may be missing, \`student.get("email", "Not set")\` returns a default instead of raising.
+`),
+    read("choosing", "Choosing between them, and the two missing-item errors", `
+Both collections hold many values, but they answer different questions:
+
+- Use a **list** when order matters, duplicates are allowed, or you process every item in turn: a shopping list, a class register, exam scores in the order taken.
+- Use a **dictionary** when each item has a unique label and you want to look it up directly: a student profile, a price by product name, a course by course code.
+
+A shopping list is naturally a list (\`["milk", "eggs", "bread"]\`), while the prices you pay are naturally a dictionary (\`{"milk": 45, "eggs": 30}\`) because each product name identifies one price.
+
+The two collections also fail differently when the item is missing, and the error names tell you exactly what to fix:
+
+\`\`\`python
+scores = [70, 82]
+print(scores[2])
+\`\`\`
+
+\`\`\`error
+IndexError: list index out of range
+\`\`\`
+
+\`\`\`python
+record = {"score": 82}
+print(record["name"])
+\`\`\`\`
+
+\`\`\`error
+KeyError: 'name'
+\`\`\`
+
+An **IndexError** means the position is outside 0..len-1: check the list's length first. A **KeyError** means the key was never stored: check with \`in\` or use \`get\` with a default. In both cases the fix is to know what the collection actually contains before asking for something.
+`),
+    choice("check-index", "Knowledge check: reading positions", {
+      prompt: "scores = [72, 85, 90]. What do scores[1] and scores[-1] give?",
       options: [
-        { value: "neg1first0", label: "scores[-1] is 90 and scores[0] is 70", feedback: "Correct. Index -1 counts back from the end to the last item (90), and index 0 is always the first item (70)." },
-        { value: "neg1err", label: "scores[-1] raises an error; indexes start at 1", feedback: "Indexes start at 0, and -1 is defined as the last item. Both expressions in the correct option work as described." },
-        { value: "lenfirst", label: "scores[len(scores)] is the last item", feedback: "len(scores) is 4, and index 4 does not exist in a four-item list (valid indexes are 0 to 3). That raises an IndexError." },
-        { value: "firstminus", label: "scores[1] is the first item", feedback: "Index 1 is the second item (82). The first item is always index 0 in Python lists." }
+        { value: "85and90", label: "85 and 90", feedback: "Correct. Index 1 is the second item (85), and -1 is the last item (90)." },
+        { value: "72and90", label: "72 and 90", feedback: "72 is index 0. Index 1 is the second item, 85." },
+        { value: "85and72", label: "85 and 72", feedback: "-1 counts from the end, so it is the last item 90, not 72." },
+        { value: "error", label: "An IndexError for scores[1]", feedback: "A three-item list has indexes 0, 1 and 2, so scores[1] is valid and gives 85." }
       ],
-      correct: "neg1first0",
-      explanation: "Index 0 is the first item and index -1 is the last. For [70, 82, 65, 90] those values are 70 and 90."
+      correct: "85and90",
+      explanation: "Positive indexes count from 0 at the start; -1 is the last item. For [72, 85, 90] those are 85 and 90."
     }),
-    choice("predict-update", "Predict: append then slice", {
-      prompt: "What does this program print? scores = [70, 82]; scores.append(65); print(scores); print(scores[:2]).",
+    choice("predict-dict", "Predict: update, add and membership", {
+      prompt: "record = {\"name\": \"Asha\", \"score\": 82}\nrecord[\"score\"] = 90\nrecord[\"city\"] = \"Pune\"\nprint(record[\"score\"])\nprint(\"city\" in record)\n\nWhat prints?",
       options: [
-        { value: "full2", label: "[70, 82, 65] then [70, 82]", feedback: "Correct. append adds 65 at the end, and the slice [:2] copies the items before index 2: 70 and 82." },
-        { value: "full3", label: "[70, 82, 65] then [70, 82, 65]", feedback: "The slice [:2] stops before index 2, so it contains only two items. The third item (65) is in the full list only." },
-        { value: "sorted", label: "[65, 70, 82] then [65, 70]", feedback: "Lists keep insertion order. append puts 65 at the end; nothing sorts the list unless you ask for sorting." },
-        { value: "firstonly", label: "[70, 82, 65] then [70]", feedback: "[:2] means everything before index 2, which is two items (indexes 0 and 1), not one. [70] would be [:1]." }
+        { value: "90true", label: "90 then True", feedback: "Correct. score is updated to 90, city is added, and in checks the keys - city now exists." },
+        { value: "82true", label: "82 then True", feedback: "The assignment to the existing key score replaces 82 with 90 before the print." },
+        { value: "90false", label: "90 then False", feedback: "city was added by assignment, so it is a key and in reports True." },
+        { value: "error", label: "A KeyError for city", feedback: "Assigning to a missing key adds it. city exists by the time in checks it." }
       ],
-      correct: "full2",
-      explanation: "After append the list is [70, 82, 65]. The slice [:2] takes indexes 0 and 1, printing [70, 82]."
+      correct: "90true",
+      explanation: "Assignment updates existing keys and creates new ones. in checks keys, so city is found after being added."
     }),
-    code("guided-list", "Guided coding: grow the scores list", {
-      prompt: "scores starts as [70, 82, 65]. Append 90, then print the new length and the last score using a negative index.",
-      instructions: [
-        "Keep the starter list and add scores.append(90).",
-        "Print len(scores) on the first output line.",
-        "Print scores[-1] on the second output line."
-      ],
-      starterCode: "scores = [70, 82, 65]\n",
-      expectedOutput: "4\n90",
-      expectedBehaviour: "Two lines appear: 4 then 90.",
-      check: {
-        exactOutput: "4\n90",
-        sourceRequires: [
-          { pattern: /\bappend\s*\(/, message: "Use scores.append(90) to grow the list by one item." },
-          { pattern: /\[\s*-1\s*\]/, message: "Use the negative index -1 to reach the last item." }
-        ],
-        failure: "The console should show 4 then 90. Append 90 first, then print the length and the last item."
+    text("m3-explain-collections", "Explain: when a dictionary beats a list", {
+      prompt: "In two or three sentences, explain when you would choose a dictionary instead of a list, and what error appears if you read a key that was never stored.",
+      placeholder: "I would use a dictionary when ... A missing key raises ...",
+      minLength: 70,
+      validateAnswer(value) {
+        const mentionsKey = /\bkey/.test(value);
+        const mentionsLookup = /\blook\s*up|\blookup|\bby name|\blabel|\bunique|\bposition|\bindex/.test(value);
+        const mentionsError = /\bkeyerror|\bkey error|\berror/.test(value);
+        if (!mentionsKey || !mentionsLookup || !mentionsError) {
+          return { passed: false, feedback: "Cover three ideas: dictionaries are reached by key (a label), that key enables direct lookup, and a missing key raises KeyError." };
+        }
+        return true;
       },
-      explanation: "append grows the list to four items ending in 90. len() reports 4 and index -1 reads that final 90.",
+      explanation: "A dictionary is the right choice when each value has a unique key you can look up directly, instead of a position you must count. Reading a key that was never stored raises KeyError, which in or get() can prevent.",
+      wrongFeedback: "Say what the key is for, why lookup by key is better than counting positions here, and name the error for a missing key.",
       hints: [
-        "scores.append(90) adds the new score at the end of the list.",
-        "len(scores) counts items after the append, so it should be 4.",
-        "scores[-1] reads the last item without hard-coding its position."
+        "Think about the student profile: do you know the position of the score, or just its label?",
+        "A dictionary answers record[\"score\"] directly; a list needs you to remember where the score sits.",
+        "The error for a missing dictionary key has a specific name - mention it, and how in or get() avoids it."
       ],
       solution: {
-        code: "scores = [70, 82, 65]\nscores.append(90)\nprint(len(scores))\nprint(scores[-1])",
-        explanation: "After appending, the list has four items. Its length is 4 and its last item, at index -1, is 90."
+        answer: "I would use a dictionary when each item has a unique key I can look up directly, such as a student's name for their course, instead of remembering a position in a list. Reading a key that was never stored raises KeyError, so I check with in or use get() with a default.",
+        explanation: "Keys make lookup direct and self-describing; KeyError is the failure mode for a missing key."
       }
     }),
-    debug("debug-index", "Debug: asking for an index that does not exist", {
-      prompt: "The program must print the last score, 65, but Python raises an IndexError. Repair the index without changing the list.",
+    code("guided-list", "Guided coding: edit the shopping list", {
+      prompt: "shopping starts as [\"milk\", \"eggs\"]. Append \"bread\", replace \"milk\" at index 0 with \"curd\", remove \"eggs\", then print the list and its length.",
       instructions: [
-        "List the valid indexes for a three-item list before changing anything.",
-        "The wanted item is the final one, which also has a negative-index spelling.",
-        "Fix the subscript so it addresses an existing item."
+        "Keep the starter list and append \"bread\" to it.",
+        "Replace the first item with \"curd\" by assigning to index 0.",
+        "Remove \"eggs\", then print the list and len(shopping)."
       ],
-      starterCode: "scores = [70, 82, 65]\nprint(scores[3])\n",
-      expectedOutput: "65",
-      expectedBehaviour: "The console shows 65 with no IndexError.",
+      starterCode: "shopping = [\"milk\", \"eggs\"]\n",
+      expectedOutput: "['curd', 'bread']\n2",
+      expectedBehaviour: "The console shows ['curd', 'bread'] then 2.",
       check: {
-        exactOutput: "65",
+        exactOutput: "['curd', 'bread']\n2",
         sourceRequires: [
-          { pattern: /\bscores\s*\[\s*-1\s*\]/, message: "Use scores[-1] to read the last item of the list." }
+          { pattern: /\bappend\s*\(/, message: "Use shopping.append(\"bread\") to add the new item." },
+          { pattern: /\[\s*0\s*\]\s*=/, message: "Replace the first item by assigning to index 0." },
+          { pattern: /\bremove\s*\(/, message: "Remove \"eggs\" with shopping.remove(\"eggs\")." }
         ],
-        failure: "The console should show 65. Index 3 does not exist in a three-item list; use the last item's index."
+        failure: "The console should show ['curd', 'bread'] then 2. Append bread, assign curd to index 0, remove eggs, and print both lines."
       },
-      explanation: "Valid indexes for three items are 0, 1 and 2 (or -3, -2, -1). Index 3 is out of range; -1 addresses the final item, 65.",
+      explanation: "After append the list is [milk, eggs, bread]; index 0 becomes curd; removing eggs leaves [curd, bread] with length 2.",
       hints: [
-        "Three items occupy indexes 0, 1 and 2 - there is no index 3.",
-        "The last item can be reached with index 2 or with -1.",
-        "Use scores[-1] so the code keeps working if the list grows."
+        "append adds one item at the end: shopping.append(\"bread\").",
+        "Assign by position: shopping[0] = \"curd\" replaces milk.",
+        "remove deletes by value: shopping.remove(\"eggs\"). Then print the list and len(shopping)."
       ],
       solution: {
-        code: "scores = [70, 82, 65]\nprint(scores[-1])",
-        explanation: "Index -1 is the last item, 65. The program prints it without raising an IndexError."
+        code: "shopping = [\"milk\", \"eggs\"]\nshopping.append(\"bread\")\nshopping[0] = \"curd\"\nshopping.remove(\"eggs\")\nprint(shopping)\nprint(len(shopping))",
+        explanation: "The list shrinks to two items in the final order [curd, bread], so its length prints as 2."
       }
     }),
-    code("independent-slice", "Independent practice: the first two languages", {
-      prompt: "languages is [\"Python\", \"Java\", \"C\"]. Print only the first two items as a list, using a slice.",
+    debug("debug-key", "Debug: the profile key does not exist", {
+      prompt: "The program should print Asha's score, 82, but it fails with KeyError: 'marks'. The dictionary is correct - the way the value is read is not. Fix the lookup.",
       instructions: [
-        "Declare the three-item languages list from the prompt.",
-        "Print languages[:2] so indexes 0 and 1 appear as a list.",
-        "Check that the output keeps the bracket and quote formatting Python uses for lists."
+        "Read the dictionary literal and list its keys.",
+        "Compare the key used in the print with those keys.",
+        "Use the real key (or get with a default) and rerun.",
+        "Note why KeyError names the missing key in its message."
       ],
-      starterCode: "# Declare the languages list, then print its first two items\n",
-      expectedOutput: "['Python', 'Java']",
-      expectedBehaviour: "The console shows ['Python', 'Java'] on one line.",
+      starterCode: "student = {\"name\": \"Asha\", \"score\": 82}\nprint(student[\"marks\"])\n",
+      expectedOutput: "82",
+      expectedBehaviour: "The console shows 82 with no KeyError.",
       check: {
-        exactOutput: "['Python', 'Java']",
+        exactOutput: "82",
         sourceRequires: [
-          { pattern: /\[:2\]/, message: "Use the slice [:2] to copy the first two items." }
+          { pattern: /\[\s*\"score\"\s*\]|get\(\s*\"score\"/, message: "Read the value with the existing key \"score\", or with get(\"score\")." }
         ],
-        failure: "The console should show ['Python', 'Java']. Print the slice of the list, not two separate items."
+        failure: "The console should show 82. The dictionary has a score key, not a marks key; use the key that exists."
       },
-      explanation: "The slice [:2] copies indexes 0 and 1 into a new list, which prints with brackets and quoted strings.",
+      explanation: "The literal stores name and score. Asking for marks raises KeyError because no such key exists; student[\"score\"] returns 82.",
       hints: [
-        "A slice starts after the colon syntax: name[:2] means up to index 2, excluded.",
-        "Printing the slice shows list formatting, unlike printing items one by one.",
-        "The expected line keeps the square brackets and single quotes."
+        "Print the dictionary first if you like: keys appear before their colons.",
+        "KeyError: 'marks' means exactly that key was not found.",
+        "Change [\"marks\"] to [\"score\"] - or use student.get(\"score\", 0) if a default is wanted."
       ],
       solution: {
-        code: "languages = [\"Python\", \"Java\", \"C\"]\nprint(languages[:2])",
-        explanation: "languages[:2] is the two-item list ['Python', 'Java'], printed with standard list formatting."
+        code: "student = {\"name\": \"Asha\", \"score\": 82}\nprint(student[\"score\"])",
+        explanation: "Using the existing key score returns 82, so the program prints the intended value."
       }
     }),
-    summary("recap", "Common mistakes and lesson summary", "Review the mistakes below before the final check. Off-by-one indexes and missing dictionary keys cause most collection errors, so double-check lengths before indexing."),
+    code("independent-list", "Independent practice: edit the course list", {
+      prompt: "courses starts as [\"Python\", \"Java\"]. Append \"SQL\", replace \"Java\" at index 1 with \"C\", remove \"Python\", then print the list.",
+      instructions: [
+        "Keep the starter list and append \"SQL\".",
+        "Assign \"C\" to index 1 to replace Java.",
+        "Remove \"Python\" and print the final list."
+      ],
+      starterCode: "courses = [\"Python\", \"Java\"]\n",
+      expectedOutput: "['C', 'SQL']",
+      expectedBehaviour: "The console shows ['C', 'SQL'].",
+      check: {
+        exactOutput: "['C', 'SQL']",
+        sourceRequires: [
+          { pattern: /\bappend\s*\(/, message: "Append SQL to the list." },
+          { pattern: /\[\s*1\s*\]\s*=/, message: "Replace the second item by assigning to index 1." },
+          { pattern: /\bremove\s*\(/, message: "Remove Python with courses.remove(\"Python\")." }
+        ],
+        failure: "The console should show ['C', 'SQL']. Append SQL, assign C to index 1, remove Python, then print the list."
+      },
+      explanation: "append makes [Python, Java, SQL]; index 1 becomes C; removing Python leaves [C, SQL].",
+      hints: [
+        "Index 1 is the second item, currently Java.",
+        "After the assignment the list is [Python, C, SQL].",
+        "remove(\"Python\") leaves exactly two items - print the list itself, not its items."
+      ],
+      solution: {
+        code: "courses = [\"Python\", \"Java\"]\ncourses.append(\"SQL\")\ncourses[1] = \"C\"\ncourses.remove(\"Python\")\nprint(courses)",
+        explanation: "The operations leave [C, SQL] in that order, printed with list formatting."
+      }
+    }),
+    code("student-dict", "Independent practice: build a student profile", {
+      prompt: "Create profile with name \"Ravi\", course \"Python\" and score 70. Update score to 85, add city \"Delhi\", delete course, then print the dictionary and whether \"city\" is in it.",
+      instructions: [
+        "Write one dictionary literal with the three starter keys.",
+        "Update score and add city by assigning to those keys.",
+        "Delete course with del, then print profile and \"city\" in profile."
+      ],
+      starterCode: "# Create the profile dictionary, update it, then print it\n",
+      expectedOutput: "{'name': 'Ravi', 'score': 85, 'city': 'Delhi'}\nTrue",
+      expectedBehaviour: "The console shows the updated dictionary then True.",
+      check: {
+        exactOutput: "{'name': 'Ravi', 'score': 85, 'city': 'Delhi'}\nTrue",
+        sourceRequires: [
+          { pattern: /\{\s*"name"\s*:\s*"Ravi"[\s\S]*"course"\s*:\s*"Python"[\s\S]*"score"\s*:\s*70\s*\}/, message: "Start from the literal with name, course and score." },
+          { pattern: /\[\s*"score"\s*\]\s*=/, message: "Update the score entry by assigning to its key." },
+          { pattern: /\[\s*"city"\s*\]\s*=/, message: "Add the city entry by assigning to the new key." },
+          { pattern: /\bdel\s+profile\s*\[\s*"course"\s*\]/, message: "Delete the course entry with del profile[\"course\"]." },
+          { pattern: /"city"\s+in\s+profile/, message: "Print the membership test \"city\" in profile." }
+        ],
+        failure: "The console should show the updated dictionary then True. Check each key operation and print the dictionary itself."
+      },
+      explanation: "Updating score and adding city change the values; deleting course removes the pair. in checks keys, and city is now one, so it prints True.",
+      hints: [
+        "The literal is {\"name\": \"Ravi\", \"course\": \"Python\", \"score\": 70}.",
+        "profile[\"score\"] = 85 updates; profile[\"city\"] = \"Delhi\" adds.",
+        "del profile[\"course\"] removes the pair. The printed order follows insertion: name, score, city."
+      ],
+      solution: {
+        code: "profile = {\"name\": \"Ravi\", \"course\": \"Python\", \"score\": 70}\nprofile[\"score\"] = 85\nprofile[\"city\"] = \"Delhi\"\ndel profile[\"course\"]\nprint(profile)\nprint(\"city\" in profile)",
+        explanation: "Two assignments update and add, one del removes, and in confirms the city key exists."
+      }
+    }),
+    summary("recap", "Common mistakes and lesson summary", "Review the mistakes below before the final check. Off-by-one indexes and missing dictionary keys cause most collection errors, so check what the collection actually contains before reading from it."),
     choice("review", "Lesson review", {
       prompt: "You need to look up a student's course by student name, and names are unique. Which structure fits best?",
       options: [
@@ -204,16 +307,18 @@ Direct indexing \`record["course"]\` would raise a **KeyError** because that key
     })
   ],
   commonMistakes: [
-    { mistake: "Indexing with len(list) instead of len(list) - 1 for the last item.", fix: "Valid indexes run 0 to len - 1. Use -1 for the last item so the code survives list changes." },
-    { mistake: "Expecting the slice stop to be included.", fix: "Slice stops are excluded, like range stops: scores[:2] gives indexes 0 and 1 only." },
-    { mistake: "Reading a missing dictionary key with [] and crashing with KeyError.", fix: "Use get(key, default) when a key may be absent; reserve [] for keys you have guaranteed." },
-    { mistake: "Confusing dict keys with list positions.", fix: "Lists are addressed by integer position; dictionaries by their keys. record[0] and record[\"name\"] mean entirely different things." }
+    { mistake: "Using len(list) as the last index.", fix: "Valid indexes run 0 to len - 1. Use -1 for the last item so the code survives list changes." },
+    { mistake: "Reading a missing dictionary key with [] and crashing with KeyError.", fix: "Use get(key, default) or check with in first; reserve [] for keys you have guaranteed." },
+    { mistake: "Expecting in to test dictionary values.", fix: "in checks keys for a dictionary: \"score\" in student is True, 82 in student is False." },
+    { mistake: "Writing scores = scores.append(90).", fix: "append changes the list in place and returns None; call it on its own line." },
+    { mistake: "Calling remove() for a value that is not in the list.", fix: "remove raises ValueError when nothing matches; test with in first if the value may be absent." }
   ],
   summary: [
-    "Lists keep order and are addressed by index, starting at 0; -1 is the last item.",
-    "len() counts items, in tests membership, and slices copy ranges with an excluded stop.",
-    "append() grows a list and item assignment replaces the value at an index.",
-    "Dictionaries map keys to values; [] raises KeyError for missing keys while get() can supply a default.",
-    "Choose lists for ordered positions and dictionaries for lookup by key."
+    "A collection stores many related values under one name, so programs can loop, count and look things up.",
+    "Lists keep order and are addressed by index from 0; -1 is the last item and len() counts items.",
+    "Lists are mutable: item assignment replaces, append adds at the end, and remove deletes a matching value in place.",
+    "Dictionaries map unique keys to values; assignment updates existing keys or adds new ones and del removes a pair.",
+    "in tests membership - values for a list, keys for a dictionary - and a missing item raises IndexError for lists but KeyError for dictionaries.",
+    "Choose a list for ordered positions and a dictionary when a unique label is the natural way to find a value."
   ]
 };

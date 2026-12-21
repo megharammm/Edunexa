@@ -69,6 +69,11 @@
   function rebuild() {
     const nav = document.querySelector("nav.course-learning-modules.branched-menu");
     if (!nav) return;
+    // On the Leptos course page this script is still loaded by the page shell,
+    // but it must not prepend SVG/marker nodes until hydration has finished.
+    // Leptos expects the server-rendered children and panics on extra nodes.
+    // Legacy static pages do not carry the gate and keep their old behavior.
+    if (nav.hasAttribute("data-hydration-gate") && window.__edunexaHydrated !== true) return;
     nav.querySelectorAll("details.course-learning-module").forEach(buildLines);
     placeMarker(nav);
   }
@@ -80,6 +85,7 @@
   });
 
   window.addEventListener("edunexa:lesson-swapped", rebuild);
+  window.addEventListener("edunexa:hydrated", rebuild);
 
   document.addEventListener("toggle", (event) => {
     if (event.target.classList && event.target.classList.contains("course-learning-module")) {

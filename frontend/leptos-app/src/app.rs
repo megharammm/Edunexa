@@ -5,6 +5,16 @@ use leptos_router::{
     ParamSegment, StaticSegment, WildcardSegment,
 };
 
+#[allow(dead_code)]
+mod competition_achievements;
+mod guided_slides;
+mod learn_v2;
+#[allow(dead_code)]
+mod reward_policy;
+
+use guided_slides::GuidedLessonView;
+pub use learn_v2::{authored_code_activity, AuthoredCodeSpec, AuthoredOutputRule};
+
 pub fn shell(options: LeptosOptions) -> impl IntoView {
     view! {
         <!DOCTYPE html>
@@ -12,6 +22,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
+                <script inner_html=crate::runtime_config::hydrate_config_script()></script>
                 <HydrationScripts options=options.clone() />
                 <MetaTags />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-overview.css" />
@@ -23,6 +34,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="preload" r#as="style" href="/assets/raycast/page-admin.css" />
                 <script src="/assets/python-practice-ajax.js" defer=true></script>
                 <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
+                <script src="/assets/search-pending.js"></script>
+                <script src="/assets/glass-island.js?v=2" defer=true></script>
             </head>
             <body class="dash home">
                 <App />
@@ -39,6 +52,10 @@ pub fn App() -> impl IntoView {
             <Routes fallback=|| view! { <NotFoundPage /> }>
                 <Route path=StaticSegment("") view=LandingPage />
                 <Route path=StaticSegment("competitions") view=CompetitionsPage />
+                <Route
+                    path=(StaticSegment("competitions"), ParamSegment("id"))
+                    view=CompetitionDetailPage
+                />
                 <Route
                     path=(StaticSegment("competitions"), ParamSegment("id"), StaticSegment("exam"))
                     view=ExamPage
@@ -63,6 +80,10 @@ pub fn App() -> impl IntoView {
                     path=(StaticSegment("admin"), StaticSegment("courses"))
                     view=AdminCoursesPage
                 />
+                <Route
+                    path=(StaticSegment("admin"), StaticSegment("competitions"))
+                    view=AdminCompetitionsPage
+                />
                 <Route path=StaticSegment("dashboard") view=DashboardPage />
                 <Route path=StaticSegment("courses") view=CoursesPage />
                 <Route
@@ -76,8 +97,13 @@ pub fn App() -> impl IntoView {
 }
 
 // ---- SSR session + catalogue data (Rust) ----
-const SUPABASE_URL: &str = "https://yloagrmcpgpaxeohinzh.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY: &str = "sb_publishable_si6qPzCE5_q8wZ-W1EaxsA_S9lhBCJX";
+fn supabase_url() -> &'static str {
+    crate::runtime_config::supabase_url()
+}
+
+fn supabase_publishable_key() -> &'static str {
+    crate::runtime_config::supabase_publishable_key()
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct SessionUser {
@@ -87,7 +113,6 @@ pub struct SessionUser {
     name: String,
 }
 
-#[cfg(feature = "ssr")]
 fn percent_decode_str(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -107,7 +132,6 @@ fn percent_decode_str(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-#[cfg(feature = "ssr")]
 fn session_json_from_cookie(header: &str) -> Option<(String, String)> {
     let mut single: Option<(String, String)> = None;
     let mut chunks: Vec<(usize, String)> = Vec::new();
@@ -182,6 +206,46 @@ fn ssr_session_user() -> Option<SessionUser> {
     None
 }
 
+/// The authenticated student id on the hydrated client. SSR reads it from the
+/// request context; in the browser we read the same Supabase session cookie and
+/// take the JWT subject. Never fall back to an empty namespace: that is what
+/// leaked one student's drafts into another student's session.
+#[cfg(feature = "hydrate")]
+fn hydrate_student_id() -> Option<String> {
+    use wasm_bindgen::JsCast;
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let html_doc: web_sys::HtmlDocument = document.unchecked_into();
+    let cookie = html_doc.cookie().ok()?;
+    let (_name, raw) = session_json_from_cookie(&cookie)?;
+    let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let token = session.get("access_token")?.as_str()?;
+    let mut payload = token.split('.').nth(1)?.replace('-', "+").replace('_', "/");
+    while payload.len() % 4 != 0 {
+        payload.push('=');
+    }
+    let payload_text = window.atob(&payload).ok()?;
+    let claims: serde_json::Value = serde_json::from_str(&payload_text).ok()?;
+    let sub = claims.get("sub")?.as_str()?.trim();
+    if sub.is_empty() {
+        None
+    } else {
+        Some(sub.to_string())
+    }
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn hydrate_student_id() -> Option<String> {
+    None
+}
+
+fn current_student_id() -> Option<String> {
+    ssr_session_user()
+        .map(|user| user.sub)
+        .or_else(hydrate_student_id)
+        .filter(|id| !id.trim().is_empty())
+}
+
 fn initials_of(name: &str) -> String {
     let initials: String = name
         .split_whitespace()
@@ -195,6 +259,83 @@ fn initials_of(name: &str) -> String {
         initials.chars().take(2).collect()
     }
 }
+
+/// The student's chosen profile picture: one Inkfolk Studio preset, a photo
+/// uploaded to Supabase Storage, or neither (initials).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct AvatarChoice {
+    pub avatar_id: Option<String>,
+    pub avatar_image_path: Option<String>,
+}
+
+fn avatar_public_url(path: &str) -> String {
+    format!(
+        "{}/storage/v1/object/public/{}",
+        supabase_url(),
+        path.trim_start_matches('/')
+    )
+}
+
+/// The picture circle: uploaded photo, then Studio preset, then initials.
+fn avatar_view(
+    choice: &AvatarChoice,
+    name: &str,
+    class: &'static str,
+    id: Option<&'static str>,
+) -> AnyView {
+    let id_attr = id.map(|value| value.to_string());
+    if let Some(path) = choice
+        .avatar_image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        let url = avatar_public_url(path);
+        return view! {
+            <span class=class id=id_attr.clone() aria-hidden="true">
+                <img src=url alt="" />
+            </span>
+        }
+        .into_any();
+    }
+    if let Some(preset_id) = choice
+        .avatar_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        if let Some(svg) = crate::inkfolk_studio::studio_svg_for_preset(preset_id) {
+            return view! {
+                <span class=class id=id_attr.clone() aria-hidden="true" inner_html=svg />
+            }
+            .into_any();
+        }
+    }
+    view! {
+        <span class=class id=id_attr aria-hidden="true">{initials_of(name)}</span>
+    }
+    .into_any()
+}
+
+/// Open the profile picture picker (browser only).
+#[cfg(feature = "hydrate")]
+fn open_avatar_picker() {
+    use wasm_bindgen::JsCast;
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let Some(element) = document.get_element_by_id("avatarPickerDialog") else {
+        return;
+    };
+    if let Ok(dialog) = element.dyn_into::<web_sys::HtmlDialogElement>() {
+        if !dialog.open() {
+            let _ = dialog.show_modal();
+        }
+    }
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn open_avatar_picker() {}
 
 fn display_name_of(user: &SessionUser) -> String {
     if !user.name.trim().is_empty() {
@@ -218,6 +359,8 @@ pub struct Course {
     pub programming_language: Option<String>,
     pub level: Option<String>,
     pub price_inr: Option<f64>,
+    #[serde(default)]
+    pub created_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -243,6 +386,8 @@ pub struct CatalogueData {
     pub courses: Vec<Course>,
     pub enrollments: Vec<Enrollment>,
     pub progress: std::collections::HashMap<String, (usize, usize)>,
+    #[serde(default)]
+    pub learner_counts: std::collections::HashMap<String, i64>,
 }
 
 #[cfg(feature = "ssr")]
@@ -257,8 +402,8 @@ where
     T: serde::de::DeserializeOwned,
 {
     http_client()
-        .get(format!("{SUPABASE_URL}{path}"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+        .get(format!("{}{path}", supabase_url()))
+        .header("apikey", supabase_publishable_key())
         .bearer_auth(token)
         .send()
         .await
@@ -347,7 +492,7 @@ async fn load_courses_cached(token: &str) -> Vec<Course> {
     }
     let courses: Vec<Course> = sb_get(
         token,
-        "/rest/v1/courses?select=id,title,slug,description,programming_language,level,price_inr&is_published=eq.true&order=title.asc",
+        "/rest/v1/courses?select=id,title,slug,description,programming_language,level,price_inr,created_at&is_published=eq.true&order=title.asc",
     )
     .await
     .unwrap_or_default();
@@ -357,8 +502,89 @@ async fn load_courses_cached(token: &str) -> Vec<Course> {
     courses
 }
 
+/// The topbar chip: name, degree and the chosen profile picture.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct ChipData {
+    pub full_name: String,
+    pub degree: String,
+    pub avatar: AvatarChoice,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct AnnouncementItem {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub created_at: Option<String>,
+}
+
 #[cfg(feature = "ssr")]
-async fn load_chip(user: &SessionUser) -> Option<(String, String)> {
+async fn load_active_announcements(user: &SessionUser) -> Vec<AnnouncementItem> {
+    let rows: Vec<AnnouncementItem> = sb_post(
+        &user.token,
+        "/rest/v1/rpc/list_active_announcements",
+        serde_json::json!({}),
+    )
+    .await
+    .unwrap_or_default();
+    rows
+}
+
+#[cfg(not(feature = "ssr"))]
+async fn load_active_announcements(_user: &SessionUser) -> Vec<AnnouncementItem> {
+    Vec::new()
+}
+
+/// Formats an RFC 3339 timestamp as IST "DD Mon YYYY, HH:MM" with integer math only, so the
+/// server and hydrate branches render identical text (no chrono/JS in the client bundle).
+fn ist_date_text(value: &str) -> String {
+    if value.len() < 16 || !value.is_ascii() {
+        return "Date not available".to_string();
+    }
+    let number = |range: std::ops::Range<usize>| value[range].parse::<i64>().ok();
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute)) = (
+        number(0..4),
+        number(5..7),
+        number(8..10),
+        number(11..13),
+        number(14..16),
+    ) else {
+        return "Date not available".to_string();
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return "Date not available".to_string();
+    }
+    let mut minutes = hour * 60 + minute + 330;
+    let (mut year, mut month, mut day) = (year, month, day);
+    if minutes >= 24 * 60 {
+        minutes -= 24 * 60;
+        day += 1;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => if leap { 29 } else { 28 },
+    };
+    if day > days_in_month {
+        day = 1;
+        month += 1;
+        if month > 12 {
+            month = 1;
+            year += 1;
+        }
+    }
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!(
+        "{day:02} {} {year}, {:02}:{:02} IST",
+        names[(month - 1) as usize],
+        minutes / 60,
+        minutes % 60
+    )
+}
+
+#[cfg(feature = "ssr")]
+async fn load_chip(user: &SessionUser) -> Option<ChipData> {
     if let Some(cached) = user_cache_get("chip", &user.sub) {
         return Some(cached);
     }
@@ -366,34 +592,55 @@ async fn load_chip(user: &SessionUser) -> Option<(String, String)> {
     struct ProfileRow {
         full_name: Option<String>,
         degree: Option<String>,
+        avatar_id: Option<String>,
+        avatar_image_path: Option<String>,
     }
+    // select=* so a missing avatar column cannot break the name and degree.
     let rows: Vec<ProfileRow> = sb_get(
         &user.token,
-        &format!("/rest/v1/student_profiles?select=full_name,degree&id=eq.{}", user.sub),
+        &format!("/rest/v1/student_profiles?select=*&id=eq.{}", user.sub),
     )
     .await?;
     let row = rows.into_iter().next()?;
-    let out = (
-        row.full_name.unwrap_or_default(),
-        row.degree.unwrap_or_default(),
-    );
+    let out = ChipData {
+        full_name: row.full_name.unwrap_or_default(),
+        degree: row.degree.unwrap_or_default(),
+        avatar: AvatarChoice {
+            avatar_id: row.avatar_id,
+            avatar_image_path: row.avatar_image_path,
+        },
+    };
     user_cache_put("chip", &user.sub, out.clone());
     Some(out)
 }
 #[cfg(not(feature = "ssr"))]
-async fn load_chip(_user: &SessionUser) -> Option<(String, String)> {
+async fn load_chip(_user: &SessionUser) -> Option<ChipData> {
     None
 }
 
 #[cfg(feature = "ssr")]
 async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
+    load_catalogue_with_history_ids(user).await.0
+}
+
+// Cache the exact completed lesson IDs alongside the catalogue, server-side only.
+#[cfg(feature = "ssr")]
+async fn load_catalogue_with_history_ids(
+    user: &SessionUser,
+) -> (CatalogueData, Option<std::collections::HashSet<String>>) {
     if let Some(cached) = user_cache_get("catalogue", &user.sub) {
         return cached;
     }
     #[derive(serde::Deserialize)]
     struct LessonByCourse {
         id: String,
+        sort_order: Option<i64>,
         course_modules: Option<serde_json::Value>,
+    }
+    #[derive(serde::Deserialize)]
+    struct LearnerCountRow {
+        course_id: String,
+        learner_count: i64,
     }
     let enrollments_path = format!(
         "/rest/v1/enrollments?select=id,course_id,status,enrolled_at&student_id=eq.{}&status=in.(active,completed)&order=enrolled_at.desc",
@@ -403,11 +650,17 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
         "/rest/v1/lesson_progress?select=lesson_id&student_id=eq.{}",
         user.sub
     );
-    let (courses, enrollments, my_progress) = tokio::join!(
+    let (courses, enrollments, my_progress, learner_rows) = tokio::join!(
         load_courses_cached(&user.token),
         sb_get::<Vec<Enrollment>>(&user.token, &enrollments_path),
-        sb_get::<Vec<ProgressRow>>(&user.token, &progress_path)
+        sb_get::<Vec<ProgressRow>>(&user.token, &progress_path),
+        sb_get::<Vec<LearnerCountRow>>(
+            &user.token,
+            "/rest/v1/rpc/course_learner_counts",
+        )
     );
+    let mut history_ids = (enrollments.is_some() && my_progress.is_some())
+        .then(std::collections::HashSet::new);
     let enrollments = enrollments.unwrap_or_default();
     let done: std::collections::HashSet<String> = my_progress
         .unwrap_or_default()
@@ -422,34 +675,58 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
             .map(|e| e.course_id.clone())
             .collect::<Vec<_>>()
             .join(",");
-        let lessons: Vec<LessonByCourse> = sb_get(
+        let lessons: Option<Vec<LessonByCourse>> = sb_get(
             &user.token,
             &format!(
-                "/rest/v1/lessons?select=id,course_modules!inner(course_id)&is_published=eq.true&course_modules.course_id=in.({})",
+                "/rest/v1/lessons?select=id,sort_order,course_modules!inner(course_id,sort_order)&is_published=eq.true&course_modules.course_id=in.({})",
                 ids
             ),
         )
-        .await
-        .unwrap_or_default();
+        .await;
+        if lessons.is_none() || enrollments.iter().any(|e| !courses.iter().any(|c| c.id == e.course_id)) {
+            history_ids = None;
+        }
+        let lessons = lessons.unwrap_or_default();
         let mut by_course: std::collections::HashMap<String, Vec<String>> =
             std::collections::HashMap::new();
+        // Project host rows are projects, not lessons: the course page
+        // excludes them from its count, so the dashboard must too, or the
+        // same course shows two different totals. Sort orders identify the
+        // host row through is_python_project_lesson (Module 1 sort order 10).
+        let slug_by_course: std::collections::HashMap<String, Option<String>> = courses
+            .iter()
+            .map(|course| (course.id.clone(), course.slug.clone()))
+            .collect();
         for lesson in lessons {
-            let cid = match &lesson.course_modules {
-                Some(v) => v
-                    .get("course_id")
-                    .and_then(|c| c.as_str())
-                    .map(|s| s.to_string())
-                    .or_else(|| {
+            let module_field = |key: &str| -> Option<serde_json::Value> {
+                match &lesson.course_modules {
+                    Some(v) => v.get(key).cloned().or_else(|| {
                         v.as_array()
                             .and_then(|a| a.first())
-                            .and_then(|o| o.get("course_id"))
-                            .and_then(|c| c.as_str())
-                            .map(|s| s.to_string())
+                            .and_then(|o| o.get(key))
+                            .cloned()
                     }),
-                None => None,
+                    None => None,
+                }
             };
+            let cid = module_field("course_id")
+                .and_then(|c| c.as_str().map(|s| s.to_string()));
+            let module_sort = module_field("sort_order").and_then(|c| c.as_i64());
             if let Some(cid) = cid {
-                by_course.entry(cid).or_default().push(lesson.id);
+                let slug = slug_by_course.get(&cid).cloned().flatten();
+                let is_project_host = is_python_project_lesson(
+                    slug.as_deref(),
+                    module_sort.unwrap_or(-1),
+                    lesson.sort_order.unwrap_or(-1),
+                );
+                if !is_project_host {
+                    if let Some(ids) = &mut history_ids {
+                        if done.contains(&lesson.id) {
+                            ids.insert(lesson.id.clone());
+                        }
+                    }
+                    by_course.entry(cid).or_default().push(lesson.id);
+                }
             }
         }
         for enrollment in &enrollments {
@@ -461,11 +738,18 @@ async fn load_catalogue_data(user: &SessionUser) -> CatalogueData {
             progress.insert(enrollment.course_id.clone(), (completed, ids.len()));
         }
     }
+    let learner_counts: std::collections::HashMap<String, i64> = learner_rows
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.course_id, r.learner_count))
+        .collect();
     let data = CatalogueData {
         courses,
         enrollments,
         progress,
+        learner_counts,
     };
+    let data = (data, history_ids);
     user_cache_put("catalogue", &user.sub, data.clone());
     data
 }
@@ -694,6 +978,26 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
             }
         },
     );
+    let announcements = Resource::new(
+        || (),
+        move |()| async move {
+            match ssr_session_user() {
+                Some(user) => load_active_announcements(&user).await,
+                None => Vec::new(),
+            }
+        },
+    );
+    let notif_label = move || {
+        if announcements
+            .get()
+            .map(|items| !items.is_empty())
+            .unwrap_or(false)
+        {
+            "Notifications, announcements"
+        } else {
+            "Notifications"
+        }
+    };
     let jwt_name_for_chip = jwt_name.clone();
     let jwt_email_for_chip = jwt_email.clone();
     let fb_name = jwt_name_for_chip.clone();
@@ -708,7 +1012,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                         {move || {
                             view! {
                                 <span id="userDegree">
-                                    {chip.get().flatten().map(|c| c.1).unwrap_or_default()}
+                                    {chip.get().flatten().map(|c| c.degree).unwrap_or_default()}
                                 </span>
                             }
                         }}
@@ -719,17 +1023,62 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                 <form class="control global-search" method="get" action=search_action>
                     <input id="globalSearch" name="q" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search" value=search_value />
                 </form>
-                <details class="notif-menu" style="position:relative">
-                    <summary class="icon-btn" id="notificationBtn" aria-label="Notifications">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                            <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-                        </svg>
-                    </summary>
-                    <div class="user-pop" data-glass="panel">
-                        <p class="notif-text">"Notifications are not available yet."</p>
-                    </div>
-                </details>
+                <Suspense fallback=|| view! {
+                    <details class="notif-menu" style="position:relative">
+                        <summary class="icon-btn" id="notificationBtn" aria-label="Notifications">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+                            </svg>
+                        </summary>
+                        <div class="user-pop notif-pop" data-glass="panel">
+                            <p class="notif-text">"Loading announcements…"</p>
+                        </div>
+                    </details>
+                }>
+                    <details class="notif-menu" style="position:relative">
+                        <summary class="icon-btn" id="notificationBtn" aria-label=notif_label>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+                            </svg>
+                            {move || {
+                                announcements
+                                    .get()
+                                    .map(|items| !items.is_empty())
+                                    .unwrap_or(false)
+                                    .then(|| view! { <span class="notif-dot" aria-hidden="true"></span> })
+                            }}
+                        </summary>
+                        <div class="user-pop notif-pop" data-glass="panel">
+                            {move || {
+                                let items = announcements.get().unwrap_or_default();
+                                if items.is_empty() {
+                                    view! { <p class="notif-text">"No announcements"</p> }.into_any()
+                                } else {
+                                    view! {
+                                        <ul class="notif-list" aria-label="Announcements">
+                                            {items.into_iter().map(|item| {
+                                                let date = item
+                                                    .created_at
+                                                    .as_deref()
+                                                    .filter(|value| !value.is_empty())
+                                                    .map(ist_date_text);
+                                                view! {
+                                                    <li class="notif-item">
+                                                        <strong class="notif-title">{item.title}</strong>
+                                                        <p class="notif-body">{item.body}</p>
+                                                        {date.map(|value| view! { <span class="notif-date">{value}</span> })}
+                                                    </li>
+                                                }
+                                            }).collect::<Vec<_>>()}
+                                        </ul>
+                                    }.into_any()
+                                }
+                            }}
+                        </div>
+                    </details>
+                </Suspense>
                 <details class="user-menu">
                     <summary class="user-btn" id="userMenuBtn" aria-label="Account menu" aria-haspopup="true" aria-controls="userMenu">
                         <Suspense fallback=move || view! {
@@ -740,14 +1089,15 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                             </span>
                         }>
                             {move || {
-                                let profile_name = chip
-                                    .get()
-                                    .flatten()
-                                    .map(|c| c.0)
+                                let data = chip.get().flatten();
+                                let profile_name = data
+                                    .as_ref()
+                                    .map(|c| c.full_name.clone())
                                     .filter(|n| !n.is_empty())
                                     .unwrap_or_else(|| jwt_name_for_chip.clone());
+                                let choice = data.as_ref().map(|c| c.avatar.clone()).unwrap_or_default();
                                 view! {
-                                    <span class="avatar" id="userAvatar" aria-hidden="true">{initials_of(&profile_name)}</span>
+                                    {avatar_view(&choice, &profile_name, "avatar", Some("userAvatar"))}
                                     <span class="user-meta">
                                         <b id="userName">{profile_name}</b>
                                         <small id="userEmail">{jwt_email_for_chip.clone()}</small>
@@ -782,8 +1132,1079 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
     }
 }
 
+const IST_OFFSET_SECS: i64 = 19_800;
+
+/// Leap year in the proleptic Gregorian calendar.
+fn day_is_leap(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if day_is_leap(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn month_abbr(month: i64) -> &'static str {
+    match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        12 => "Dec",
+        _ => "",
+    }
+}
+
+/// Days since 1970-01-01 (Howard Hinnant's civil-from-days algorithm).
+fn civil_day_number(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn ymd_from_day_number(day: i64) -> (i64, i64, i64) {
+    let z = day + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Strict YYYY-MM-DD calendar date; surrounding whitespace is trimmed.
+fn parse_ymd(value: &str) -> Option<i64> {
+    let value = value.trim();
+    if !value.is_ascii() || value.len() != 10 {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = &value[range];
+        if part.bytes().all(|b| b.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let year = digits(0..4)?;
+    let month = digits(5..7)?;
+    let day = digits(8..10)?;
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some(civil_day_number(year, month, day))
+}
+
+fn format_iso_day(day: i64) -> String {
+    let (year, month, dom) = ymd_from_day_number(day);
+    format!("{year:04}-{month:02}-{dom:02}")
+}
+
+fn weekday_name(day: i64) -> &'static str {
+    const NAMES: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    NAMES[(day + 4).rem_euclid(7) as usize]
+}
+
+fn month_name(month: i64) -> &'static str {
+    match month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "",
+    }
+}
+
+fn format_day_month(day: i64) -> String {
+    let (_, month, dom) = ymd_from_day_number(day);
+    format!("{dom} {}", month_abbr(month))
+}
+
+fn format_day_month_year(day: i64) -> String {
+    let (year, month, dom) = ymd_from_day_number(day);
+    format!("{dom} {} {year}", month_abbr(month))
+}
+
+fn format_day_range(start: i64, end: i64) -> String {
+    if start == end {
+        return format_day_month_year(start);
+    }
+    let (y1, m1, d1) = ymd_from_day_number(start);
+    let (y2, m2, d2) = ymd_from_day_number(end);
+    if y1 == y2 && m1 == m2 {
+        format!("{d1}\u{2013}{d2} {} {y1}", month_abbr(m1))
+    } else if y1 == y2 {
+        format!(
+            "{d1} {} \u{2013} {d2} {} {y1}",
+            month_abbr(m1),
+            month_abbr(m2)
+        )
+    } else {
+        format!(
+            "{d1} {} {y1} \u{2013} {d2} {} {y2}",
+            month_abbr(m1),
+            month_abbr(m2)
+        )
+    }
+}
+
+/// RFC3339-ish timestamp to UTC epoch seconds; integer math only so SSR and
+/// hydrate agree without chrono (missing zone suffix is UTC).
+fn ist_epoch(value: &str) -> Option<i64> {
+    if !value.is_ascii() || value.len() < 16 {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[13] != b':'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+    {
+        return None;
+    }
+    let two_digits = |part: &str| -> Option<i64> {
+        if part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let year_part = &value[0..4];
+    if !year_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year: i64 = year_part.parse().ok()?;
+    let month = two_digits(&value[5..7])?;
+    let day = two_digits(&value[8..10])?;
+    let hour = two_digits(&value[11..13])?;
+    let minute = two_digits(&value[14..16])?;
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+    {
+        return None;
+    }
+    let mut rest = &value[16..];
+    let mut second = 0;
+    if let Some(after) = rest.strip_prefix(':') {
+        second = two_digits(after.get(0..2)?)?;
+        if second > 59 {
+            return None;
+        }
+        rest = &after[2..];
+    }
+    if let Some(after) = rest.strip_prefix('.') {
+        let digits = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &after[digits..];
+    }
+    let offset_secs = if rest.is_empty() || rest == "Z" || rest == "z" {
+        0
+    } else {
+        let sign = match rest.as_bytes()[0] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        let zone = &rest[1..];
+        let (offset_hour, offset_minute) = if zone.len() == 5 && zone.as_bytes()[2] == b':' {
+            (two_digits(&zone[0..2])?, two_digits(&zone[3..5])?)
+        } else if zone.len() == 4 {
+            (two_digits(&zone[0..2])?, two_digits(&zone[2..4])?)
+        } else {
+            return None;
+        };
+        if offset_hour > 23 || offset_minute > 59 {
+            return None;
+        }
+        sign * (offset_hour * 3600 + offset_minute * 60)
+    };
+    Some(
+        civil_day_number(year, month, day) * 86_400
+            + hour * 3600
+            + minute * 60
+            + second
+            - offset_secs,
+    )
+}
+
+fn ist_day_from_epoch(epoch_secs: i64) -> i64 {
+    (epoch_secs + IST_OFFSET_SECS).div_euclid(86_400)
+}
+
+fn ist_hour_from_epoch(epoch_secs: i64) -> i64 {
+    (epoch_secs + IST_OFFSET_SECS).rem_euclid(86_400) / 3600
+}
+
+fn ist_day_of(value: &str) -> Option<i64> {
+    ist_epoch(value).map(ist_day_from_epoch)
+}
+
+fn ist_datetime_text(value: &str) -> String {
+    let Some(epoch_secs) = ist_epoch(value) else {
+        return "Date not available".to_string();
+    };
+    let local = epoch_secs + IST_OFFSET_SECS;
+    let (year, month, dom) = ymd_from_day_number(local.div_euclid(86_400));
+    let secs = local.rem_euclid(86_400);
+    let hour24 = secs / 3600;
+    let minute = (secs % 3600) / 60;
+    let (hour12, suffix) = match hour24 {
+        0 => (12, "am"),
+        1..=11 => (hour24, "am"),
+        12 => (12, "pm"),
+        _ => (hour24 - 12, "pm"),
+    };
+    format!(
+        "{dom} {} {year}, {hour12}:{minute:02} {suffix} IST",
+        month_abbr(month)
+    )
+}
+
+fn greeting_for_hour(hour: i64) -> &'static str {
+    match hour {
+        0..=11 => "morning",
+        12..=16 => "afternoon",
+        _ => "evening",
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn now_epoch_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(not(feature = "ssr"))]
+fn now_epoch_secs() -> i64 {
+    (js_sys::Date::now() / 1000.0) as i64
+}
+
+fn current_ist_day() -> i64 {
+    ist_day_from_epoch(now_epoch_secs())
+}
+
+const ACTIVITY_RANGE_DEFAULT: &str = "7d";
+const MAX_CUSTOM_RANGE_DAYS: i64 = 366;
+const RANGE_UNBOUNDED_MIN: i64 = i64::MIN / 4;
+const RANGE_UNBOUNDED_MAX: i64 = i64::MAX / 4;
+const RING_CIRCUMFERENCE: f64 = 213.63; // 2πr, r = 34
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DayRange {
+    start: i64,
+    end: i64,
+    preset: &'static str,
+    notice: Option<&'static str>,
+}
+
+impl DayRange {
+    fn len(&self) -> i64 {
+        self.end - self.start + 1
+    }
+}
+
+fn parse_custom_range(from: &str, to: &str) -> Option<(i64, i64)> {
+    let start = parse_ymd(from)?;
+    let end = parse_ymd(to)?;
+    if start <= end && end - start + 1 <= MAX_CUSTOM_RANGE_DAYS {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+fn resolve_activity_range(range: &str, from: &str, to: &str, today: i64) -> DayRange {
+    match range.trim() {
+        "30d" => DayRange {
+            start: today - 29,
+            end: today,
+            preset: "30d",
+            notice: None,
+        },
+        "custom" => match parse_custom_range(from, to) {
+            Some((start, end)) => DayRange {
+                start,
+                end,
+                preset: "custom",
+                notice: None,
+            },
+            None => DayRange {
+                start: today - 6,
+                end: today,
+                preset: "7d",
+                notice: Some("Choose a valid date range (start on or before end, up to 366 days). Showing the last 7 days."),
+            },
+        },
+        _ => DayRange {
+            start: today - 6,
+            end: today,
+            preset: "7d",
+            notice: None,
+        },
+    }
+}
+
+fn resolve_schedule_range(srange: &str, sfrom: &str, sto: &str, today: i64) -> DayRange {
+    let unbounded = DayRange {
+        start: RANGE_UNBOUNDED_MIN,
+        end: RANGE_UNBOUNDED_MAX,
+        preset: "all",
+        notice: None,
+    };
+    match srange.trim() {
+        "7d" => DayRange {
+            start: today,
+            end: today + 6,
+            preset: "7d",
+            notice: None,
+        },
+        "30d" => DayRange {
+            start: today,
+            end: today + 29,
+            preset: "30d",
+            notice: None,
+        },
+        "custom" => match parse_custom_range(sfrom, sto) {
+            Some((start, end)) => DayRange {
+                start,
+                end,
+                preset: "custom",
+                notice: None,
+            },
+            None => DayRange {
+                notice: Some("Choose a valid date range (start on or before end, up to 366 days). Showing all upcoming competitions."),
+                ..unbounded
+            },
+        },
+        _ => unbounded,
+    }
+}
+
+fn previous_period(range: &DayRange) -> DayRange {
+    DayRange {
+        start: range.start - range.len(),
+        end: range.start - 1,
+        preset: "previous",
+        notice: None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ActivityPoint {
+    day: i64,
+    points: f64,
+    attempts: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ActivitySummary {
+    points: Vec<ActivityPoint>,
+    previous: Vec<ActivityPoint>,
+    total_points: f64,
+    total_attempts: usize,
+    previous_points: f64,
+    previous_attempts: usize,
+    active_days: usize,
+    max_points: f64,
+}
+
+fn summarize_activity(attempts: &[AttemptRow], range: &DayRange) -> ActivitySummary {
+    let previous_range = previous_period(range);
+    let mut points: Vec<ActivityPoint> = (range.start..=range.end)
+        .map(|day| ActivityPoint {
+            day,
+            points: 0.0,
+            attempts: 0,
+        })
+        .collect();
+    let mut previous: Vec<ActivityPoint> = (previous_range.start..=previous_range.end)
+        .map(|day| ActivityPoint {
+            day,
+            points: 0.0,
+            attempts: 0,
+        })
+        .collect();
+    let mut total_points = 0.0;
+    let mut total_attempts = 0usize;
+    let mut previous_points = 0.0;
+    let mut previous_attempts = 0usize;
+    for row in attempts {
+        if !row.points_awarded.is_finite() {
+            continue;
+        }
+        let Some(day) = ist_day_of(&row.submitted_at) else {
+            continue;
+        };
+        if day >= range.start && day <= range.end {
+            let bucket = &mut points[(day - range.start) as usize];
+            bucket.points += row.points_awarded;
+            bucket.attempts += 1;
+            total_points += row.points_awarded;
+            total_attempts += 1;
+        } else if day >= previous_range.start && day <= previous_range.end {
+            let bucket = &mut previous[(day - previous_range.start) as usize];
+            bucket.points += row.points_awarded;
+            bucket.attempts += 1;
+            previous_points += row.points_awarded;
+            previous_attempts += 1;
+        }
+    }
+    let active_days = points.iter().filter(|bucket| bucket.attempts > 0).count();
+    let max_points = points
+        .iter()
+        .chain(previous.iter())
+        .map(|bucket| bucket.points)
+        .fold(0.0, f64::max);
+    ActivitySummary {
+        points,
+        previous,
+        total_points,
+        total_attempts,
+        previous_points,
+        previous_attempts,
+        active_days,
+        max_points,
+    }
+}
+
+fn chart_tick_indices(count: usize, max_labels: usize) -> Vec<usize> {
+    if count == 0 || max_labels == 0 {
+        return Vec::new();
+    }
+    if count <= max_labels {
+        return (0..count).collect();
+    }
+    if max_labels == 1 {
+        return vec![count - 1];
+    }
+    let mut ticks = Vec::with_capacity(max_labels);
+    for index in 0..max_labels {
+        let tick = index * (count - 1) / (max_labels - 1);
+        if ticks.last() != Some(&tick) {
+            ticks.push(tick);
+        }
+    }
+    ticks
+}
+
+fn ring_dash_offset(percent: usize) -> f64 {
+    RING_CIRCUMFERENCE * (1.0 - percent.min(100) as f64 / 100.0)
+}
+
+fn enrolled_course_rows(snap: &SnapshotData) -> Vec<(&Course, (usize, usize))> {
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    for enrollment in &snap.catalogue.enrollments {
+        if !seen.insert(enrollment.course_id.as_str()) {
+            continue;
+        }
+        let Some(course) = snap
+            .catalogue
+            .courses
+            .iter()
+            .find(|course| course.id == enrollment.course_id)
+        else {
+            continue;
+        };
+        let progress = snap
+            .catalogue
+            .progress
+            .get(&enrollment.course_id)
+            .copied()
+            .unwrap_or((0, 0));
+        rows.push((course, progress));
+    }
+    rows
+}
+
+fn dashboard_percent((done, total): (usize, usize)) -> usize {
+    progress_percent((done, total)).min(if done < total { 99 } else { 100 })
+}
+
+fn ranked_course_rows(snap: &SnapshotData) -> Vec<(&Course, (usize, usize))> {
+    let mut rows = enrolled_course_rows(snap);
+    rows.sort_by(|a, b| {
+        dashboard_percent(b.1)
+            .cmp(&dashboard_percent(a.1))
+            .then_with(|| (b.1).0.cmp(&(a.1).0))
+    });
+    rows
+}
+
+fn overall_completion(rows: &[(&Course, (usize, usize))]) -> (usize, usize, usize) {
+    let done: usize = rows.iter().map(|(_, progress)| progress.0).sum();
+    let total: usize = rows.iter().map(|(_, progress)| progress.1).sum();
+    (dashboard_percent((done, total)), done, total)
+}
+
+fn in_progress_count(rows: &[(&Course, (usize, usize))]) -> usize {
+    rows.iter()
+        .filter(|(_, (done, total))| *total == 0 || done < total)
+        .count()
+}
+
+fn completed_lessons_count(rows: &[(&Course, (usize, usize))]) -> usize {
+    rows.iter().map(|(_, progress)| progress.0).sum()
+}
+
+fn upcoming_count(competitions: &[CompetitionRow]) -> usize {
+    competitions
+        .iter()
+        .filter(|row| row.status == "upcoming")
+        .count()
+}
+
+fn upcoming_in_range<'a>(
+    competitions: &'a [CompetitionRow],
+    range: &DayRange,
+) -> Vec<&'a CompetitionRow> {
+    let mut rows: Vec<&CompetitionRow> = competitions
+        .iter()
+        .filter(|row| {
+            row.status == "upcoming"
+                && ist_day_of(&row.start_at)
+                    .is_some_and(|day| day >= range.start && day <= range.end)
+        })
+        .collect();
+    rows.sort_by_key(|row| ist_epoch(&row.start_at).unwrap_or(i64::MAX));
+    rows
+}
+
+fn dash_lang_tint(language: Option<&str>) -> &'static str {
+    match language.unwrap_or("").trim().to_lowercase().as_str() {
+        "python" => "media-python-sm",
+        "java" => "media-java-sm",
+        "c" | "c++" | "cpp" => "media-c-sm",
+        _ => "",
+    }
+}
+
+/// Full language name for a dashboard label.
+fn dash_lang_name(language: Option<&str>) -> String {
+    language
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Other")
+        .to_string()
+}
+
+/// Activity chart for the selected range: the current series and its area,
+/// the previous period dashed underneath, axis ticks and a two-item legend.
+fn dash_score(points: f64, attempts: usize) -> String {
+    let points = points.round() as i64;
+    let unit = if points == 1 { "point" } else { "points" };
+    let submissions = if attempts == 1 { "submission" } else { "submissions" };
+    format!("{} {unit} from {attempts} {submissions}", indian_grouped(points))
+}
+
+fn dash_activity_chart(summary: &ActivitySummary, range: &DayRange) -> AnyView {
+    if summary.total_attempts == 0 {
+        return view! {
+            <div class="empty-state dash-chart-empty" id="activityEmpty">
+                {format!(
+                    "No competition submissions between {} and {}.",
+                    format_day_month_year(range.start),
+                    format_day_month_year(range.end)
+                )}
+            </div>
+        }
+        .into_any();
+    }
+    let count = summary.points.len();
+    let max = summary.max_points.max(1.0);
+    let x_at = |index: usize| -> f64 {
+        if count > 1 {
+            10.0 + index as f64 * 620.0 / (count - 1) as f64
+        } else {
+            320.0
+        }
+    };
+    let y_at = |points: f64| -> f64 { 128.0 - (points / max) * 110.0 };
+    let current: Vec<(f64, f64)> = summary
+        .points
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (x_at(index), y_at(point.points)))
+        .collect();
+    let previous: Vec<(f64, f64)> = summary
+        .previous
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (x_at(index), y_at(point.points)))
+        .collect();
+    let join_points = |coords: &[(f64, f64)]| -> String {
+        coords
+            .iter()
+            .map(|(x, y)| format!("{x:.1},{y:.1}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let current_points = join_points(&current);
+    let previous_points = join_points(&previous);
+    let area_points = match (current.first(), current.last()) {
+        (Some((first_x, _)), Some((last_x, _))) => {
+            let mut points = format!("{first_x:.1},128");
+            for (x, y) in &current {
+                points.push_str(&format!(" {x:.1},{y:.1}"));
+            }
+            points.push_str(&format!(" {last_x:.1},128"));
+            points
+        }
+        _ => String::new(),
+    };
+    let dot_radius = if count > 31 { "2.0" } else { "2.6" };
+    let previous_label = if range.len() == 1 {
+        "Previous day".to_string()
+    } else {
+        format!("Previous {} days", range.len())
+    };
+    let chart_label = format!(
+        "Daily competition points from {} to {}. Total {}.",
+        format_day_month_year(range.start),
+        format_day_month_year(range.end),
+        dash_score(summary.total_points, summary.total_attempts)
+    );
+    let ticks = chart_tick_indices(count, 7);
+    view! {
+        <svg
+            class="dash-chart"
+            viewBox="0 0 640 160"
+            preserveAspectRatio="xMidYMid meet"
+            role="img"
+            aria-label=chart_label
+        >
+            <line class="dash-chart-base" x1="10" y1="128" x2="630" y2="128" />
+            <polygon class="dash-chart-area" points=area_points />
+            <polyline class="dash-chart-line-prev" points=previous_points />
+            <polyline class="dash-chart-line" points=current_points />
+            {summary
+                .points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| {
+                    let (x, y) = current[index];
+                    view! {
+                        <circle class="dash-chart-dot" cx=format!("{x:.1}") cy=format!("{y:.1}") r=dot_radius>
+                            <title>{format!(
+                                "{}: {}",
+                                format_day_month_year(point.day),
+                                dash_score(point.points, point.attempts)
+                            )}</title>
+                        </circle>
+                    }
+                })
+                .collect::<Vec<_>>()}
+        </svg>
+        <div class="dash-chart-axis" aria-hidden="true">
+            {ticks
+                .into_iter()
+                .map(|index| {
+                    let day = summary.points[index].day;
+                    let left = x_at(index) / 640.0 * 100.0;
+                    view! {
+                        <span class="dash-chart-tick" style=format!("left: {left:.2}%;")>
+                            {format_day_month(day)}
+                        </span>
+                    }
+                })
+                .collect::<Vec<_>>()}
+        </div>
+        <ul class="dash-chart-legend">
+            <li><span class="dash-legend-line" aria-hidden="true"></span>"Selected range"</li>
+            <li><span class="dash-legend-line-prev" aria-hidden="true"></span>{previous_label}</li>
+        </ul>
+    }
+    .into_any()
+}
+
+/// One SVG completion ring with its percentage and course label.
+fn dash_progress_ring(percent: usize, label: &str) -> AnyView {
+    let clamped = percent.min(100);
+    view! {
+        <div class="dash-ring-item">
+            <div class="dash-ring" role="img" aria-label=format!("{label}: {percent}% complete")>
+                <svg viewBox="0 0 84 84" aria-hidden="true">
+                    <circle class="dash-ring-track" cx="42" cy="42" r="34" />
+                    {(percent > 0).then(|| view! {
+                        <circle
+                            class="dash-ring-fill"
+                            cx="42"
+                            cy="42"
+                            r="34"
+                            stroke-dasharray=format!("{RING_CIRCUMFERENCE:.2}")
+                            stroke-dashoffset=format!("{:.2}", ring_dash_offset(clamped))
+                            transform="rotate(-90 42 42)"
+                        />
+                    })}
+                </svg>
+                <span class="dash-ring-value">{format!("{percent}%")}</span>
+            </div>
+            <span class="dash-ring-label">{label.to_string()}</span>
+        </div>
+    }
+    .into_any()
+}
+
+/// Dashboard body while data loads or when it cannot be shown: the four real
+/// panel frames with one quiet caption each.
+fn dash_placeholder(caption: &'static str, status: bool) -> AnyView {
+    let status_role = status.then_some("status");
+    view! {
+        <div class="dash-grid" id="dashboardGridLoading">
+            <section class="panel dash-card dash-activity">
+                <div class="panel-head dash-card-head"><h2>"Activity"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
+            <section class="panel dash-card dash-progress">
+                <div class="panel-head dash-card-head"><h2>"Progress"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
+            <section class="panel dash-card dash-course">
+                <div class="panel-head dash-card-head"><h2>"Course"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
+            <section class="panel dash-card dash-schedule">
+                <div class="panel-head dash-card-head"><h2>"Schedule"</h2></div>
+                <p class="caption" role=status_role>{caption}</p>
+            </section>
+        </div>
+    }
+    .into_any()
+}
+
+fn quarter_targets(total: usize) -> Vec<usize> {
+    let mut marks: Vec<_> = (1..=4).map(|q| (total * q).div_ceil(4)).collect();
+    marks.dedup();
+    marks
+}
+
+fn next_target(done: usize, total: usize) -> Option<usize> {
+    quarter_targets(total).into_iter().find(|&n| n > done)
+}
+
+fn dash_lessons(n: usize) -> String {
+    format!("{n} lesson{}", if n == 1 { "" } else { "s" })
+}
+
+fn dash_course_link(course: &Course, (done, total): (usize, usize)) -> (&'static str, String) {
+    let slug = course_slug_of(course);
+    if total > 0 && done >= total {
+        ("Review course", format!("/courses/{slug}"))
+    } else {
+        ("Continue Learning", format!("/courses/{slug}?resume=1"))
+    }
+}
+
+fn dash_course_list(courses: &[(&Course, (usize, usize))]) -> AnyView {
+    view! {
+        <ul class="dash-course-list">
+            {courses.iter().take(5).map(|(course, progress)| {
+                let lang = dash_lang_name(course.programming_language.as_deref());
+                let tile: String = lang.chars().take(2).collect::<String>().to_uppercase();
+                let title = course.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled course".to_string());
+                let percent = dashboard_percent(*progress);
+                let (action, href) = dash_course_link(course, *progress);
+                let label = format!("{action}: {title}");
+                view! {
+                    <li class="dash-course-row">
+                        <span class=format!("dash-lang-tile {}", dash_lang_tint(course.programming_language.as_deref())) aria-hidden="true">{tile}</span>
+                        <span class="dash-course-meta">
+                            <a class="dash-course-name" href=href aria-label=label>{title}</a>
+                            <span class="caption">{format!("{} of {}", progress.0, dash_lessons(progress.1))}</span>
+                        </span>
+                        <span class="dash-course-pct">{format!("{percent}%")}</span>
+                    </li>
+                }.into_any()
+            }).collect::<Vec<_>>()}
+        </ul>
+    }.into_any()
+}
+
+fn dash_resume(rows: &[(&Course, (usize, usize))]) -> AnyView {
+    let featured = rows.iter().find(|(_, (done, total))| done < total).or(rows.first());
+    let Some(&(course, (done, total))) = featured else {
+        return view! {
+            <h2 id="dashCourseTitle">"Choose your first course"</h2>
+            <a class="btn btn-solid dash-featured-cta" href="/courses">"Browse courses →"</a>
+        }.into_any();
+    };
+    let title = course.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled course".into());
+    let finished = total > 0 && done >= total;
+    let (action, href) = dash_course_link(course, (done, total));
+    let next = next_target(done, total);
+    let percent = dashboard_percent((done, total));
+    view! {
+        <div class="dash-featured">
+            <span class="dash-kicker">{if finished { "Course complete ✓" } else { "Your course" }}</span>
+            <h2 class="dash-featured-title" id="dashCourseTitle">{title.clone()}</h2>
+            {(total > 0).then(|| view! {
+                <div class="dash-resume-stats">
+                    <span>{format!("{done} of {} completed", dash_lessons(total))}</span>
+                    <strong>{format!("{percent}%")}</strong>
+                </div>
+                <div class="dash-track" role="progressbar" aria-label="Course completion" aria-valuenow=percent>
+                    <span class="dash-track-fill" style=format!("width:{percent}%")></span>
+                    {quarter_targets(total).into_iter().map(|n| view! {
+                        <span class="dash-mark" data-state=if Some(n) == next { "next" } else if n <= done { "done" } else { "upcoming" }
+                            style=format!("left:{}%", n as f64 * 100. / total as f64)></span>
+                    }).collect_view()}
+                </div>
+                {next.map(|n| view! { <p class="dash-target">{format!("Next milestone · {n} of {}", dash_lessons(total))}</p> })}
+            })}
+        </div>
+        <a class="btn btn-solid dash-featured-cta" href=href aria-label=format!("{action}: {title}")>{action}" →"</a>
+    }.into_any()
+}
+
+type RecordedDays = std::collections::BTreeMap<i64, usize>;
+
+fn calendar_start(today: i64) -> i64 {
+    today - (today + 3).rem_euclid(7) - 11 * 7
+}
+
+fn week_total(days: &RecordedDays, end: i64) -> usize {
+    days.range(end - 6..=end).map(|(_, count)| count).sum()
+}
+
+fn recorded_runs(days: &RecordedDays, today: i64) -> (usize, usize) {
+    let (mut run, mut best, mut last) = (0, 0, None);
+    for (&day, &count) in days.range(..=today) {
+        if count == 0 {
+            continue;
+        }
+        run = if last == Some(day - 1) { run + 1 } else { 1 };
+        best = best.max(run);
+        last = Some(day);
+    }
+    (if last.is_some_and(|d| d >= today - 1) { run } else { 0 }, best)
+}
+
+fn dash_history(days: Option<&RecordedDays>, today: i64, done: usize, finished: bool) -> AnyView {
+    let Some(days) = days else {
+        return view! {
+            <section class="panel dash-card dash-goal">{dash_badges(done, finished)}</section>
+            <section class="panel dash-card dash-history-unavailable">
+                <h2>"Learning activity"</h2>
+                <p class="caption">"Lesson history is temporarily unavailable."</p>
+            </section>
+        }.into_any();
+    };
+    let count = |day| days.get(&day).copied().unwrap_or_default();
+    let met = count(today) > 0;
+    let (current, best) = recorded_runs(days, today);
+    let start = calendar_start(today);
+    let recent = week_total(days, today);
+    let prior = week_total(days, today - 7);
+    let active = days.range(start..=today).filter(|(_, n)| **n > 0).count();
+    view! {
+        <section class="panel dash-card dash-goal" aria-labelledby="dashGoalTitle">
+            <h2 id="dashGoalTitle">"Today’s goal"</h2>
+            <p class="dash-goal-status" data-met=met.to_string()>
+                <span class="dash-check" aria-hidden="true">{if met { "✓" } else { "○" }}</span>
+                {if met { "Goal met · Lesson completed" } else { "Complete one lesson" }}
+            </p>
+            <ol class="dash-week" aria-label="Last seven days, IST">
+                {(today - 6..=today).map(|day| {
+                    let saved = count(day) > 0;
+                    view! {
+                        <li data-saved=saved.to_string() aria-current=(day == today).then_some("date")>
+                            <time datetime=format_iso_day(day)>
+                                <span>{&weekday_name(day)[..3]}</span>
+                                <strong>{ymd_from_day_number(day).2}</strong>
+                            </time>
+                            <span class="dash-check" aria-hidden="true">{if saved { "✓" } else { "○" }}</span>
+                            <span class="sr-only">{format!("{} completed lesson{}", count(day), if count(day) == 1 { "" } else { "s" })}</span>
+                        </li>
+                    }
+                }).collect_view()}
+            </ol>
+            <dl class="dash-runs">
+                <div><dt>"Current recorded run"</dt><dd>{current}{if current == 1 { " day" } else { " days" }}</dd></div>
+                <div><dt>"Best recorded run"</dt><dd>{best}{if best == 1 { " day" } else { " days" }}</dd></div>
+            </dl>
+            {dash_badges(done, finished)}
+        </section>
+        <section class="panel dash-card dash-learning" aria-labelledby="dashLearningTitle">
+            <div class="dash-card-head">
+                <h2 id="dashLearningTitle">"Learning activity"</h2>
+                <span class="caption">"12 weeks · IST"</span>
+            </div>
+            <p class="dash-comparison">
+                <strong>{recent}</strong>{if recent == 1 { " completed lesson" } else { " completed lessons" }}" in the last 7 days · "
+                <span>{format!("{prior} in the previous 7")}</span>
+            </p>
+            <p class="caption">{format!("{active} active day{} · {}", if active == 1 { "" } else { "s" }, format_day_range(start, today))}</p>
+            <div class="dash-calendar">
+                <span class="dash-hint" aria-hidden="true">"Select a day for details"</span>
+                <div class="dash-weekdays" aria-hidden="true">
+                    {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].into_iter().map(|s| view! { <span>{s}</span> }).collect_view()}
+                </div>
+                {(start..=today).step_by(7).map(|monday| view! {
+                    <div class="dash-column">
+                        {(monday..=(monday + 6).min(today)).map(|day| {
+                            let n = count(day);
+                            let unit = if n == 1 { "lesson" } else { "lessons" };
+                            let detail = format!("{} · {n} {unit}", format_day_month_year(day));
+                            view! {
+                                <details class="dash-cell" name="lesson-day" data-level=n.min(3)>
+                                    <summary data-detail=detail.clone() aria-label=detail.clone() aria-current=(day == today).then_some("date")></summary>
+                                    <span class="dash-tip">{detail}</span>
+                                </details>
+                            }
+                        }).collect_view()}
+                    </div>
+                }).collect_view()}
+            </div>
+            <div class="dash-legend">
+                {["0", "1", "2", "3+"].into_iter().enumerate().map(|(level, label)| view! {
+                    <span><i data-level=level aria-hidden="true"></i>{label}</span>
+                }).collect_view()}
+                " lessons"
+            </div>
+            <p class="caption dash-history-note">"Activity and runs use each completed lesson’s latest save date. Saving again replaces its earlier date."</p>
+        </section>
+    }.into_any()
+}
+
+fn dash_badges(done: usize, finished: bool) -> AnyView {
+    let badges = [
+        ("First lesson", done >= 1, "M5 3h10l4 4v14H5z M14 3v5h5 M8 14l3 3 5-6"),
+        ("Five lessons", done >= 5, "M4 5v14 M8 5v14 M12 5v14 M16 5v14 M2 17L21 7"),
+        ("First course completed", finished, "M6 3h12v6a6 6 0 0 1-12 0z M6 5H2q0 7 5 7 M18 5h4q0 7-5 7 M12 15v5 M7 21h10"),
+    ];
+    view! {
+        <section class="dash-milestones">
+            <h2>"Achievements"</h2>
+            <ul class="dash-badges">
+                {badges.into_iter().map(|(label, earned, path)| view! {
+                    <li data-earned=earned.to_string()>
+                        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+                            <path d=path></path>
+                        </svg>
+                        <strong>{label}</strong>
+                        <span class="caption">{if earned { "Earned" } else { "Upcoming" }}</span>
+                    </li>
+                }).collect_view()}
+            </ul>
+        </section>
+    }.into_any()
+}
+
+fn own_standing(board: &[LeaderboardRow]) -> Option<(i64, Option<f64>)> {
+    let own = board.iter().find(|row| row.is_you && row.rank > 0)?;
+    // The RPC may append the student after the top ten, leaving intervening scores unknown.
+    let gap = board.iter()
+        .find(|row| row.rank > 0 && row.rank == own.rank - 1)
+        .map(|row| row.total_points - own.total_points)
+        .filter(|gap| gap.is_finite() && *gap > 0.);
+    Some((own.rank, gap))
+}
+
+fn dash_events(schedule_items: &[&CompetitionRow], all: bool) -> AnyView {
+    if schedule_items.is_empty() {
+        let empty_text = if all {
+            "There are no upcoming competitions right now."
+        } else {
+            "No upcoming competitions in this date range."
+        };
+        view! {
+            <div class="empty-state dash-schedule-empty" id="scheduleEmpty">{empty_text}</div>
+        }.into_any()
+    } else {
+        view! {
+            <div class="dash-schedule-grid">
+                {schedule_items.iter().take(3).map(|comp| {
+                    let deadline = comp.registration_deadline.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(|value| format!("Registration closes {}", ist_datetime_text(value)));
+                    let prize = (comp.prize_inr > 0).then(|| format!("{} prize", format_price_inr(comp.prize_inr as f64)));
+                    let fee = if comp.entry_fee_inr > 0 {
+                        format!("{} entry", format_price_inr(comp.entry_fee_inr as f64))
+                    } else {
+                        "Free entry".to_string()
+                    };
+                    view! {
+                        <article class="dash-event">
+                            <div class="dash-event-top">
+                                <span class="status status-done-soft">"Upcoming"</span>
+                                <span class="dash-event-points">{format!("{} pts", indian_grouped(comp.points_available))}</span>
+                            </div>
+                            <h3>{comp.title.clone()}</h3>
+                            <p class="dash-event-when">{format!("Starts {}", ist_datetime_text(&comp.start_at))}</p>
+                            {deadline.map(|text| view! { <p class="caption">{text}</p> })}
+                            <div class="dash-event-tags">
+                                {prize.map(|text| view! { <span class="badge">{text}</span> })}
+                                <span class="badge">{fee}</span>
+                                {comp.is_registered.then(|| view! { <span class="status status-done">"Registered"</span> })}
+                            </div>
+                        </article>
+                    }.into_any()
+                }).collect::<Vec<_>>()}
+            </div>
+        }.into_any()
+    }
+}
+
 #[component]
 fn DashboardPage() -> impl IntoView {
+    let query = leptos_router::hooks::use_query_map();
+    let (raw_range, raw_from, raw_to, raw_srange, raw_sfrom, raw_sto) = query.with(|p| (
+        p.get("range").unwrap_or_default(),
+        p.get("from").unwrap_or_default(),
+        p.get("to").unwrap_or_default(),
+        p.get("srange").unwrap_or_default(),
+        p.get("sfrom").unwrap_or_default(),
+        p.get("sto").unwrap_or_default(),
+    ));
     let data = Resource::new(
         || (),
         move |()| async move {
@@ -808,57 +2229,19 @@ fn DashboardPage() -> impl IntoView {
                 <Topbar title="Dashboard" subtitle="Welcome back " search_action="/search" search_value=String::new() />
                 <main class="content">
                     <Suspense fallback=|| view! {
-                        <p class="overview-greeting" id="greeting"></p>
-                        <section class="stat-grid" aria-label="Your stats">
-                            <article class="stat-card"><span class="stat-label">"Courses in progress"</span><strong class="stat-value" id="coursesInProgress">"—"</strong></article>
-                            <article class="stat-card"><span class="stat-label">"Completed courses"</span><strong class="stat-value" id="coursesCompleted">"—"</strong></article>
-                            <article class="stat-card"><span class="stat-label">"Competitions participated"</span><strong class="stat-value" id="competitionsParticipated">"—"</strong></article>
-                            <article class="stat-card"><span class="stat-label">"Competition points"</span><strong class="stat-value" id="competitionPoints">"—"</strong></article>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Continue learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
-                            <div id="courseProgressList"><p class="caption" role="status">"Loading your courses..."</p></div>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                            <div id="upcomingCompetitionList"><p class="caption" role="status">"Loading competitions..."</p></div>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                            <div id="overviewLeaderboard"><p class="caption" role="status">"Loading leaderboard..."</p></div>
-                        </section>
-                        <section class="panel">
-                            <div class="panel-head"><h2>"Recent competition results"</h2><a class="panel-link" href="/competitions">"View competitions →"</a></div>
-                            <div id="recentCompetitionResults"><p class="caption" role="status">"Loading recent results..."</p></div>
-                        </section>
+                        <div class="dash-overview">
+                            <p class="overview-greeting" id="greeting"></p>
+                            {dash_placeholder("Loading your dashboard...", true)}
+                        </div>
                     }>
                         {move || {
                             data.get().map(|snap_opt| {
                                 match snap_opt {
                                     None => view! {
-                                        <p class="overview-greeting" id="greeting"></p>
-                                        <section class="stat-grid" aria-label="Your stats">
-                                            <article class="stat-card"><span class="stat-label">"Courses in progress"</span><strong class="stat-value" id="coursesInProgress">"—"</strong></article>
-                                            <article class="stat-card"><span class="stat-label">"Completed courses"</span><strong class="stat-value" id="coursesCompleted">"—"</strong></article>
-                                            <article class="stat-card"><span class="stat-label">"Competitions participated"</span><strong class="stat-value" id="competitionsParticipated">"—"</strong></article>
-                                            <article class="stat-card"><span class="stat-label">"Competition points"</span><strong class="stat-value" id="competitionPoints">"—"</strong></article>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Continue learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
-                                            <div id="courseProgressList"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                                            <div id="upcomingCompetitionList"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                                            <div id="overviewLeaderboard"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
-                                        <section class="panel">
-                                            <div class="panel-head"><h2>"Recent competition results"</h2><a class="panel-link" href="/competitions">"View competitions →"</a></div>
-                                            <div id="recentCompetitionResults"><p class="caption">"This information is temporarily unavailable."</p></div>
-                                        </section>
+                                        <div class="dash-overview">
+                                            <p class="overview-greeting" id="greeting"></p>
+                                            {dash_placeholder("This information is temporarily unavailable.", false)}
+                                        </div>
                                     }.into_any(),
                                     Some(snap) => {
                                         let jwt_name = ssr_session_user().map(|u| display_name_of(&u)).unwrap_or_else(|| "Student".to_string());
@@ -868,167 +2251,205 @@ fn DashboardPage() -> impl IntoView {
                                             .and_then(|p| p.full_name.clone())
                                             .filter(|n| !n.is_empty())
                                             .unwrap_or(jwt_name);
-                                        let greeting_text = format!("Good {}, {}", greeting_part(), name);
-                                        let active_courses = snap
-                                            .catalogue
-                                            .enrollments
-                                            .iter()
-                                            .filter(|e| {
-                                                let p = snap.catalogue.progress.get(&e.course_id);
-                                                p.map(|(_, total)| *total == 0 || progress_percent(*p.unwrap()) < 100)
-                                                    .unwrap_or(true)
-                                            })
-                                            .count();
-                                        let complete_courses = snap
-                                            .catalogue
-                                            .enrollments
-                                            .iter()
-                                            .filter(|e| {
-                                                snap.catalogue
-                                                    .progress
-                                                    .get(&e.course_id)
-                                                    .map(|p| p.1 > 0 && progress_percent(*p) == 100)
-                                                    .unwrap_or(false)
-                                            })
-                                            .count();
-                                        let participated = snap.competitions.iter().filter(|c| c.is_registered).count();
-                                        let earned_points: i64 = snap
-                                            .attempts
-                                            .iter()
-                                            .map(|a| a.points_awarded.round() as i64)
-                                            .sum();
-                                        let mut progress_rows: Vec<(&Course, (usize, usize))> = snap
-                                            .catalogue
-                                            .enrollments
-                                            .iter()
-                                            .filter_map(|e| {
-                                                let course = snap.catalogue.courses.iter().find(|c| c.id == e.course_id)?;
-                                                let progress = snap.catalogue.progress.get(&e.course_id).copied()?;
-                                                Some((course, progress))
-                                            })
-                                            .collect();
-                                        progress_rows.sort_by_key(|(_, p)| progress_percent(*p));
-                                        progress_rows.truncate(3);
-                                        let mut upcoming: Vec<&CompetitionRow> = snap
-                                            .competitions
-                                            .iter()
-                                            .filter(|c| c.status == "upcoming")
-                                            .collect();
-                                        upcoming.sort_by_key(|c| epoch_of(&c.start_at));
-                                        upcoming.truncate(3);
-                                        let mut board: Vec<&LeaderboardRow> = snap
-                                            .leaderboard
-                                            .iter()
-                                            .filter(|r| r.rank <= 5 || r.is_you)
-                                            .collect();
-                                        board.sort_by_key(|r| r.rank);
+                                        let now = now_epoch_secs();
+                                        let today = ist_day_from_epoch(now);
+                                        let greeting_text = format!("Good {}, {}", greeting_for_hour(ist_hour_from_epoch(now)), name);
+                                        let activity_range = resolve_activity_range(&raw_range, &raw_from, &raw_to, today);
+                                        let schedule_range = resolve_schedule_range(&raw_srange, &raw_sfrom, &raw_sto, today);
+                                        let activity = summarize_activity(&snap.attempts, &activity_range);
+                                        let courses = ranked_course_rows(&snap);
+                                        let overall = overall_completion(&courses);
+                                        let in_progress = in_progress_count(&courses);
+                                        let lessons_done = completed_lessons_count(&courses);
+                                        let upcoming_total = upcoming_count(&snap.competitions);
+                                        let schedule_items = upcoming_in_range(&snap.competitions, &schedule_range);
+                                        let (year, month, dom) = ymd_from_day_number(today);
+                                        let greeting_date_label = format!("Today, {} {}", weekday_name(today), format_day_month_year(today));
+                                        let previous_days_label = if activity_range.len() == 1 {
+                                            "previous day".to_string()
+                                        } else {
+                                            format!("previous {} days", activity_range.len())
+                                        };
+                                        let activity_side = format!(
+                                            "{} in {} ({}: {}).",
+                                            dash_score(activity.total_points, activity.total_attempts),
+                                            format_day_range(activity_range.start, activity_range.end),
+                                            previous_days_label,
+                                            dash_score(activity.previous_points, activity.previous_attempts),
+                                        );
+                                        let (schedule_seed_start, schedule_seed_end) = match schedule_range.preset {
+                                            "7d" | "30d" => (schedule_range.start, schedule_range.end),
+                                            _ => (today, today + 29),
+                                        };
                                         view! {
-                                            <p class="overview-greeting" id="greeting">{greeting_text}</p>
-                                            <section class="stat-grid" aria-label="Your stats">
-                                                <article class="stat-card"><span class="stat-label">"Courses in progress"</span><strong class="stat-value" id="coursesInProgress">{indian_grouped(active_courses as i64)}</strong></article>
-                                                <article class="stat-card"><span class="stat-label">"Completed courses"</span><strong class="stat-value" id="coursesCompleted">{indian_grouped(complete_courses as i64)}</strong></article>
-                                                <article class="stat-card"><span class="stat-label">"Competitions participated"</span><strong class="stat-value" id="competitionsParticipated">{indian_grouped(participated as i64)}</strong></article>
-                                                <article class="stat-card"><span class="stat-label">"Competition points"</span><strong class="stat-value" id="competitionPoints">{indian_grouped(earned_points)}</strong></article>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Continue learning"</h2><a class="panel-link" href="/courses">"View all courses →"</a></div>
-                                                <div id="courseProgressList">
-                                                    {if progress_rows.is_empty() {
-                                                        view! { <p class="caption">"You have no enrolled courses yet. Explore courses to get started."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {progress_rows.iter().map(|(course, progress)| {
-                                                                let percent = progress_percent(*progress);
-                                                                let title = course.title.clone().unwrap_or_default();
+                                            <div class="dash-overview">
+                                                <div class="dash-greeting">
+                                                    <p class="overview-greeting" id="greeting">{greeting_text}</p>
+                                                    <div class="dash-date-chip" role="group" aria-label=greeting_date_label>
+                                                        <span class="dash-date-day">{format!("{:02}", dom)}</span>
+                                                        <span class="dash-date-meta">
+                                                            <span class="dash-date-weekday">{weekday_name(today)}</span>
+                                                            <span class="dash-date-month">{format!("{} {}", month_name(month), year)}</span>
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <div class="dash-grid dash-student">
+                                                    <section class="panel dash-card dash-course" id="courseCard" aria-labelledby="dashCourseTitle">
+                                                        {dash_resume(&courses)}
+                                                    </section>
+                                                    {dash_history(snap.recorded_days.as_ref(), today, lessons_done, courses.iter().any(|(_, (done, total))| *total > 0 && done >= total))}
+                                                    <section class="panel dash-card dash-progress" id="progressCard" aria-labelledby="dashProgressTitle">
+                                                        <div class="panel-head dash-card-head"><h2 id="dashProgressTitle">"Progress"</h2></div>
+                                                        {if courses.is_empty() {
+                                                            view! {
+                                                                <div class="dash-stat-row">
+                                                                    <div class="dash-stat-main">
+                                                                        <p class="dash-stat-value">"—"</p>
+                                                                        <p class="stat-label">"Overall completion"</p>
+                                                                    </div>
+                                                                    <p class="caption dash-stat-side">"No enrolled courses yet."</p>
+                                                                </div>
+                                                                <p class="caption dash-progress-empty">"Enroll in a course to see your progress rings."</p>
+                                                            }.into_any()
+                                                        } else {
+                                                            view! {
+                                                                <div class="dash-stat-row">
+                                                                    <div class="dash-stat-main">
+                                                                        <p class="dash-stat-value">{format!("{}%", overall.0)}</p>
+                                                                        <p class="stat-label">"Overall completion"</p>
+                                                                    </div>
+                                                                    <p class="caption dash-stat-side">{format!("{} of {} completed", overall.1, dash_lessons(overall.2))}</p>
+                                                                </div>
+                                                                <div class="dash-rings">
+                                                                    {courses.iter().take(3).map(|(course, progress)| {
+                                                                        let title = course.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled course".to_string());
+                                                                        dash_progress_ring(dashboard_percent(*progress), &title)
+                                                                    }).collect::<Vec<_>>()}
+                                                                </div>
+                                                            }.into_any()
+                                                        }}
+                                                        <div class="dash-by-course">
+                                                            <h3 class="dash-subhead">"By course"</h3>
+                                                            {if courses.is_empty() {
                                                                 view! {
-                                                                    <div class="resume-row">
-                                                                        <div class="resume-media media-python-sm" aria-hidden="true"></div>
-                                                                        <div class="resume-copy">
-                                                                            <h3>{title.clone()}</h3>
-                                                                            <p class="caption">{format!("{} of {} lessons · {}% complete", progress.0, progress.1, percent)}</p>
-                                                                            <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{percent}") aria-label=format!("{title} progress")>
-                                                                                <span class="progress-bar" style=format!("width: {percent}%;")></span>
-                                                                            </div>
+                                                                    <p class="caption">"Course progress appears here after enrollment."</p>
+                                                                }.into_any()
+                                                            } else {
+                                                                dash_course_list(&courses)
+                                                            }}
+                                                        </div>
+                                                        <div class="dash-counts">
+                                                            <div class="dash-count"><span class="dash-count-value">{in_progress}</span><span class="stat-label">"In Progress"</span></div>
+                                                            <div class="dash-count"><span class="dash-count-value">{lessons_done}</span><span class="stat-label">{if lessons_done == 1 { "Lesson Completed" } else { "Lessons Completed" }}</span></div>
+                                                            <div class="dash-count"><span class="dash-count-value">{upcoming_total}</span><span class="stat-label">"Upcoming"</span></div>
+                                                        </div>
+                                                    </section>
+
+                                                    <section class="panel dash-card dash-activity" id="activityCard" aria-labelledby="dashActivityTitle">
+                                                        <form class="dash-range-form" method="get" action="/dashboard">
+                                                            {(!raw_srange.is_empty()).then(|| view! { <input type="hidden" name="srange" value=raw_srange.clone() /> })}
+                                                            {(!raw_sfrom.is_empty()).then(|| view! { <input type="hidden" name="sfrom" value=raw_sfrom.clone() /> })}
+                                                            {(!raw_sto.is_empty()).then(|| view! { <input type="hidden" name="sto" value=raw_sto.clone() /> })}
+                                                            <div class="panel-head dash-card-head">
+                                                                <h2 id="dashActivityTitle">"Competition activity"</h2>
+                                                                <div class="dash-range-control">
+                                                                    <label class="sr-only" for="activityRange">"Activity date range"</label>
+                                                                    <select class="select dash-range-select" id="activityRange" name="range">
+                                                                        <option value="7d" selected=activity_range.preset == "7d">"Last 7 days"</option>
+                                                                        <option value="30d" selected=activity_range.preset == "30d">"Last 30 days"</option>
+                                                                        <option value="custom" selected=activity_range.preset == "custom">"Custom dates"</option>
+                                                                    </select>
+                                                                </div>
+                                                            </div>
+                                                            {(activity_range.preset != "custom").then(|| view! {
+                                                                <>
+                                                                    <input type="hidden" name="from" value=format_iso_day(activity_range.start) />
+                                                                    <input type="hidden" name="to" value=format_iso_day(activity_range.end) />
+                                                                </>
+                                                            })}
+                                                            {(activity_range.preset == "custom").then(|| view! {
+                                                                <div class="dash-custom-dates">
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="activityFrom">"From"</label>
+                                                                        <div class="control">
+                                                                            <input id="activityFrom" name="from" type="date" value=format_iso_day(activity_range.start) />
                                                                         </div>
-                                                                        <a class="btn btn-primary btn-sm" href=format!("/courses/{}?resume=1", course_slug_of(course)) aria-label=format!("Continue learning {title}")>"Continue"</a>
                                                                     </div>
-                                                                }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
-                                                </div>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Upcoming competitions"</h2><a class="panel-link" href="/competitions">"Explore →"</a></div>
-                                                <div id="upcomingCompetitionList">
-                                                    {if upcoming.is_empty() {
-                                                        view! { <p class="caption">"There are no upcoming competitions right now."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {upcoming.iter().map(|comp| {
-                                                                view! {
-                                                                    <div class="event-row">
-                                                                        <div>
-                                                                            <h3>{comp.title.clone()}</h3>
-                                                                            <p class="caption">{format!("Starts {} · Registration closes {}", fmt_date_med(&comp.start_at), fmt_date_med(comp.registration_deadline.as_deref().unwrap_or("")))}</p>
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="activityTo">"To"</label>
+                                                                        <div class="control">
+                                                                            <input id="activityTo" name="to" type="date" value=format_iso_day(activity_range.end) />
                                                                         </div>
-                                                                        <span class="status status-done">{if comp.is_registered { "Registered" } else { "Upcoming" }}</span>
                                                                     </div>
-                                                                }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
-                                                </div>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Leaderboard"</h2><a class="panel-link" href="/competitions">"View all →"</a></div>
-                                                <div id="overviewLeaderboard">
-                                                    {if board.is_empty() {
-                                                        view! { <p class="caption">"The leaderboard will appear after students complete a competition."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {board.iter().map(|row| {
-                                                                view! {
-                                                                    <div class=if row.is_you { "lb-row me" } else { "lb-row" }>
-                                                                        <span class="lb-rank">{row.rank.to_string()}</span>
-                                                                        <span class="avatar avatar-sm" aria-hidden="true">{initials_of(row.full_name.as_deref().unwrap_or("Student"))}</span>
-                                                                        <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
-                                                                        <span class="lb-pts">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</span>
-                                                                    </div>
-                                                                }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
-                                                </div>
-                                            </section>
-                                            <section class="panel">
-                                                <div class="panel-head"><h2>"Recent competition results"</h2><a class="panel-link" href="/competitions">"View competitions →"</a></div>
-                                                <div id="recentCompetitionResults">
-                                                    {if snap.attempts.is_empty() {
-                                                        view! { <p class="caption">"Your submitted competition results will appear here."</p> }.into_any()
-                                                    } else {
-                                                        view! {
-                                                            {snap.attempts.iter().take(5).map(|attempt| {
-                                                                let comp_title = snap
-                                                                    .competitions
-                                                                    .iter()
-                                                                    .find(|c| c.id == attempt.competition_id)
-                                                                    .map(|c| c.title.clone())
-                                                                    .unwrap_or_else(|| "Competition".to_string());
-                                                                view! {
-                                                                    <div class="event-row">
-                                                                        <div>
-                                                                            <h3>{comp_title}</h3>
-                                                                            <p class="caption">{format!("Submitted {} · {} of {} correct", fmt_date_med(&attempt.submitted_at), attempt.correct_answers, attempt.total_questions)}</p>
+                                                                    <button class="btn btn-ghost btn-sm" type="submit">"Apply"</button>
+                                                                </div>
+                                                            })}
+                                                        </form>
+                                                        {activity_range.notice.map(|notice| view! { <p class="dash-range-notice" role="status">{notice}</p> })}
+                                                        <div class="dash-stat-row">
+                                                            <div class="dash-stat-main">
+                                                                <p class="dash-stat-value" id="activityTotal">{indian_grouped(activity.total_points.round() as i64)}</p>
+                                                                <p class="stat-label">"Points earned"</p>
+                                                            </div>
+                                                            <p class="dash-stat-side caption">{activity_side}</p>
+                                                        </div>
+                                                        {own_standing(&snap.leaderboard).map(|(rank, gap)| view! {
+                                                            <p class="dash-standing">
+                                                                <strong>{format!("Competition rank #{rank}")}</strong>
+                                                                {gap.map(|points| format!(" · {points} pts to the next higher score"))}
+                                                            </p>
+                                                        })}
+                                                        {dash_activity_chart(&activity, &activity_range)}
+                                                    </section>
+                                                    <section class="panel dash-card dash-schedule" id="scheduleCard" aria-labelledby="dashScheduleTitle">
+                                                        <form class="dash-range-form" method="get" action="/dashboard">
+                                                            {(!raw_range.is_empty()).then(|| view! { <input type="hidden" name="range" value=raw_range.clone() /> })}
+                                                            {(!raw_from.is_empty()).then(|| view! { <input type="hidden" name="from" value=raw_from.clone() /> })}
+                                                            {(!raw_to.is_empty()).then(|| view! { <input type="hidden" name="to" value=raw_to.clone() /> })}
+                                                            <div class="panel-head dash-card-head">
+                                                                <h2 id="dashScheduleTitle">"Schedule"</h2>
+                                                                <div class="dash-range-control">
+                                                                    <label class="sr-only" for="scheduleRange">"Schedule date range"</label>
+                                                                    <select class="select dash-range-select" id="scheduleRange" name="srange">
+                                                                        <option value="all" selected=schedule_range.preset == "all">"All upcoming"</option>
+                                                                        <option value="7d" selected=schedule_range.preset == "7d">"Next 7 days"</option>
+                                                                        <option value="30d" selected=schedule_range.preset == "30d">"Next 30 days"</option>
+                                                                        <option value="custom" selected=schedule_range.preset == "custom">"Custom dates"</option>
+                                                                    </select>
+                                                                </div>
+                                                            </div>
+                                                            {(schedule_range.preset != "custom").then(|| view! {
+                                                                <>
+                                                                    <input type="hidden" name="sfrom" value=format_iso_day(schedule_seed_start) />
+                                                                    <input type="hidden" name="sto" value=format_iso_day(schedule_seed_end) />
+                                                                </>
+                                                            })}
+                                                            {(schedule_range.preset == "custom").then(|| view! {
+                                                                <div class="dash-custom-dates">
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="scheduleFrom">"From"</label>
+                                                                        <div class="control">
+                                                                            <input id="scheduleFrom" name="sfrom" type="date" value=format_iso_day(schedule_range.start) />
                                                                         </div>
-                                                                        <span class="status status-done-soft">{format!("{} pts", indian_grouped(attempt.points_awarded.round() as i64))}</span>
                                                                     </div>
-                                                                }.into_any()
-                                                            }).collect::<Vec<_>>()}
-                                                        }.into_any()
-                                                    }}
+                                                                    <div class="field dash-date-field">
+                                                                        <label for="scheduleTo">"To"</label>
+                                                                        <div class="control">
+                                                                            <input id="scheduleTo" name="sto" type="date" value=format_iso_day(schedule_range.end) />
+                                                                        </div>
+                                                                    </div>
+                                                                    <button class="btn btn-ghost btn-sm" type="submit">"Apply"</button>
+                                                                </div>
+                                                            })}
+                                                        </form>
+                                                        {schedule_range.notice.map(|notice| view! { <p class="dash-range-notice" role="status">{notice}</p> })}
+                                                        {(schedule_range.preset != "all").then(|| view! {
+                                                            <p class="caption">{format!("Start dates: {}", format_day_range(schedule_range.start, schedule_range.end))}</p>
+                                                        })}
+                                                        {dash_events(&schedule_items, schedule_range.preset == "all")}
+                                                    </section>
                                                 </div>
-                                            </section>
+                                            </div>
                                         }.into_any()
                                     }
                                 }
@@ -1039,8 +2460,6 @@ fn DashboardPage() -> impl IntoView {
             </div>
         </div>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
     }
 }
 
@@ -1071,32 +2490,60 @@ pub struct CourseDetail {
     pub completed_ids: std::collections::HashSet<String>,
 }
 
+/// The only lessons a student may see in the course outline: published rows,
+/// in sort order. Archived originals (unpublished rows kept for history, such
+/// as sort orders 101-109 after a consolidation) can never leak through, even
+/// if a future query forgets its filter or an admin preview shares the path.
+pub fn student_visible_lessons(mut lessons: Vec<LessonData>) -> Vec<LessonData> {
+    lessons.retain(|lesson| lesson.is_published);
+    lessons.sort_by_key(|lesson| lesson.sort_order);
+    lessons
+}
+
 #[cfg(feature = "ssr")]
 pub async fn load_course_detail(token: &str, sub: &str, course_id: &str) -> CourseDetail {
+    load_course_detail_with(token, sub, course_id, false).await
+}
+
+/// Loads course detail. `include_unpublished` exists only for the admin
+/// `?preview=1` view so drafts can be reviewed in the real guided UI without
+/// publishing them. It uses a separate cache key, so a preview can never
+/// populate the student catalogue cache.
+#[cfg(feature = "ssr")]
+pub async fn load_course_detail_with(
+    token: &str,
+    sub: &str,
+    course_id: &str,
+    include_unpublished: bool,
+) -> CourseDetail {
     // Module/content payload is the heavy query and only changes via admin
     // POSTs, which clear all user caches in the middleware. Completed
     // progress below stays uncached so the bar updates immediately.
-    let modules_kind = format!("course_modules:{course_id}");
-    let modules: Vec<ModuleData> = match user_cache_get_ttl(&modules_kind, sub, 300) {
-        Some(modules) => modules,
-        None => {
-            let mut modules: Vec<ModuleData> = sb_get(
-                token,
-                &format!(
-                    "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
-                ),
-            )
-            .await
-            .unwrap_or_default();
-            for module in &mut modules {
-                module.lessons.retain(|l| l.is_published);
-                module.lessons.sort_by_key(|l| l.sort_order);
-            }
-            if !modules.is_empty() {
-                user_cache_put(&modules_kind, sub, modules.clone());
-            }
-            modules
+    let modules: Vec<ModuleData> = if include_unpublished {
+        // Admin draft preview. The lessons RLS policy hides unpublished rows
+        // from the regular embed even for admins, so this uses the
+        // admin-authorised RPC. It is not cached, so edits show immediately.
+        let mut modules = load_admin_content(token, course_id).await;
+        for module in &mut modules {
+            module.lessons.sort_by_key(|l| l.sort_order);
         }
+        modules
+    } else {
+        // Always read the module list from the database. A 5-minute cache here
+        // kept serving the pre-migration outline after content changed outside
+        // this process (for example an approved SQL migration or a content edit).
+        let mut modules: Vec<ModuleData> = sb_get(
+            token,
+            &format!(
+                "/rest/v1/course_modules?select=id,title,description,sort_order,lessons(id,title,content,sort_order,is_published)&course_id=eq.{course_id}&order=sort_order.asc"
+            ),
+        )
+        .await
+        .unwrap_or_default();
+        for module in &mut modules {
+            module.lessons = student_visible_lessons(std::mem::take(&mut module.lessons));
+        }
+        modules
     };
     let lesson_ids: Vec<String> = modules
         .iter()
@@ -1125,19 +2572,40 @@ pub async fn load_course_detail(_token: &str, _sub: &str, _course_id: &str) -> C
     CourseDetail::default()
 }
 
-pub const PYTHON_COURSE_SLUG: &str = "python-programming-basic";
-pub const PROJECT_LESSON_SORT_ORDER: i64 = 10;
+#[cfg(not(feature = "ssr"))]
+pub async fn load_course_detail_with(
+    _token: &str,
+    _sub: &str,
+    _course_id: &str,
+    _include_unpublished: bool,
+) -> CourseDetail {
+    CourseDetail::default()
+}
 
+pub const PYTHON_COURSE_SLUG: &str = "python-programming-basic";
+
+/// A project-only host lesson is a project, not a lesson: it must never appear
+/// in the course outline, the lesson counts or lesson completion. Module 1's
+/// project host (sort order 10) has no guided lesson behind it. Module 2
+/// lesson 5 and Module 3 lesson 8 also host projects, but they are assessment
+/// lessons, so they stay in the outline and count exactly once. Project
+/// completion is tracked separately from lesson progress for all three.
 pub fn is_python_project_lesson(
     course_slug: Option<&str>,
     module_sort_order: i64,
     lesson_sort_order: i64,
-    lesson_content: &str,
 ) -> bool {
-    course_slug == Some(PYTHON_COURSE_SLUG)
-        && module_sort_order == 1
-        && lesson_sort_order == PROJECT_LESSON_SORT_ORDER
-        && lesson_content.contains("# Final Project -- Personal Introduction Generator")
+    if course_slug != Some(PYTHON_COURSE_SLUG) {
+        return false;
+    }
+    let (Ok(module), Ok(lesson)) = (
+        u32::try_from(module_sort_order),
+        u32::try_from(lesson_sort_order),
+    ) else {
+        return false;
+    };
+    project_def_by_module_lesson(module, lesson).is_some()
+        && !is_python_guided_lesson(course_slug, module_sort_order, lesson_sort_order)
 }
 
 pub fn strip_embedded_project(content: &str, marker: &str) -> String {
@@ -1487,10 +2955,28 @@ fn highlight_python_html(source: &str) -> String {
 
 fn md_code_block(source: &str, language: &str, copy_counter: &mut usize) -> AnyView {
     let lang_lower = language.to_lowercase();
-    if matches!(lang_lower.as_str(), "text" | "output" | "console") {
+    // Fence semantics are explicit in the curriculum source: only `output`
+    // may be labelled "Expected output". Everything else keeps its own
+    // honest label and never gets a copy button.
+    let panel_label: Option<&str> = match lang_lower.as_str() {
+        "output" => Some("Expected output"),
+        "example-output" | "text" | "console" => Some("Example output"),
+        "pseudocode" => Some("Pseudocode"),
+        "diagram" => Some("Diagram"),
+        "terminal" => Some("Terminal"),
+        "error" => Some("Error message"),
+        "example" => Some("Example"),
+        _ => None,
+    };
+    if let Some(label) = panel_label {
+        let class = if lang_lower == "error" {
+            "lesson-output lesson-output-error"
+        } else {
+            "lesson-output"
+        };
         return view! {
-            <div class="lesson-output">
-                <span class="lesson-output-label">"Expected output"</span>
+            <div class=class>
+                <span class="lesson-output-label">{label}</span>
                 <pre><code>{source.to_string()}</code></pre>
             </div>
         }.into_any();
@@ -1510,10 +2996,21 @@ fn md_code_block(source: &str, language: &str, copy_counter: &mut usize) -> AnyV
             </div>
         }.into_any()
     } else {
+        let display_language = match lang_lower.as_str() {
+            "shell" | "bash" | "sh" => "Shell".to_string(),
+            "powershell" | "ps" => "PowerShell".to_string(),
+            _ => {
+                if language.is_empty() {
+                    "Code".to_string()
+                } else {
+                    language.to_string()
+                }
+            }
+        };
         view! {
             <div class="lesson-code-block">
                 <div class="lesson-code-toolbar">
-                    <span class="lesson-code-language">{if language.is_empty() { "Code".to_string() } else { language.to_string() }}</span>
+                    <span class="lesson-code-language">{display_language}</span>
                     <button class="lesson-copy-button" type="button" aria-label=label>"Copy code"</button>
                     <span class="lesson-copy-status" role="status" aria-live="polite"></span>
                 </div>
@@ -2310,9 +3807,9 @@ pub const PROJECT_STEPS_FINAL: [ProjectStep; 7] = [
         title: "Keep the scores in a list",
         objective: "Store the four subject scores in a list and report the list and its length.",
         instructions: &[
-            "Create scores = [70, 82, 65, 90].",
-            "Print Scores: followed by the whole list.",
-            "Print Attempts: followed by len(scores)."
+            "Create scores = [70, 82, 65, 90] and store it in the record with learner[\"scores\"] = scores.",
+            "Print Scores: followed by learner[\"scores\"].",
+            "Print Attempts: followed by len(learner[\"scores\"])."
         ],
         expected: "The Console shows Scores: [70, 82, 65, 90] and Attempts: 4.",
         hints: &[
@@ -2408,7 +3905,7 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
         module_sort_order: 1,
         lesson_sort_order: 10,
         title: "Personal Introduction Generator",
-        sidebar_label: "FINAL PROJECT",
+        sidebar_label: "MODULE 1 PROJECT",
         filename: "personal_introduction.py",
         initial_code: "# Personal Introduction Generator\n",
         marker: "# Final Project -- Personal Introduction Generator",
@@ -2420,7 +3917,7 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
         module_sort_order: 2,
         lesson_sort_order: 5,
         title: "Study Session Tracker",
-        sidebar_label: "MODULE PROJECT",
+        sidebar_label: "MODULE 2 PROJECT",
         filename: "study_session_tracker.py",
         initial_code: "# Study Session Tracker\n",
         marker: "# Module 2 Project -- Study Session Tracker",
@@ -2430,7 +3927,7 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
     ProjectDef {
         id: "study-progress-tracker",
         module_sort_order: 3,
-        lesson_sort_order: 5,
+        lesson_sort_order: 8,
         title: "Study Progress Tracker",
         sidebar_label: "FINAL PROJECT",
         filename: "study_progress_tracker.py",
@@ -2694,11 +4191,90 @@ fn module2_project_requirement_feedback(index: usize) -> &'static str {
     }
 }
 
+/// Removes Python comments while respecting quoted strings, so validators
+/// cannot be satisfied by logic that only exists in a comment.
+fn code_without_comments(source: &str) -> String {
+    let mut out = String::new();
+    for line in source.lines() {
+        let mut in_single = false;
+        let mut in_double = false;
+        let mut cut = line.len();
+        for (idx, ch) in line.char_indices() {
+            match ch {
+                '\'' if !in_double => in_single = !in_single,
+                '"' if !in_single => in_double = !in_double,
+                '#' if !in_single && !in_double => {
+                    cut = idx;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&line[..cut]);
+        out.push('\n');
+    }
+    out
+}
+
+fn has_string_literal(code: &str, literal: &str) -> bool {
+    code.contains(&format!("\"{literal}\"")) || code.contains(&format!("'{literal}'"))
+}
+
+fn calls_at_least(code: &str, needle: &str, minimum: usize) -> bool {
+    code.matches(needle).count() >= minimum
+}
+
+fn project_field_value<'a>(lines: &'a [String], label: &str) -> Option<&'a str> {
+    let prefix = format!("{label}:");
+    lines.iter().find_map(|line| {
+        line.trim()
+            .strip_prefix(&prefix)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn project_score_values(lines: &[String]) -> Option<Vec<i64>> {
+    serde_json::from_str(project_field_value(lines, "Scores")?).ok()
+}
+
+fn project_grade_label(score: i64) -> &'static str {
+    if score >= 90 {
+        "Excellent"
+    } else if score >= 60 {
+        "Pass"
+    } else {
+        "Retry"
+    }
+}
+
+fn project_score_total(scores: &[i64]) -> Option<i64> {
+    scores
+        .iter()
+        .try_fold(0i64, |total, score| total.checked_add(*score))
+}
+
+fn project_expected_average(scores: &[i64]) -> Option<f64> {
+    if scores.is_empty() {
+        return None;
+    }
+    let total = project_score_total(scores)?;
+    Some(round_half_even((total as f64 / scores.len() as f64) * 100.0) / 100.0)
+}
+
+/// The sample values in the brief are examples; its scenario permits changing
+/// them consistently. These checks keep the report labels and calculations
+/// tied to the displayed score list instead of one literal output.
 fn final_project_requirement_passed(index: usize, source: &str, lines: &[String]) -> bool {
     match index {
         0 => {
             lines.iter().any(|line| line.contains("STUDY PROGRESS TRACKER"))
-                && lines.iter().any(|line| line.trim() == "Welcome, Asha!")
+                && lines.iter().any(|line| {
+                    line.trim()
+                        .strip_prefix("Welcome, ")
+                        .map(|name| name.ends_with('!') && name.len() > 1)
+                        .unwrap_or(false)
+                })
                 && regex_search("\\bdef\\s+greet\\s*\\(", "", source)
                 && regex_search("\\breturn\\b", "", source)
         }
@@ -2708,31 +4284,92 @@ fn final_project_requirement_passed(index: usize, source: &str, lines: &[String]
                 && regex_search("\"course\"\\s*:", "", source)
         }
         2 => {
-            lines.iter().any(|line| line.trim() == "Scores: [70, 82, 65, 90]")
-                && lines.iter().any(|line| line.trim() == "Attempts: 4")
+            let scores = project_score_values(lines);
+            let attempts = project_field_value(lines, "Attempts")
+                .and_then(|value| value.parse::<usize>().ok());
+            scores.as_ref().zip(attempts).map(|(scores, attempts)| scores.len() == attempts).unwrap_or(false)
                 && regex_search("\\bscores\\s*=\\s*\\[", "", source)
         }
         3 => {
-            lines.iter().any(|line| line.trim() == "Latest grade: Excellent")
+            let expected = project_score_values(lines)
+                .and_then(|scores| scores.last().copied())
+                .map(project_grade_label);
+            expected.is_some_and(|expected| project_field_value(lines, "Latest grade") == Some(expected))
                 && regex_search("\\bdef\\s+grade_for\\s*\\(", "", source)
                 && regex_search("\\breturn\\b", "", source)
         }
         4 => {
-            lines.iter().any(|line| line.trim() == "Total: 307")
-                && lines.iter().any(|line| line.trim() == "Average: 76.75")
+            let scores = project_score_values(lines);
+            let expected_total = scores.as_deref().and_then(project_score_total);
+            let expected_average = scores.as_deref().and_then(project_expected_average);
+            let actual_total = project_field_value(lines, "Total").and_then(|value| value.parse::<i64>().ok());
+            let actual_average = project_field_value(lines, "Average").and_then(|value| value.parse::<f64>().ok());
+            expected_total == actual_total
+                && expected_average.zip(actual_average).map(|(expected, actual)| (expected - actual).abs() < 0.000_001).unwrap_or(false)
                 && regex_search("\\bdef\\s+total_score\\s*\\(", "", source)
                 && regex_search("\\bfor\\b", "", source)
         }
         5 => {
-            lines.iter().any(|line| line.trim() == "Passed subjects: 4")
+            let expected = project_score_values(lines).map(|scores| scores.iter().filter(|score| **score >= 60).count());
+            let actual = project_field_value(lines, "Passed subjects").and_then(|value| value.parse::<usize>().ok());
+            expected == actual
                 && regex_search("\\bdef\\s+passed_count\\s*\\(", "", source)
         }
         6 => {
-            lines.iter().any(|line| line.trim() == "Passed 4 of 4 subjects")
+            let summary = project_score_values(lines).map(|scores| {
+                let passed = scores.iter().filter(|score| **score >= 60).count();
+                format!("Passed {passed} of {} subjects", scores.len())
+            });
+            summary.as_ref().is_some_and(|expected| lines.iter().any(|line| line.trim() == expected))
                 && project_heading_surrounded(lines, "STUDY PROGRESS TRACKER")
                 && project_last_line_encouraging(lines)
                 && regex_search("\\bdef\\s+summary_line\\s*\\(", "", source)
         }
+        _ => false,
+    }
+}
+
+/// Hardened structural checks complement the changed-input executions below:
+/// comments cannot satisfy the source checks, named helpers remain required,
+/// and the taught collection/loop structures stay present. Functional
+/// correctness comes from the actual sample and changed-input runs.
+fn final_project_requirement_passed_hardened(index: usize, source: &str, lines: &[String]) -> bool {
+    if !final_project_requirement_passed(index, source, lines) {
+        return false;
+    }
+    let code = code_without_comments(source);
+    match index {
+        0 => {
+            calls_at_least(&code, "greet(", 2)
+                && code.contains("return")
+                && code.contains("name")
+                && code.contains("print(")
+        }
+        1 => code.contains("learner[\"course\"]") || code.contains("learner['course']"),
+        2 => {
+            (code.contains("learner[\"scores\"]") || code.contains("learner['scores']"))
+                && code.contains("len(")
+        }
+        3 => {
+            calls_at_least(&code, "grade_for(", 2)
+                && code.contains("elif")
+                && code.contains("[-1]")
+        }
+        4 => {
+            calls_at_least(&code, "total_score(", 2)
+                && code.contains("for ")
+                && has_accumulator_update(&code)
+                && code.contains("return")
+                && code.contains("round(")
+        }
+        5 => {
+            calls_at_least(&code, "passed_count(", 2)
+                && code.contains("for ")
+                && code.contains("if ")
+                && has_accumulator_update(&code)
+                && code.contains("return")
+        }
+        6 => calls_at_least(&code, "summary_line(", 2) && code.contains("print("),
         _ => false,
     }
 }
@@ -2771,7 +4408,7 @@ pub fn validate_project_step_for(
     for index in 0..=step_index {
         let passed = match project.id {
             "study-session-tracker" => module2_project_requirement_passed(index, source, &lines),
-            "study-progress-tracker" => final_project_requirement_passed(index, source, &lines),
+            "study-progress-tracker" => final_project_requirement_passed_hardened(index, source, &lines),
             _ => project_requirement_passed(index, source, &lines),
         };
         if !passed {
@@ -2788,6 +4425,283 @@ pub fn validate_project_step_for(
         format!("Step {} passed. {}", step_index + 1, project.steps[step_index].success),
     )
 }
+#[cfg(feature = "ssr")]
+fn labelled_values(lines: &[String], prefix: &str, suffix: &str) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            trimmed
+                .strip_prefix(prefix)?
+                .strip_suffix(suffix)
+                .map(|value| value.trim().to_string())
+        })
+        .collect()
+}
+
+#[cfg(feature = "ssr")]
+async fn run_module2_project_case(
+    source: &str,
+    case: &BehaviorCase,
+) -> Result<Vec<String>, String> {
+    let (program_run, _test_run) = run_python_behavior_test(
+        source,
+        &case.inputs,
+        &case.range_values,
+        &case.call_overrides,
+        case.list_values.as_deref(),
+        case.test_source,
+    )
+    .await;
+    if !program_run.ok {
+        return Err(format!(
+            "The project could not run with changed values. {}",
+            python_error_feedback(&program_run.error, source)
+        ));
+    }
+    Ok(output_lines(&program_run.stdout))
+}
+
+/// Re-runs the Study Session Tracker with server-owned values. Each scenario
+/// targets the checkpoint's actual objective: branch selection, loop bounds,
+/// loop progress, and the continue-based even total.
+#[cfg(feature = "ssr")]
+async fn validate_module2_project_with_behavior(
+    step_index: usize,
+    source: &str,
+    base: (bool, String),
+) -> (bool, String) {
+    if step_index >= 1 {
+        for (score, expected) in [(95i64, "Excellent"), (59, "Retry"), (60, "Pass")] {
+            let case = behavior_case(
+                vec![behavior_input("best_score", BehaviorInputValue::Int(score))],
+                None,
+                "",
+                None,
+                "",
+            );
+            let lines = match run_module2_project_case(source, &case).await {
+                Ok(lines) => lines,
+                Err(feedback) => return (false, feedback),
+            };
+            if project_field_value(&lines, "Result") != Some(expected) {
+                return (
+                    false,
+                    "The Result line did not follow the best score. Use best_score in the if/elif/else chain and test >= 90 before >= 60.".to_string(),
+                );
+            }
+        }
+    }
+    if step_index >= 2 {
+        let case = behavior_case_with_range_queue(
+            behavior_case(Vec::new(), None, "", None, ""),
+            &[&[10, 11]],
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        if labelled_values(&lines, "Session ", " complete") != ["10", "11"] {
+            return (
+                false,
+                "The session lines did not follow the loop values. Print each value from the range loop instead of four fixed lines.".to_string(),
+            );
+        }
+    }
+    if step_index >= 3 {
+        let case = behavior_case(
+            vec![behavior_input("remaining", BehaviorInputValue::Int(2))],
+            None,
+            "",
+            None,
+            "",
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        if labelled_values(&lines, "Countdown: ", "") != ["2", "1"] {
+            return (
+                false,
+                "The countdown did not follow its starting value. Print the loop variable and decrease it on every pass.".to_string(),
+            );
+        }
+    }
+    if step_index >= 4 {
+        let case = behavior_case_with_range_queue(
+            behavior_case(Vec::new(), None, "", None, ""),
+            &[&[1, 2, 3, 4], &[2, 4, 6]],
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        if project_field_value(&lines, "Even total") != Some("12") {
+            return (
+                false,
+                "The even total did not follow the loop range. Use continue for odd values and add only the even ones to the accumulator.".to_string(),
+            );
+        }
+    }
+    if step_index >= 5 {
+        let case = behavior_case_with_range_queue(
+            behavior_case(
+                vec![
+                    behavior_input("best_score", BehaviorInputValue::Int(95)),
+                    behavior_input("remaining", BehaviorInputValue::Int(2)),
+                ],
+                None,
+                "",
+                None,
+                "",
+            ),
+            &[&[10, 11], &[2, 4, 6]],
+        );
+        let lines = match run_module2_project_case(source, &case).await {
+            Ok(lines) => lines,
+            Err(feedback) => return (false, feedback),
+        };
+        let consistent = project_field_value(&lines, "Result") == Some("Excellent")
+            && labelled_values(&lines, "Session ", " complete") == ["10", "11"]
+            && labelled_values(&lines, "Countdown: ", "") == ["2", "1"]
+            && project_field_value(&lines, "Even total") == Some("12")
+            && project_heading_surrounded(&lines, "STUDY SESSION TRACKER")
+            && project_last_line_encouraging(&lines);
+        if !consistent {
+            return (
+                false,
+                "The finished tracker did not stay consistent when several values changed. Every line must come from the variables and loops, not from copied sample output.".to_string(),
+            );
+        }
+    }
+    base
+}
+
+#[cfg(feature = "ssr")]
+pub async fn validate_project_step_for_with_behavior(
+    project: &ProjectDef,
+    step_index: usize,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    let error = if run.ok { "" } else { run.error.as_str() };
+    let base = validate_project_step_for(project, step_index, source, &run.stdout, error);
+    if !base.0 {
+        return base;
+    }
+    if project.id == "study-session-tracker" {
+        return validate_module2_project_with_behavior(step_index, source, base).await;
+    }
+    if project.id != "study-progress-tracker" {
+        return base;
+    }
+
+    let inputs = if step_index >= 2 {
+        vec![behavior_input("scores", behavior_ints(&[59, 60, 91]))]
+    } else if step_index == 1 {
+        vec![behavior_input(
+            "learner",
+            behavior_dict(vec![
+                ("name", BehaviorInputValue::Text("Mia")),
+                ("course", BehaviorInputValue::Text("Rust")),
+                ("goal", BehaviorInputValue::Text("Build a tracker")),
+            ]),
+        )]
+    } else {
+        Vec::new()
+    };
+    let test_source = match step_index {
+        0 => "print(greet(\"Noor\"))\n",
+        1 => "print(learner[\"course\"])\n",
+        2 => "print(learner[\"scores\"])\nprint(len(learner[\"scores\"]))\n",
+        3 => "print(grade_for(59))\nprint(grade_for(60))\nprint(grade_for(90))\n",
+        4 => "print(total_score([3, 5]))\n",
+        5 => "print(passed_count([59, 60, 91]))\n",
+        _ => "print(summary_line(2, 3))\n",
+    };
+    let expected_test_output = match step_index {
+        0 => "Welcome, Noor!",
+        1 => "Rust",
+        2 => "[59, 60, 91]\n3",
+        3 => "Retry\nPass\nExcellent",
+        4 => "8",
+        5 => "2",
+        _ => "Passed 2 of 3 subjects",
+    };
+    let case = behavior_case_with_call_override(
+        behavior_case(inputs, None, test_source, None, expected_test_output),
+        "greet",
+        0,
+        BehaviorInputValue::Text("Mia"),
+    );
+    let (changed_run, test_run) = run_python_behavior_test(
+        source,
+        &case.inputs,
+        &case.range_values,
+        &case.call_overrides,
+        case.list_values.as_deref(),
+        case.test_source,
+    )
+    .await;
+    if !changed_run.ok {
+        return (
+            false,
+            format!(
+                "The sample passed, but the changed-input project check could not run. {}",
+                python_error_feedback(&changed_run.error, source)
+            ),
+        );
+    }
+    let changed_lines = output_lines(&changed_run.stdout);
+    let changed_matches = changed_lines
+        .iter()
+        .any(|line| line.trim() == "Welcome, Mia!")
+        && match step_index {
+            0 => true,
+            1 => project_field_value(&changed_lines, "Course") == Some("Rust"),
+            2 => project_score_values(&changed_lines).as_deref() == Some(&[59, 60, 91])
+                && project_field_value(&changed_lines, "Attempts") == Some("3"),
+            3 => project_field_value(&changed_lines, "Latest grade") == Some("Excellent"),
+            4 => {
+                project_field_value(&changed_lines, "Total") == Some("210")
+                    && project_field_value(&changed_lines, "Average") == Some("70.0")
+            }
+            5 => project_field_value(&changed_lines, "Passed subjects") == Some("2"),
+            _ => changed_lines
+                .iter()
+                .any(|line| line.trim() == "Passed 2 of 3 subjects"),
+        };
+    if !changed_matches {
+        return (
+            false,
+            "The sample passed, but a changed name or score list did not update the project report. Use the stored values and calculate each result from them.".to_string(),
+        );
+    }
+    let changed_base = validate_project_step_for(
+        project,
+        step_index,
+        source,
+        &changed_run.stdout,
+        "",
+    );
+    if !changed_base.0 {
+        return (
+            false,
+            format!(
+                "The sample passed, but the changed-input report failed: {}",
+                changed_base.1
+            ),
+        );
+    }
+    if !test_run.ok || normalize_guided_output(&test_run.stdout) != normalize_guided_output(&case.expected_test_output) {
+        return (
+            false,
+            "The sample passed, but a helper returned a hard-coded result for a changed input. Check that each function uses its arguments and handles the boundary values.".to_string(),
+        );
+    }
+    base
+}
+
 #[derive(Clone, Debug)]
 pub struct ProjectState {
     pub active_step: usize,
@@ -2863,6 +4777,46 @@ enum PyVal {
 }
 
 #[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+enum BehaviorInputValue {
+    None,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(&'static str),
+    List(Vec<BehaviorInputValue>),
+    Dict(Vec<(&'static str, BehaviorInputValue)>),
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct BehaviorInput {
+    variable: &'static str,
+    value: BehaviorInputValue,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct BehaviorCallOverride {
+    function: &'static str,
+    argument_index: usize,
+    value: BehaviorInputValue,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct BehaviorCase {
+    inputs: Vec<BehaviorInput>,
+    /// Server-owned range() sequences, consumed in call order.
+    range_values: Vec<Vec<i64>>,
+    call_overrides: Vec<BehaviorCallOverride>,
+    list_values: Option<Vec<BehaviorInputValue>>,
+    test_source: &'static str,
+    expected_program_output: Option<String>,
+    expected_test_output: String,
+}
+
+#[cfg(feature = "ssr")]
 const SAFE_BUILTINS: &[&str] = &[
     "print", "str", "int", "float", "bool", "len", "abs", "round", "range", "list", "tuple",
     "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed",
@@ -2874,6 +4828,13 @@ const PERMISSION_NODE_MSG: &str =
 
 #[cfg(feature = "ssr")]
 const MAX_SANDBOX_STEPS: usize = 200_000;
+#[cfg(feature = "ssr")]
+const MAX_SANDBOX_OUTPUT_CHARS: usize = 4_000;
+#[cfg(feature = "ssr")]
+const MAX_SANDBOX_OUTPUT_LINES: usize = 200;
+#[cfg(feature = "ssr")]
+const OUTPUT_LIMIT_ERROR: &str =
+    "RuntimeError: TooMuchOutput: this program printed too much output and was stopped.";
 #[cfg(feature = "ssr")]
 const MAX_COLLECTION_ITEMS: usize = 100_000;
 #[cfg(feature = "ssr")]
@@ -3085,8 +5046,13 @@ struct UserFunction {
 struct Interp {
     scopes: Vec<std::collections::HashMap<String, PyVal>>,
     funcs: Vec<std::collections::HashMap<String, UserFunction>>,
+    test_overrides: std::collections::HashMap<String, PyVal>,
+    test_call_overrides: Vec<BehaviorCallOverride>,
+    test_range_values: Vec<Vec<i64>>,
+    test_list_values: Option<Vec<PyVal>>,
     out: String,
     out_chars: usize,
+    out_lines: usize,
     truncated: bool,
     steps: usize,
     call_depth: usize,
@@ -3095,32 +5061,113 @@ struct Interp {
 #[cfg(feature = "ssr")]
 impl Interp {
     fn new() -> Self {
+        Self::with_test_overrides(Vec::new(), Vec::new(), Vec::new(), None)
+    }
+
+    fn with_test_overrides(
+        overrides: Vec<(String, PyVal)>,
+        range_values: Vec<Vec<i64>>,
+        call_overrides: Vec<BehaviorCallOverride>,
+        list_values: Option<Vec<PyVal>>,
+    ) -> Self {
         Interp {
             scopes: vec![std::collections::HashMap::new()],
             funcs: vec![std::collections::HashMap::new()],
+            test_overrides: overrides.into_iter().collect(),
+            test_call_overrides: call_overrides,
+            test_range_values: range_values,
+            test_list_values: list_values,
             out: String::new(),
             out_chars: 0,
+            out_lines: 0,
             truncated: false,
             steps: 0,
             call_depth: 0,
         }
     }
 
-    fn write_out(&mut self, text: &str) {
-        let remaining = MAX_STUDENT_CODE_LENGTH.saturating_sub(self.out_chars);
-        if remaining > 0 {
-            let chunk: String = text.chars().take(remaining).collect();
+    fn assign_with_test_override(&mut self, target: &ast::Expr, value: PyVal) -> PyVal {
+        if self.scopes.len() == 1 {
+            if let ast::Expr::Name(name) = target {
+                if let Some(replacement) = self.test_overrides.remove(&name.id.to_string()) {
+                    return replacement;
+                }
+            }
+        }
+        value
+    }
+
+    fn take_test_iterable(&mut self, iterable: PyVal) -> Result<Vec<PyVal>, String> {
+        if matches!(iterable, PyVal::List(_)) {
+            if let Some(values) = self.test_list_values.take() {
+                if values.len() > MAX_COLLECTION_ITEMS {
+                    return Err(
+                        "OverflowError: list is too large for this workspace".to_string()
+                    );
+                }
+                return Ok(values);
+            }
+        }
+        iterable_to_vec(&iterable)
+    }
+
+    fn missing_test_overrides(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.test_overrides.keys().cloned().collect();
+        names.extend(self.test_call_overrides.iter().map(|call| {
+            format!("{} argument {}", call.function, call.argument_index + 1)
+        }));
+        names.sort();
+        names
+    }
+
+    fn clear_output(&mut self) {
+        self.out.clear();
+        self.out_chars = 0;
+        self.out_lines = 0;
+        self.truncated = false;
+    }
+
+    // Output is capped *during* execution: once a print() would pass the
+    // limit, the run aborts immediately instead of producing unbounded
+    // output and truncating it afterwards.
+    fn write_out(&mut self, text: &str) -> Result<(), String> {
+        let text_chars = text.chars().count();
+        let text_lines = text.matches('\n').count();
+        if self.out_chars + text_chars > MAX_SANDBOX_OUTPUT_CHARS
+            || self.out_lines + text_lines > MAX_SANDBOX_OUTPUT_LINES
+        {
+            let remaining_chars = MAX_SANDBOX_OUTPUT_CHARS.saturating_sub(self.out_chars);
+            let remaining_lines = MAX_SANDBOX_OUTPUT_LINES.saturating_sub(self.out_lines);
+            let mut chunk: String = text.chars().take(remaining_chars).collect();
+            if chunk.matches('\n').count() > remaining_lines {
+                let mut seen = 0usize;
+                let mut cut = chunk.len();
+                for (index, ch) in chunk.char_indices() {
+                    if ch == '\n' {
+                        seen += 1;
+                        if seen >= remaining_lines {
+                            cut = index + 1;
+                            break;
+                        }
+                    }
+                }
+                chunk.truncate(cut);
+            }
             self.out_chars += chunk.chars().count();
+            self.out_lines += chunk.matches('\n').count();
             self.out.push_str(&chunk);
-        }
-        if text.chars().count() > remaining {
             self.truncated = true;
+            return Err(OUTPUT_LIMIT_ERROR.to_string());
         }
+        self.out_chars += text_chars;
+        self.out_lines += text_lines;
+        self.out.push_str(text);
+        Ok(())
     }
 
     fn out_text(&self) -> String {
         if self.truncated {
-            format!("{}\n[Output truncated]", self.out)
+            format!("{}\n[Output stopped here: too much output]", self.out.trim_end_matches('\n'))
         } else {
             self.out.clone()
         }
@@ -3130,7 +5177,7 @@ impl Interp {
         self.steps += 1;
         if self.steps > MAX_SANDBOX_STEPS {
             return Err(
-                "RuntimeError: This program ran for too long. Check that loops change their condition correctly so they finish."
+                "RuntimeError: This program ran for too long without finishing. Check that loops change their condition correctly so they finish."
                     .to_string(),
             );
         }
@@ -3207,14 +5254,16 @@ impl Interp {
             ast::Stmt::Assign(a) => {
                 let value = self.eval(&a.value)?;
                 for target in &a.targets {
-                    self.assign_target(target, value.clone())?;
+                    let assigned = self.assign_with_test_override(target, value.clone());
+                    self.assign_target(target, assigned)?;
                 }
                 Ok(Flow::Normal)
             }
             ast::Stmt::AnnAssign(a) => {
                 if let Some(value_expr) = &a.value {
                     let value = self.eval(value_expr)?;
-                    self.assign_target(&a.target, value)?;
+                    let assigned = self.assign_with_test_override(&a.target, value);
+                    self.assign_target(&a.target, assigned)?;
                 }
                 Ok(Flow::Normal)
             }
@@ -3234,7 +5283,7 @@ impl Interp {
             }
             ast::Stmt::For(f) => {
                 let iterable = self.eval(&f.iter)?;
-                let items = iterable_to_vec(&iterable)?;
+                let items = self.take_test_iterable(iterable)?;
                 let mut broke = false;
                 for item in items {
                     self.bump()?;
@@ -3712,7 +5761,7 @@ impl Interp {
         }
         let items = {
             let value = self.eval(&gen.iter)?;
-            iterable_to_vec(&value)?
+            self.take_test_iterable(value)?
         };
         let mut names = Vec::new();
         collect_target_names(&gen.target, &mut names);
@@ -3767,7 +5816,7 @@ impl Interp {
         }
         let items = {
             let value = self.eval(&gen.iter)?;
-            iterable_to_vec(&value)?
+            self.take_test_iterable(value)?
         };
         let mut names = Vec::new();
         collect_target_names(&gen.target, &mut names);
@@ -3957,6 +6006,24 @@ impl Interp {
         args: Vec<PyVal>,
         kwargs: Vec<(String, PyVal)>,
     ) -> Result<PyVal, String> {
+        let mut args = args;
+        if let Some(position) = self
+            .test_call_overrides
+            .iter()
+            .position(|override_value| override_value.function == function.name)
+        {
+            let override_value = self.test_call_overrides.remove(position);
+            let value = behavior_value_to_py(&override_value.value);
+            if override_value.argument_index < args.len() {
+                args[override_value.argument_index] = value;
+            } else {
+                return Err(format!(
+                    "The behavior test could not override argument {} for {}.",
+                    override_value.argument_index + 1,
+                    function.name
+                ));
+            }
+        }
         if self.call_depth >= MAX_CALL_DEPTH {
             return Err(
                 "RecursionError: maximum recursion depth exceeded in this workspace. Check that recursive functions have a base case."
@@ -4108,7 +6175,7 @@ impl Interp {
                 }
                 let parts: Vec<String> = args.iter().map(py_to_str).collect();
                 let line = format!("{}{}", parts.join(&sep), end);
-                self.write_out(&line);
+                self.write_out(&line)?;
                 Ok(PyVal::None)
             }
             "str" => {
@@ -4298,6 +6365,13 @@ impl Interp {
                 };
                 if step == 0 {
                     return Err("ValueError: range() arg 3 must not be zero".to_string());
+                }
+                if !self.test_range_values.is_empty() {
+                    let values = self.test_range_values.remove(0);
+                    if values.len() > MAX_COLLECTION_ITEMS {
+                        return Err("OverflowError: range() result is too large for this workspace".to_string());
+                    }
+                    return Ok(PyVal::List(values.into_iter().map(PyVal::Int).collect()));
                 }
                 let count: i128 = if step > 0 {
                     if stop > start {
@@ -5537,7 +7611,6 @@ fn binop_values(op: &ast::Operator, left: &PyVal, right: &PyVal) -> Result<PyVal
     }
 }
 
-#[cfg(feature = "ssr")]
 fn round_half_even(x: f64) -> f64 {
     let floor = x.floor();
     let diff = x - floor;
@@ -5911,39 +7984,42 @@ fn validate_expr(expr: &ast::Expr, count: &mut usize) -> Result<(), String> {
 }
 
 #[cfg(feature = "ssr")]
-pub async fn run_python_sandbox(source: &str) -> RunResult {
-    if source.chars().count() > MAX_STUDENT_CODE_LENGTH {
-        return RunResult {
-            ok: false,
-            stdout: String::new(),
-            stderr: String::new(),
-            error: format!("Keep your Python program under {MAX_STUDENT_CODE_LENGTH} characters."),
-        };
+const MAX_SANDBOX_TEST_CODE_CHARS: usize = 2_000;
+
+#[cfg(feature = "ssr")]
+fn sandbox_failure(error: impl Into<String>) -> RunResult {
+    RunResult {
+        ok: false,
+        stdout: String::new(),
+        stderr: String::new(),
+        error: error.into(),
     }
-    let suite = match rustpython_parser::parse_program(source, "<student-code>") {
-        Ok(suite) => suite,
-        Err(e) => {
-            let detail = e.to_string();
+}
+
+#[cfg(feature = "ssr")]
+fn parse_sandbox_suite(source: &str) -> Result<Vec<ast::Stmt>, RunResult> {
+    match rustpython_parser::parse_program(source, "<student-code>") {
+        Ok(suite) => {
+            let mut count = 0usize;
+            validate_suite(&suite, &mut count).map_err(sandbox_failure)?;
+            Ok(suite)
+        }
+        Err(error) => {
+            let detail = error.to_string();
             let first = detail.lines().next().unwrap_or("invalid syntax").to_string();
-            let msg = if first.to_lowercase().contains("syntaxerror") {
+            let message = if first.to_lowercase().contains("syntaxerror") {
                 first
             } else {
                 format!("SyntaxError: {first}")
             };
-            return RunResult {
-                ok: false,
-                stdout: String::new(),
-                stderr: String::new(),
-                error: msg.chars().take(4000).collect(),
-            };
+            Err(sandbox_failure(message.chars().take(4_000).collect::<String>()))
         }
-    };
-    let mut count = 0usize;
-    if let Err(msg) = validate_suite(&suite, &mut count) {
-        return RunResult { ok: false, stdout: String::new(), stderr: String::new(), error: msg };
     }
-    let mut interp = Interp::new();
-    let outcome = interp.exec_suite(&suite);
+}
+
+#[cfg(feature = "ssr")]
+fn sandbox_run_suite(interp: &mut Interp, suite: &[ast::Stmt]) -> RunResult {
+    let outcome = interp.exec_suite(suite);
     match outcome {
         Ok(Flow::Normal) => RunResult {
             ok: true,
@@ -5969,13 +8045,131 @@ pub async fn run_python_sandbox(source: &str) -> RunResult {
             stderr: String::new(),
             error: "SyntaxError: 'return' outside function".to_string(),
         },
-        Err(msg) => RunResult {
+        Err(message) => RunResult {
             ok: false,
             stdout: interp.out_text(),
             stderr: String::new(),
-            error: msg.chars().take(4000).collect(),
+            error: message.chars().take(4_000).collect(),
         },
     }
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_value_to_py(value: &BehaviorInputValue) -> PyVal {
+    match value {
+        BehaviorInputValue::None => PyVal::None,
+        BehaviorInputValue::Bool(value) => PyVal::Bool(*value),
+        BehaviorInputValue::Int(value) => PyVal::Int(*value),
+        BehaviorInputValue::Float(value) => PyVal::Float(*value),
+        BehaviorInputValue::Text(value) => PyVal::Str((*value).to_string()),
+        BehaviorInputValue::List(values) => {
+            PyVal::List(values.iter().map(behavior_value_to_py).collect())
+        }
+        BehaviorInputValue::Dict(values) => PyVal::Dict(
+            values
+                .iter()
+                .map(|(key, value)| {
+                    (PyVal::Str((*key).to_string()), behavior_value_to_py(value))
+                })
+                .collect(),
+        ),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn run_python_behavior_case(
+    source: &str,
+    inputs: &[BehaviorInput],
+    range_values: &[Vec<i64>],
+    call_overrides: &[BehaviorCallOverride],
+    list_values: Option<&[BehaviorInputValue]>,
+    test_source: &str,
+) -> (RunResult, RunResult) {
+    if source.chars().count() > MAX_STUDENT_CODE_LENGTH {
+        let error = sandbox_failure(format!(
+            "Keep your Python program under {MAX_STUDENT_CODE_LENGTH} characters."
+        ));
+        return (error, RunResult::default());
+    }
+    if test_source.chars().count() > MAX_SANDBOX_TEST_CODE_CHARS {
+        return (
+            sandbox_failure("The server behavior check exceeded its fixed size limit."),
+            RunResult::default(),
+        );
+    }
+    let source_suite = match parse_sandbox_suite(source) {
+        Ok(suite) => suite,
+        Err(error) => return (error, RunResult::default()),
+    };
+    let test_suite = match parse_sandbox_suite(test_source) {
+        Ok(suite) => suite,
+        Err(error) => {
+            return (
+                sandbox_failure("The server behavior check could not be parsed."),
+                error,
+            )
+        }
+    };
+    let mut override_names = std::collections::HashSet::new();
+    let mut overrides = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        if !override_names.insert(input.variable) {
+            return (
+                sandbox_failure("The server behavior check has duplicate input overrides."),
+                RunResult::default(),
+            );
+        }
+        overrides.push((input.variable.to_string(), behavior_value_to_py(&input.value)));
+    }
+    let list_values: Option<Vec<PyVal>> = list_values
+        .map(|values| values.iter().map(behavior_value_to_py).collect());
+    let mut interp = Interp::with_test_overrides(
+        overrides,
+        range_values.to_vec(),
+        call_overrides.to_vec(),
+        list_values,
+    );
+    let program_run = sandbox_run_suite(&mut interp, &source_suite);
+    if !program_run.ok {
+        return (program_run, RunResult::default());
+    }
+    let missing = interp.missing_test_overrides();
+    if !missing.is_empty() {
+        return (
+            sandbox_failure(format!(
+                "The behavior check could not replace the required input(s): {}.",
+                missing.join(", ")
+            )),
+            RunResult::default(),
+        );
+    }
+    interp.clear_output();
+    let test_run = sandbox_run_suite(&mut interp, &test_suite);
+    (program_run, test_run)
+}
+
+#[cfg(feature = "ssr")]
+pub async fn run_python_sandbox(source: &str) -> RunResult {
+    run_python_behavior_case(source, &[], &[], &[], None, "").0
+}
+
+#[cfg(feature = "ssr")]
+async fn run_python_behavior_test(
+    source: &str,
+    inputs: &[BehaviorInput],
+    range_values: &[Vec<i64>],
+    call_overrides: &[BehaviorCallOverride],
+    list_values: Option<&[BehaviorInputValue]>,
+    test_source: &str,
+) -> (RunResult, RunResult) {
+    run_python_behavior_case(
+        source,
+        inputs,
+        range_values,
+        call_overrides,
+        list_values,
+        test_source,
+    )
 }
 
 
@@ -6032,12 +8226,14 @@ pub fn guided_lesson_in_module(
     crate::python_curriculum::lesson_by_module(module_sort_order, lesson_sort_order)
 }
 
-pub fn guided_storage_key(student_id: &str, lesson_id: &str) -> String {
-    format!("edunexa:python-guided:v{GUIDED_STORAGE_VERSION}:{student_id}:{lesson_id}")
+pub fn guided_storage_key(student_id: Option<&str>, lesson_id: &str) -> Option<String> {
+    let student_id = student_id.map(str::trim).filter(|id| !id.is_empty())?;
+    Some(format!("edunexa:python-guided:v{GUIDED_STORAGE_VERSION}:{student_id}:{lesson_id}"))
 }
 
-pub fn project_storage_key(user_id: &str, lesson_id: &str) -> String {
-    format!("edunexa:python-project:v1:{user_id}:{lesson_id}")
+pub fn project_storage_key(user_id: Option<&str>, lesson_id: &str) -> Option<String> {
+    let user_id = user_id.map(str::trim).filter(|id| !id.is_empty())?;
+    Some(format!("edunexa:python-project:v1:{user_id}:{lesson_id}"))
 }
 
 // ---------- deterministic RNG (mulberry32, ported from python-guided.mjs) ----------
@@ -6163,6 +8359,9 @@ pub fn ordered_options<'a>(
 pub struct GuidedProgress {
     pub version: u32,
     pub active_step_id: String,
+    /// Slide the learner was reading; empty in records saved before slides.
+    #[serde(default)]
+    pub active_slide_key: String,
     #[serde(default)]
     pub completed_step_ids: Vec<String>,
     #[serde(default)]
@@ -6182,6 +8381,7 @@ impl Default for GuidedProgress {
         Self {
             version: GUIDED_STORAGE_VERSION,
             active_step_id: String::new(),
+            active_slide_key: String::new(),
             completed_step_ids: Vec::new(),
             answers: std::collections::BTreeMap::new(),
             drafts: std::collections::BTreeMap::new(),
@@ -6216,6 +8416,10 @@ pub fn create_guided_progress(lesson: &GuidedLesson, rng: &mut Mulberry32) -> Gu
     GuidedProgress {
         version: GUIDED_STORAGE_VERSION,
         active_step_id: lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default(),
+        active_slide_key: guided_slides::build_guided_slides(lesson)
+            .first()
+            .map(|slide| slide.key.clone())
+            .unwrap_or_default(),
         completed_step_ids: Vec::new(),
         answers: std::collections::BTreeMap::new(),
         drafts: std::collections::BTreeMap::new(),
@@ -6251,6 +8455,17 @@ pub fn valid_guided_progress(lesson: &GuidedLesson, saved: &GuidedProgress) -> b
     }
     let ids: Vec<&str> = lesson.steps.iter().map(|s| s.id).collect();
     if ids.is_empty() || !ids.iter().any(|id| *id == saved.active_step_id.as_str()) {
+        return false;
+    }
+    if saved.active_slide_key.chars().count() > guided_slides::MAX_SLIDE_KEY_LENGTH {
+        return false;
+    }
+    if !saved.active_slide_key.is_empty()
+        && !saved
+            .active_slide_key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return false;
     }
     let completed: std::collections::BTreeSet<&str> =
@@ -6347,6 +8562,7 @@ pub fn parse_guided_progress(
         return Err(GUIDED_PROGRESS_INVALID_MSG.to_string());
     }
     ensure_choice_option_orders(lesson, &mut saved, rng);
+    guided_slides::normalize_slide_key(lesson, &mut saved);
     Ok(saved)
 }
 
@@ -6878,65 +9094,669 @@ fn first_difference(expected: &str, actual: &str) -> Option<(usize, String, Stri
 
 fn exact_output_feedback(expected: &str, actual: &str) -> String {
     if actual.trim().is_empty() {
-        return "The console is empty. Your code ran, but it did not print anything. Add a print() statement and run it again.".to_string();
+        return "What happened: your code ran, but nothing was printed.\nWhy: the console only shows what print() sends to it, and no print() ran.\nHow to fix: add a print() statement that shows the expected result, then run the code again.\nExample: print(\"Your answer here\")".to_string();
     }
     if actual.to_lowercase() == expected.to_lowercase() && actual != expected {
-        return "The words are right, but the capitalisation is different. Python output is case-sensitive, so Hello and hello are not the same.".to_string();
+        return "What happened: the words are right, but the capitalisation is different.\nWhy: Python output is case-sensitive, so Hello and hello are not the same.\nHow to fix: match the expected capital letters exactly in your print() text.".to_string();
     }
+    let expected_lines: Vec<&str> = expected.lines().collect();
+    let actual_lines: Vec<&str> = actual.lines().collect();
     if let Some((line, e, a)) = first_difference(expected, actual) {
+        if a == "(no line)" {
+            return format!(
+                "What happened: your output stopped early after {} line{}; the expected output has {} lines.\nWhy: a print() for line {line} never ran, or a loop or branch stopped before it.\nWhere: line {line} should show \"{e}\" but the console shows nothing there.\nHow to fix: check that every expected line has its own print(), and that no condition or break skips the last ones.",
+                actual_lines.len(),
+                if actual_lines.len() == 1 { "" } else { "s" },
+                expected_lines.len()
+            );
+        }
+        if e == "(no line)" {
+            return format!(
+                "What happened: your output has extra line{} beyond the expected {}.\nWhy: something printed after the expected output should have ended, often a print() inside a loop that also runs for the final value.\nWhere: line {line} shows \"{a}\" but nothing is expected there.\nHow to fix: move that print() outside the loop, or stop the loop or branch so the extra line is never printed.",
+                if actual_lines.len() == expected_lines.len() + 1 { "" } else { "s" },
+                expected_lines.len()
+            );
+        }
         return format!(
-            "Your output differs at line {line}. Expected \"{e}\" but the console shows \"{a}\". Check spelling, spaces, punctuation, and the order of your print() statements."
+            "What happened: your output differs at line {line}.\nWhy: Python prints exactly the text and order your statements produce, so one different word, space or order changes that line.\nWhere: line {line} should be \"{e}\" but the console shows \"{a}\".\nHow to fix: compare the two lines word by word - spelling, spaces, punctuation and capital letters - then check the print() that makes this line.",
         );
     }
-    "Your output is close, but it does not match exactly. Compare the expected and actual panels line by line.".to_string()
+    "What happened: your output is close, but it does not match exactly.\nWhy: Python compares the whole output text, including trailing spaces on a line.\nHow to fix: compare the expected and actual panels line by line, including spaces at the ends of lines.".to_string()
 }
 
-pub fn python_error_feedback(error: &str, source: &str) -> String {
-    if error.contains("PermissionError") && regex_search("\\bPrint\\s*\\(", "", source) {
-        return "Python is case-sensitive. Print with a capital P is not the built-in function; write print with a lowercase p and run the program again.".to_string();
-    }
-    let hints: [(&str, &str); 8] = [
-        (
-            "IndentationError|unexpected indent|expected an indented block",
-            "Check the spaces at the start of the line. Python uses indentation to decide which lines belong to a block.",
-        ),
-        (
-            "PermissionError.*beginner-safe",
-            "This practice runner only allows the functions introduced so far. Check spelling and capitalisation; the output function is print, all lowercase.",
-        ),
-        (
-            "SyntaxError.*(?:unterminated|EOL|string literal)|unterminated string",
-            "A quotation mark is probably missing. Every opening quote needs a matching closing quote.",
-        ),
-        (
-            "SyntaxError.*(?:was never closed|\\)|\\])|unexpected EOF",
-            "A bracket is probably missing. Check that every opening parenthesis has a closing parenthesis.",
-        ),
-        (
-            "NameError.*name ['\"]?(Print|Println|PRINT)",
-            "Python is case-sensitive. The built-in function is spelled print, with a lowercase p.",
-        ),
-        (
-            "NameError",
-            "Python does not recognise a name in your code. Check spelling, capitalisation, and whether you wrapped text in quotes.",
-        ),
-        ("TypeError", "The values and the operation do not match. Check whether you are mixing text and numbers or missing quotation marks."),
-        (
-            "ZeroDivisionError",
-            "A calculation tried to divide by zero. Check the values used in the division.",
-        ),
-    ];
-    let last_line = error
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .last()
-        .unwrap_or("Unknown Python error");
-    for (pattern, hint) in hints {
-        if regex_search(pattern, "i", error) {
-            return format!("Python stopped with an error. {hint} The error message says: {last_line}");
+fn byte_offset_from_error(error: &str) -> Option<usize> {
+    for marker in ["byte offset ", "offset "] {
+        if let Some(index) = error.find(marker) {
+            let digits: String = error[index + marker.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(offset) = digits.parse::<usize>() {
+                return Some(offset);
+            }
         }
     }
-    format!("Python stopped with an error. Read the last line of the message first: {last_line}")
+    None
+}
+
+fn line_column_at(source: &str, offset: usize) -> (usize, usize) {
+    let mut boundary = offset.min(source.len());
+    while boundary > 0 && !source.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    let before = &source[..boundary];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map(|text| text.chars().count() + 1)
+        .unwrap_or(1);
+    (line, column)
+}
+
+/// Extracts the first quoted value from an error message such as
+/// `KeyError: 'name'` or `NameError: name 'Print' is not defined`.
+fn error_quoted_value(error: &str) -> Option<String> {
+    let chars: Vec<char> = error.chars().collect();
+    let start = chars.iter().position(|c| *c == '\'' || *c == '"')?;
+    let quote = chars[start];
+    let rest = &chars[start + 1..];
+    let end = rest.iter().position(|c| *c == quote)?;
+    let value: String = rest[..end].iter().collect();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn quoted_repr(value: &str) -> String {
+    if value.contains('"') && !value.contains('\'') {
+        format!("'{value}'")
+    } else {
+        format!("\"{value}\"")
+    }
+}
+
+fn line_containing(source: &str, needle: &str) -> Option<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(needle))
+        .map(|(index, line)| (index + 1, line.trim().to_string()))
+}
+
+fn last_line_containing(source: &str, needle: &str) -> Option<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(needle))
+        .last()
+        .map(|(index, line)| (index + 1, line.trim().to_string()))
+}
+
+fn identifier_before(text: &str, marker: char) -> Option<String> {
+    let idx = text.find(marker)?;
+    let before = text[..idx].trim_end();
+    let ident: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    if ident.is_empty() || ident.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        None
+    } else {
+        Some(ident)
+    }
+}
+
+fn indent_width(line: &str) -> usize {
+    let mut width = 0usize;
+    for ch in line.chars() {
+        match ch {
+            ' ' => width += 1,
+            '\t' => width += 4,
+            _ => break,
+        }
+    }
+    width
+}
+
+fn list_literal_len(source: &str, var: &str) -> Option<usize> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let prefix = format!("{var} =");
+        if let Some(rest) = trimmed.strip_prefix(&prefix) {
+            let rest = rest.trim();
+            if !rest.starts_with('[') {
+                continue;
+            }
+            let end = rest.rfind(']')?;
+            let inner = &rest[1..end];
+            if inner.trim().is_empty() {
+                return Some(0);
+            }
+            let mut depth = 0i32;
+            let mut commas = 0usize;
+            let mut quote: Option<char> = None;
+            let mut escaped = false;
+            for ch in inner.chars() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' {
+                    escaped = true;
+                    continue;
+                }
+                if let Some(q) = quote {
+                    if ch == q {
+                        quote = None;
+                    }
+                    continue;
+                }
+                match ch {
+                    '\'' | '"' => quote = Some(ch),
+                    '[' | '{' | '(' => depth += 1,
+                    ']' | '}' | ')' => depth -= 1,
+                    ',' if depth == 0 => commas += 1,
+                    _ => {}
+                }
+            }
+            return Some(commas + 1);
+        }
+    }
+    None
+}
+
+/// Finds a subscript read such as `values[2]`, preferring lines inside print().
+fn subscript_info(source: &str) -> Option<(String, String, usize, String)> {
+    for prefer_print in [true, false] {
+        for (index, line) in source.lines().enumerate() {
+            if prefer_print && !line.contains("print(") {
+                continue;
+            }
+            let Some(open) = line.find('[') else {
+                continue;
+            };
+            let Some(close_rel) = line[open..].find(']') else {
+                continue;
+            };
+            let inside = line[open + 1..open + close_rel].trim();
+            if inside.is_empty() || inside.contains(':') || inside.contains(',') || inside.contains('=') {
+                continue;
+            }
+            if let Some(var) = identifier_before(line, '[') {
+                return Some((var, inside.to_string(), index + 1, line.trim().to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// Locates the while-loop update line for the tested variable, if present.
+fn loop_update_info(source: &str) -> Option<(usize, String, String, bool)> {
+    let lines: Vec<&str> = source.lines().collect();
+    let while_idx = lines.iter().position(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with("while ") || trimmed.starts_with("while\t")
+    })?;
+    let while_line = lines[while_idx];
+    let condition = while_line.trim_start().strip_prefix("while")?.trim();
+    let var: String = condition
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if var.is_empty() {
+        return None;
+    }
+    let while_indent = indent_width(while_line);
+    for (index, line) in lines.iter().enumerate().skip(while_idx + 1) {
+        let trimmed = line.trim();
+        let is_update = trimmed.starts_with(&format!("{var} +="))
+            || trimmed.starts_with(&format!("{var} -="))
+            || trimmed.starts_with(&format!("{var} ="))
+            || trimmed.starts_with(&format!("{var} *="))
+            || trimmed.starts_with(&format!("{var} %="));
+        if is_update {
+            return Some((
+                index + 1,
+                trimmed.to_string(),
+                while_line.trim().to_string(),
+                indent_width(line) <= while_indent,
+            ));
+        }
+    }
+    None
+}
+
+fn range_call_args(line: &str) -> Option<Vec<String>> {
+    let start = line.find("range(")? + 6;
+    let rest = &line[start..];
+    let end = rest.find(')')?;
+    Some(
+        rest[..end]
+            .split(',')
+            .map(|arg| arg.trim().to_string())
+            .collect(),
+    )
+}
+
+fn for_loop_var(source: &str) -> Option<String> {
+    for line in source.lines() {
+        if let Some(rest) = line.trim().strip_prefix("for ") {
+            let var: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !var.is_empty() {
+                return Some(var);
+            }
+        }
+    }
+    None
+}
+
+/// Turns a raw Python error into a beginner-readable explanation in four
+/// parts: what happened, why, where, and how to fix it, with an example
+/// built from the student's own code where possible. The raw error itself
+/// is shown separately in the console, so it is not repeated here.
+pub fn python_error_feedback(error: &str, source: &str) -> String {
+    if error.trim().is_empty() {
+        return String::new();
+    }
+    let lower = error.to_lowercase();
+    let (headline, why, fix, example, hint): (String, String, String, String, Option<(usize, String)>) =
+        if lower.contains("permissionerror") && source.contains("Print(") {
+            (
+                "This sandbox only allows the functions taught so far.".to_string(),
+                "Python is case-sensitive, so Print with a capital P is a different name from the built-in print. The sandbox does not know a function called Print.".to_string(),
+                "Use print with a lowercase p.".to_string(),
+                "print(\"Hello\")".to_string(),
+                line_containing(source, "Print("),
+            )
+        } else if lower.contains("toomuchoutput") || lower.contains("too much output") {
+            let print_line = last_line_containing(source, "print(");
+            let var = for_loop_var(source).or_else(|| {
+                loop_update_info(source).and_then(|(_, _, _, _)| {
+                    let while_line = line_containing(source, "while")?;
+                    let condition = while_line.1.strip_prefix("while")?.trim();
+                    let name: String = condition
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if name.is_empty() {
+                        None
+                    } else {
+                        Some(name)
+                    }
+                })
+            });
+            let example = match &var {
+                Some(name) => format!(
+                    "total = 0\nfor {name} in range(1, 5):\n    total += {name}\nprint(total)  # outside the loop: runs once when the loop finishes"
+                ),
+                None => "total = 0\nfor value in range(1, 5):\n    total += value\nprint(total)  # outside the loop: runs once".to_string(),
+            };
+            (
+                "The program printed too much output, so it was stopped.".to_string(),
+                "A loop kept repeating and its print() ran on every pass, flooding the console with line after line. This is different from a program that runs too long silently: here the endless printing is the problem, so the run was stopped at the output limit.".to_string(),
+                "Make the loop finish (update the tested value, or use break), or move the final print() outside the loop so it runs once. Check the indentation of the print() line.".to_string(),
+                example,
+                print_line,
+            )
+        } else if lower.contains("ran for too long") {
+            let update = loop_update_info(source);
+            let while_line = line_containing(source, "while");
+            let (why, fix, example, hint) = match &update {
+                Some((line_no, update_text, while_text, true)) => (
+                    "The line that changes the loop condition sits outside the indented block, so it never runs while the loop repeats. The condition stays True on every pass, so the loop repeats forever.".to_string(),
+                    "Indent the update line so it sits inside the block, at the same level as the other lines that run on every pass.".to_string(),
+                    format!("{while_text}\n    ...\n    {update_text}  # indented: runs on every pass, so the condition can become False"),
+                    Some((*line_no, update_text.clone())),
+                ),
+                Some((_, update_text, while_text, false)) => (
+                    "The loop keeps repeating because its condition never becomes False: the tested value does not move toward the stopping condition on every pass. A continue can also skip the update and freeze the condition.".to_string(),
+                    "Make sure the tested value moves toward False on every pass, and that no continue skips the update line.".to_string(),
+                    format!("{while_text}\n    ...\n    {update_text}  # runs on every pass, including after continue"),
+                    while_line.clone(),
+                ),
+                None => (
+                    "Nothing inside the loop changes the value tested in the while condition, so the condition stays True forever.".to_string(),
+                    "Add an update line inside the block that changes the tested value on every pass.".to_string(),
+                    "count = 0\nwhile count < 3:\n    print(count)\n    count += 1  # update inside the block: the loop can finish".to_string(),
+                    while_line.clone(),
+                ),
+            };
+            (
+                "The program did not finish, so it was stopped (timeout).".to_string(),
+                why,
+                fix,
+                example,
+                hint,
+            )
+        } else if lower.contains("unexpected string")
+            || lower.contains("unterminated string")
+            || lower.contains("eol while scanning")
+            || lower.contains("string literal")
+        {
+            (
+                "A quotation mark is missing.".to_string(),
+                "Python reads text between a matching pair of quotes. When the closing quote is missing, Python keeps reading to the end of the line looking for it and then stops.".to_string(),
+                "Close the text with the same quote character that opened it, before the closing parenthesis.".to_string(),
+                "print(\"Python is readable\")".to_string(),
+                None,
+            )
+        } else if lower.contains("expected an indented block") {
+            (
+                "The line after a colon is not indented.".to_string(),
+                "In Python the indentation is what shows which lines belong to a block. A heading such as if or for must be followed by an indented block.".to_string(),
+                "Add four spaces at the start of the line that belongs inside the block.".to_string(),
+                "if True:\n    print(\"inside the block\")".to_string(),
+                None,
+            )
+        } else if lower.contains("unexpected indent") {
+            (
+                "A line starts with more spaces than Python expects.".to_string(),
+                "Extra indentation makes Python think the line starts a new block where none is allowed.".to_string(),
+                "Remove the extra spaces, or move the line under the block it belongs to.".to_string(),
+                "print(\"outside\")\nif True:\n    print(\"inside\")".to_string(),
+                None,
+            )
+        } else if lower.contains("unindent does not match") {
+            (
+                "The indentation does not line up with any surrounding block.".to_string(),
+                "Python matches each line to one block level by its number of spaces. This line matches no level that is currently open.".to_string(),
+                "Use the same number of spaces as the block you are returning to, usually four spaces per level.".to_string(),
+                "if True:\n    print(\"one\")\n    print(\"two\")".to_string(),
+                None,
+            )
+        } else if lower.contains("was never closed")
+            || lower.contains("unexpected eof")
+            || lower.contains("expected ')'")
+            || lower.contains("expected \")")
+        {
+            (
+                "A bracket is missing.".to_string(),
+                "Every opening parenthesis or bracket needs a matching closing one. Python reached the end of the code still waiting for the closer.".to_string(),
+                "Count the opening and closing parentheses on the reported line and add the missing closer.".to_string(),
+                "print(\"Hello\")".to_string(),
+                None,
+            )
+        } else if lower.contains("nameerror") {
+            let name = error_quoted_value(error).unwrap_or_else(|| "that name".to_string());
+            if name == "Print" {
+                (
+                    "Python does not recognise the name 'Print'.".to_string(),
+                    "print is a built-in function with a lowercase p. Python is case-sensitive, so Print is simply an unknown name.".to_string(),
+                    "Use print with a lowercase p.".to_string(),
+                    "print(\"Hello\")  # not Print(\"Hello\")".to_string(),
+                    line_containing(source, "Print"),
+                )
+            } else {
+                let repr = quoted_repr(&name);
+                (
+                    format!("Python does not recognise the name {repr}."),
+                    "A name must be assigned before it is used, or be a built-in such as print. Text values also need quotes: a bare word is treated as a name, not as text.".to_string(),
+                    format!("Check the spelling of {repr}. If it is your own variable, assign it before this line. If it is text you want to display, put it inside quotes."),
+                    format!("print({repr})  # {name} as text, inside quotes"),
+                    line_containing(source, &name),
+                )
+            }
+        } else if lower.contains("keyerror") {
+            let key_value = error_quoted_value(error);
+            let key_repr = key_value
+                .as_deref()
+                .map(quoted_repr)
+                .unwrap_or_else(|| "\"that key\"".to_string());
+            let subscript_line = line_containing(source, &format!("[{key_repr}]"))
+                .or_else(|| key_value.as_deref().and_then(|key| line_containing(source, key)));
+            let var = subscript_line
+                .as_ref()
+                .and_then(|(_, line)| identifier_before(line, '['));
+            let (fix, example) = match &var {
+                Some(var) => {
+                    let assignment = line_containing(source, &format!("{var} ="))
+                        .map(|(_, line)| format!("{line}\n"))
+                        .unwrap_or_default();
+                    (
+                        format!("Use {var}.get({key_repr}, \"not found\") when the key may be missing, or check `if {key_repr} in {var}` first. To see which keys exist, run print({var}.keys())."),
+                        format!("{assignment}print({var}.get({key_repr}, \"not found\"))"),
+                    )
+                }
+                None => (
+                    format!("Use the_dictionary.get({key_repr}, \"not found\") when the key may be missing, or check `if {key_repr} in the_dictionary` first. To see which keys exist, print the dictionary."),
+                    format!("data = {{\"name\": \"Asha\"}}\nprint(data.get({key_repr}, \"not found\"))"),
+                ),
+            };
+            let fix = fix.replace("the_dictionary", "the dictionary");
+            (
+                format!("Python could not find the key {key_repr} in the dictionary."),
+                "The dictionary has no entry stored under that key. Reading it with [key] asks Python for a value that was never stored, so Python stops with KeyError instead of inventing one.".to_string(),
+                fix,
+                example,
+                subscript_line,
+            )
+        } else if lower.contains("indexerror") {
+            if lower.contains("pop from empty") {
+                let var = line_containing(source, ".pop(")
+                    .and_then(|(_, line)| identifier_before(&line, '.'))
+                    .unwrap_or_else(|| "the list".to_string());
+                (
+                    format!("Python tried to remove an item from the empty list {var}."),
+                    format!("{var} has no items left to remove, so pop() has nothing to return."),
+                    format!("Check `if {var}:` before calling pop(), or only pop as many times as the list has items."),
+                    format!("if {var}:\n    print({var}.pop())"),
+                    line_containing(source, ".pop("),
+                )
+            } else {
+                let info = subscript_info(source);
+                let (var, index_text, hint) = match &info {
+                    Some((var, index, line_no, line)) => {
+                        (var.clone(), index.clone(), Some((*line_no, line.clone())))
+                    }
+                    None => ("the list".to_string(), "that index".to_string(), None),
+                };
+                let len_opt = if var == "the list" {
+                    None
+                } else {
+                    list_literal_len(source, &var)
+                };
+                let (why, fix, example) = match (len_opt, &var) {
+                    (Some(len), var) if index_text.parse::<i64>().is_ok() => {
+                        let last = (len as i64 - 1).max(0);
+                        let assignment = line_containing(source, &format!("{var} ="))
+                            .map(|(_, line)| format!("{line}\n"))
+                            .unwrap_or_default();
+                        (
+                            format!("{var} has {len} item{}, so the valid indexes are 0 to {last}. Index {index_text} is outside that range, and negative indexes count back from the end.", if len == 1 { "" } else { "s" }),
+                            format!("Use an index between 0 and {last} for this list, or check the index with len({var}) before reading."),
+                            format!("{assignment}print({var}[{last}])  # the last valid index"),
+                        )
+                    }
+                    (Some(len), var) => {
+                        let assignment = line_containing(source, &format!("{var} ="))
+                            .map(|(_, line)| format!("{line}\n"))
+                            .unwrap_or_default();
+                        (
+                            format!("{var} has {len} item{}, so valid indexes run from 0 to {}. The index used here points outside that range.", if len == 1 { "" } else { "s" }, (len as i64 - 1).max(0)),
+                            format!("Check the index against len({var}) before reading, for example `if {index_text} < len({var}):`."),
+                            format!("{assignment}print({var}[len({var}) - 1])  # the last item, always in range"),
+                        )
+                    }
+                    (None, var) if var != "the list" => (
+                        format!("Valid indexes for {var} run from 0 to len({var}) - 1, and negative indexes count back from the end. The index used here is outside that range."),
+                        format!("Check the index against len({var}) before reading, or use {var}[len({var}) - 1] for the last item."),
+                        format!("print({var}[len({var}) - 1])  # the last item, always in range"),
+                    ),
+                    _ => (
+                        "Valid indexes run from 0 to one less than the number of items. The index used here points outside the list.".to_string(),
+                        "Check the list length with len() and keep the index between 0 and len(list) - 1.".to_string(),
+                        "values = [10, 20]\nprint(values[0])  # first item; the last is values[len(values) - 1]".to_string(),
+                    ),
+                };
+                (
+                    "The index is outside the list.".to_string(),
+                    why,
+                    fix,
+                    example,
+                    hint,
+                )
+            }
+        } else if lower.contains("valueerror") && lower.contains("range() arg 3 must not be zero") {
+            let range_line = line_containing(source, "range(");
+            let args = range_line
+                .as_ref()
+                .and_then(|(_, line)| range_call_args(line));
+            let fixed_call = match &args {
+                Some(args) if args.len() >= 2 => format!("range({}, {}, 1)", args[0], args[1]),
+                _ => "range(1, 5, 1)".to_string(),
+            };
+            (
+                "range() was given a step of 0.".to_string(),
+                "The third argument of range() is the step: the sequence starts at the first value and adds the step on every pass. A step of 0 would produce the same value forever, so Python refuses it.".to_string(),
+                format!("Use a non-zero step instead, such as {fixed_call}. Step 1 counts up by ones; step -1 counts down."),
+                format!("for value in {fixed_call}:\n    print(value)"),
+                range_line,
+            )
+        } else if lower.contains("valueerror") && lower.contains("slice step cannot be zero") {
+            (
+                "A slice step of 0 is not allowed.".to_string(),
+                "In a slice such as values[start:stop:step], the step says how far to move after each item. A step of 0 would never move anywhere.".to_string(),
+                "Use step 1, or leave the last part out: values[start:stop].".to_string(),
+                "values = [10, 20, 30]\nprint(values[0:3:1])".to_string(),
+                line_containing(source, "::"),
+            )
+        } else if lower.contains("valueerror")
+            && (lower.contains("invalid literal for int") || lower.contains("could not convert string to float"))
+        {
+            let value = error_quoted_value(error);
+            let value_repr = value
+                .as_deref()
+                .map(quoted_repr)
+                .unwrap_or_else(|| "\"that text\"".to_string());
+            (
+                format!("Python could not turn {value_repr} into a number."),
+                "int() and float() can only convert text that holds a number: digits, an optional sign, and (for float) one decimal point. Letters or symbols in the text stop the conversion.".to_string(),
+                "Check that the text really holds a number before converting. For whole numbers, value.isdigit() tests this safely.".to_string(),
+                "value = \"42\"\nprint(int(value))  # digits only: converts cleanly".to_string(),
+                line_containing(source, "int(").or_else(|| line_containing(source, "float(")),
+            )
+        } else if lower.contains("valueerror") && lower.contains("not in list") {
+            let value = error_quoted_value(error);
+            let value_repr = value
+                .as_deref()
+                .map(quoted_repr)
+                .unwrap_or_else(|| "\"that value\"".to_string());
+            let remove_line = line_containing(source, ".remove(");
+            let var = remove_line
+                .as_ref()
+                .and_then(|(_, line)| identifier_before(line, '.'))
+                .unwrap_or_else(|| "the list".to_string());
+            (
+                format!("The list does not contain {value_repr} to remove."),
+                format!("remove() deletes the first item that equals the given value and raises ValueError when no item matches, because there is nothing to delete."),
+                format!("Check first with `if {value_repr} in {var}:`, and only then call {var}.remove({value_repr})."),
+                format!("if {value_repr} in {var}:\n    {var}.remove({value_repr})"),
+                remove_line,
+            )
+        } else if lower.contains("valueerror") {
+            (
+                "Python was given a value it cannot use that way.".to_string(),
+                "The value itself may be fine for other operations, but this operation needs a different kind of value, or a value inside a valid range.".to_string(),
+                "Check the value on the reported line: what kind of value is it, and is it inside the range this operation allows?".to_string(),
+                "value = \"42\"\nprint(int(value))  # a number held as text, converted safely".to_string(),
+                None,
+            )
+        } else if lower.contains("typeerror") && lower.contains("does not support item assignment") {
+            (
+                "Strings cannot be changed one character at a time.".to_string(),
+                "Text in Python is fixed once created: name[0] = \"a\" tries to rewrite a character inside the existing string, which Python does not allow.".to_string(),
+                "Build a new string instead, for example by joining the replacement character with name[1:], then assign it back to the same name.".to_string(),
+                "name = \"Asha\"\nname = \"a\" + name[1:]\nprint(name)  # asha".to_string(),
+                line_containing(source, "] ="),
+            )
+        } else if lower.contains("typeerror") {
+            (
+                "The values and the operation do not match.".to_string(),
+                "Each operation needs particular kinds of values: numbers for arithmetic, text for joining, and so on. This operation received a value of the wrong kind.".to_string(),
+                "Check whether you are mixing text and numbers, and convert with str() or int() when needed.".to_string(),
+                "score = 82\nprint(\"Score: \" + str(score))".to_string(),
+                None,
+            )
+        } else if lower.contains("zerodivisionerror") {
+            (
+                "A calculation tried to divide by zero.".to_string(),
+                "Division by zero has no meaningful answer, so Python stops instead of guessing one.".to_string(),
+                "Check the value used as the divisor before dividing, and guard it if it can be zero.".to_string(),
+                "total = 10\ncount = 2\nprint(total / count)".to_string(),
+                None,
+            )
+        } else if lower.contains("syntaxerror") || lower.contains("indentationerror") {
+            (
+                "Python could not understand the structure of the code.".to_string(),
+                "The parser reads punctuation and indentation before any line runs. Something on the reported line breaks that structure, so no line runs at all.".to_string(),
+                "Check the punctuation on the reported line: quotes, parentheses, and the colon at the end of if, for, and def lines.".to_string(),
+                "if score >= 50:\n    print(\"Pass\")".to_string(),
+                None,
+            )
+        } else {
+            (
+                "Python stopped with an error.".to_string(),
+                "Something on the reported line does not match what that operation allows.".to_string(),
+                "Read the line named under Where, check spelling and the values it uses, fix one thing, and run again.".to_string(),
+                "print(\"Hello\")".to_string(),
+                None,
+            )
+        };
+
+    let mut where_info: Option<(usize, String, Option<usize>)> =
+        hint.map(|(line, text)| (line, text, None));
+    if let Some(offset) = byte_offset_from_error(error) {
+        // An EOF error points past the last character. Trim trailing
+        // whitespace first so the location lands on the last real line
+        // instead of an empty line after the code.
+        let effective = source.trim_end();
+        let clamped = offset.min(effective.len());
+        let (mut line, column) = line_column_at(effective, clamped);
+        let mut text = effective.lines().nth(line.saturating_sub(1)).unwrap_or("").to_string();
+        let mut where_column = Some(column);
+        if text.trim().is_empty() {
+            if let Some((last_line, last_text)) = effective
+                .lines()
+                .enumerate()
+                .filter(|(_, candidate)| !candidate.trim().is_empty())
+                .last()
+                .map(|(index, candidate)| (index + 1, candidate.to_string()))
+            {
+                line = last_line;
+                text = last_text;
+                where_column = None;
+            }
+        }
+        where_info = Some((line, text, where_column));
+    }
+
+    let mut message = format!("What happened: {headline}\nWhy: {why}");
+    if let Some((line, text, column)) = where_info {
+        message.push_str(&format!(
+            "\nWhere: line {line}{}\n  {text}",
+            column
+                .map(|value| format!(", column {value}"))
+                .unwrap_or_default()
+        ));
+        if let Some(value) = column {
+            message.push_str(&format!("\n  {}{}", " ".repeat(value.saturating_sub(1)), "^"));
+        }
+    }
+    message.push_str(&format!(
+        "\nHow to fix: {fix}\nExample:\n  {}",
+        example.replace('\n', "\n  ")
+    ));
+    message
 }
 
 fn contains_word(text: &str, word: &str) -> bool {
@@ -6972,14 +9792,16 @@ fn has_all_substring(text: &str, words: &[&str]) -> bool {
 
 /// Returns Some(Ok(true)) pass, Some(Ok(false)) fail-default, Some(Err(msg)) fail-custom.
 fn custom_text_validator(
-    lesson_sort: u32,
+    _lesson_sort: u32,
     step: &GuidedStep,
     normalized: &str,
     original: &str,
 ) -> Option<Result<bool, String>> {
     let len = normalized.chars().count();
-    let result: Result<bool, String> = match (lesson_sort, step.id) {
-        (1, "guided-alarm") => {
+    // Step ids are unique per activity kind across the curriculum, so the
+    // validator stays attached to its activity even when lessons are merged.
+    let result: Result<bool, String> = match step.id {
+        "guided-alarm" => {
             let newline_count = original.matches('\n').count();
             let numbered = regex_search("(?:^|\\s)(?:1[.)]|2[.)]|3[.)])", "", original);
             let complete = has_all_substring(normalized, &["time", "save", "compare", "alert", "dismiss"]);
@@ -6991,7 +9813,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (1, "independent-task") => {
+        "independent-task" => {
             let steps = original.matches('\n').count() + 1;
             let vague = has_any_word(normalized, &["do it", "stuff", "things", "properly", "appropriately", "etc", "etc."]);
             if steps < 5 {
@@ -7004,7 +9826,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (3, "guided-scenario") => {
+        "guided-scenario" => {
             let has_input = has_any_word(normalized, &["spreadsheet", "data", "record", "records", "attendance", "marks", "file", "register"]);
             let has_process = has_any_word(normalized, &["calculate", "compute", "average", "percentage", "compare", "filter", "clean", "sort", "total", "percent"]);
             let has_output = has_any_word(normalized, &["report", "list", "show", "display", "print", "warning", "output", "highlight", "name", "names"]);
@@ -7020,7 +9842,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (3, "independent-idea") => {
+        "independent-idea" => {
             let has_input = has_any_word(normalized, &["input", "read", "receive", "collect", "enter", "file", "form", "data", "list", "number", "name", "records", "spreadsheet"]);
             let has_process = has_any_word(normalized, &["sort", "calculate", "check", "compare", "clean", "analyse", "analyze", "summarise", "summarize", "filter", "rename", "generate", "count", "average", "total"]);
             let has_output = has_any_word(normalized, &["output", "show", "display", "report", "print", "save", "file", "chart", "message", "result", "list", "warning"]);
@@ -7032,7 +9854,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (4, "guided") => {
+        "guided" => {
             let has_browser = has_any_word(normalized, &["javascript", "browser", "client-side", "html", "css"]);
             let has_server = has_any_word(normalized, &["server", "backend", "python", "java", "node", "database", "stored", "save", "record", "records", "account", "accounts"]);
             let has_reason = has_any_word(normalized, &["instant", "immediate", "responsive", "react", "click", "interaction", "animation", "animations", "storage", "store", "saved", "rules", "secure", "ecosystem", "readable"]);
@@ -7048,22 +9870,25 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (4, "independent-language") => {
+        "independent-language" => {
             let mentions_language = has_any_word(normalized, &["python", "javascript", "java", "c"]);
-            let categories = [
-                has_any_word(normalized, &["pandas", "numpy", "matplotlib", "libraries", "ecosystem", "packages", "charts", "chart", "csv"]),
-                has_any_word(normalized, &["readable", "easy to write", "easy to maintain", "quick to develop", "fast to develop", "productive", "development speed"]),
-                has_any_word(normalized, &["browser", "web", "server", "platform", "runs in", "runs on", "run in", "run on", "deployment"]),
-                has_any_word(normalized, &["performance", "fast", "speed", "control", "low-level", "low level", "small runtime", "efficient"]),
-                has_any_word(normalized, &["tooling", "community", "documentation", "support", "popular", "mature"]),
+            let reason_groups = [
+                has_any_word(normalized, &["pandas", "numpy", "matplotlib", "library", "libraries", "ecosystem", "package", "packages", "charts", "chart", "csv", "data"]),
+                has_any_word(normalized, &["readable", "easy", "simple", "clear", "beginner", "maintain", "productive", "quick to develop", "fast to develop", "development speed", "syntax"]),
+                has_any_word(normalized, &["browser", "web", "server", "platform", "runs in", "runs on", "run in", "run on", "deployment", "cross-platform"]),
+                has_any_word(normalized, &["performance", "fast", "speed", "control", "low-level", "low level", "small runtime", "efficient", "memory"]),
+                has_any_word(normalized, &["tooling", "community", "documentation", "support", "popular", "mature", "debug"]),
             ]
-            .iter()
-            .filter(|b| **b)
+            .into_iter()
+            .filter(|matched| *matched)
             .count();
-            let tradeoff = has_any_word(normalized, &["trade-off", "tradeoff", "trade off", "slower", "memory", "boilerplate", "complexity", "limitation", "downside", "however", "but", "harder", "less suitable", "more work", "overhead"]);
+            let reason_link = has_any_word(normalized, &["because", "since", "due to", "reason", "advantage", "benefit", "helps", "allows", "makes"]);
+            let tradeoff = has_any_word(normalized, &["trade-off", "tradeoff", "trade off", "slower", "memory", "boilerplate", "complexity", "limitation", "downside", "however", "but", "though", "harder", "less suitable", "more work", "overhead", "cost", "not as"]);
             if !mentions_language {
                 Err("Name one language clearly: Python, C, JavaScript, or Java. There is no single forced answer, but your choice must be explicit.".to_string())
-            } else if categories < 2 {
+            } else if reason_groups == 0 && !reason_link {
+                Err("Explain why: connect your choice to the task with at least one reason (libraries, readability, platform fit, performance, or tooling).".to_string())
+            } else if reason_groups + usize::from(reason_link) < 2 {
                 Err("Give at least two different kinds of reason, such as available libraries, readability, platform fit, performance, or tooling. One reason is not enough.".to_string())
             } else if !tradeoff {
                 Err("Name one honest trade-off or cost of your choice, such as speed, memory, extra boilerplate, or harder deployment.".to_string())
@@ -7073,7 +9898,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (5, "independent-fix") => {
+        "independent-fix" => {
             let directory = has_any_word(normalized, &["folder", "directory", "desktop", "cd", "working directory", "path"]);
             let name = normalized.contains("file name")
                 || normalized.contains("filename")
@@ -7090,7 +9915,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (6, "independent-checklist") => {
+        "independent-checklist" => {
             let python = contains_word(normalized, "python");
             let vscode = normalized.contains("vs code")
                 || normalized.contains("vscode")
@@ -7111,7 +9936,7 @@ fn custom_text_validator(
                 Ok(true)
             }
         }
-        (10, "independent-explain") => {
+        "independent-explain" => {
             let block = has_any_word(normalized, &["block", "group", "suite", "belong", "inside", "body", "part of"]);
             let space = has_any_word(normalized, &["indent", "indentation", "spaces", "whitespace", "tab"]);
             let problem = has_any_word(normalized, &["error", "fail", "invalid", "inconsistent", "wrong", "crash", "stop"]);
@@ -7121,6 +9946,104 @@ fn custom_text_validator(
                 Err("Add what goes wrong when indentation is inconsistent, such as an IndentationError.".to_string())
             } else if len < 60 {
                 Err("Develop the explanation into at least two complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        "m3-explain-return" => {
+            let mentions_print = contains_word(normalized, "print");
+            let mentions_return = contains_word(normalized, "return");
+            let mentions_none = contains_word(normalized, "none");
+            if !mentions_print || !mentions_return || !mentions_none {
+                Err("Name all three parts: what print does with the value, what the caller gets instead, and how return fixes it.".to_string())
+            } else if len < 40 {
+                Err("Write one or two complete sentences explaining the cause and the fix.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        "m3-explain-default" => {
+            let mentions_default = contains_word(normalized, "default");
+            let mentions_keyword =
+                contains_word(normalized, "keyword") || contains_word(normalized, "named");
+            let mentions_omitted = has_any_word(
+                normalized,
+                &["omit", "omitted", "missing", "only", "not supplied", "not provided", "single"],
+            );
+            if !mentions_default || !mentions_keyword || !mentions_omitted {
+                Err("Cover three ideas: the argument is omitted so the default applies, a keyword argument labels a value by name, and one situation where that helps.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences with an example call.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        "m3-explain-collections" => {
+            let mentions_key = contains_word(normalized, "key");
+            let mentions_lookup = has_any_word(
+                normalized,
+                &["lookup", "look", "name", "label", "unique", "index", "position"],
+            );
+            let mentions_error =
+                normalized.contains("keyerror") || contains_word(normalized, "error");
+            if !mentions_key || !mentions_lookup || !mentions_error {
+                Err("Cover three ideas: a dictionary is reached by key (a label), that key enables direct lookup, and a missing key raises KeyError.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences with an example.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        "m3-explain-accumulator" => {
+            let start = has_any_word(normalized, &["0", "zero", "identity", "start", "starts"]);
+            let after = has_any_word(normalized, &["after", "end", "final", "finish", "finished"]);
+            let partial = has_any_word(
+                normalized,
+                &["partial", "incomplete", "premature", "wrong", "small", "changes", "changing"],
+            );
+            if !start || !after || !partial {
+                Err("Cover three ideas: 0 is the starting value for a sum, the average needs the finished total and length, and a partial total would give a changing, too-small average.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        "m3-explain-strings" => {
+            let strip = normalized.contains("strip");
+            let space = has_any_word(normalized, &["space", "spaces", "whitespace", "blank", "empty"]);
+            let immutable = normalized.contains("immutable")
+                || normalized.contains("cannot be changed")
+                || normalized.contains("can't be changed")
+                || normalized.contains("new string");
+            if !strip || !space || !immutable {
+                Err("Cover three ideas: strip removes the outer whitespace, split then yields only real words, and immutable means operations build new strings.".to_string())
+            } else if len < 50 {
+                Err("Write two or three complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        "m3-explain-nested" => {
+            let missing = has_any_word(normalized, &["missing", "absent", "not", "never", "exist", "exists"]);
+            let error = normalized.contains("keyerror") || (contains_word(normalized, "key") && contains_word(normalized, "error"));
+            let safe = has_any_word(normalized, &["get", "in", "default", "check", "guard"]);
+            if !missing || !error || !safe {
+                Err("Cover three ideas: the key may be missing, [] raises KeyError, and get or in supplies a safe alternative.".to_string())
+            } else if len < 40 {
+                Err("Write two or three complete sentences.".to_string())
+            } else {
+                Ok(true)
+            }
+        }
+        "m3-explain-debug" => {
+            let read_error = has_any_word(normalized, &["traceback", "keyerror", "error", "last", "line"]);
+            let inspect = has_any_word(normalized, &["print", "inspect", "check", "keys", "len", "type"]);
+            let change = has_any_word(normalized, &["reproduce", "isolate", "hypothes", "rerun", "change", "one"]);
+            if !read_error || !inspect || !change {
+                Err("Cover three moves: read the traceback, inspect the actual values or keys, and change one thing before rerunning.".to_string())
+            } else if len < 40 {
+                Err("Write two or three complete sentences.".to_string())
             } else {
                 Ok(true)
             }
@@ -7142,9 +10065,21 @@ fn require_meaningful_comments(source: &str, minimum: usize) -> Option<(bool, St
     Some((false, feedback))
 }
 
+fn with_correct_prefix(message: &str) -> String {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return "Correct.".to_string();
+    }
+    if trimmed.to_lowercase().starts_with("correct") {
+        trimmed.to_string()
+    } else {
+        format!("Correct. {trimmed}")
+    }
+}
+
 pub fn validate_guided_choice(step: &GuidedStep, answer: &str) -> (bool, String) {
     if answer == step.correct {
-        return (true, step.explanation.to_string());
+        return (true, with_correct_prefix(step.explanation));
     }
     if let Some(option) = step.options.iter().find(|o| o.value == answer) {
         if !option.feedback.is_empty() {
@@ -7173,7 +10108,7 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
     if step.custom_validator {
         if let Some(outcome) = custom_text_validator(lesson_sort, step, &normalized, answer) {
             return match outcome {
-                Ok(true) => (true, step.explanation.to_string()),
+                Ok(true) => (true, with_correct_prefix(step.explanation)),
                 Ok(false) => {
                     let feedback = if step.wrong_feedback.is_empty() {
                         "That answer does not include the idea this task is checking. Re-read the prompt and try again."
@@ -7188,7 +10123,7 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
     }
     let accepted: Vec<String> = step.accepted.iter().map(|a| normalize_guided_answer(a)).collect();
     if accepted.iter().any(|a| a == &normalized) {
-        return (true, step.explanation.to_string());
+        return (true, with_correct_prefix(step.explanation));
     }
     let feedback = if step.wrong_feedback.is_empty() {
         "That answer does not match yet. Compare it with the wording used in the lesson, then try again."
@@ -7196,6 +10131,36 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
         step.wrong_feedback
     };
     (false, feedback.to_string())
+}
+
+fn m3_source_rule_is_covered_by_behavior(step_id: &str, pattern: &str) -> bool {
+    matches!(
+        (step_id, pattern),
+        ("debug-return", r"\breturn\s+a\s*\+\s*b")
+            | ("guided-average", r"\btotal\s*\+=")
+            | ("passing-count", r"\bpassed\s*\+=")
+            | ("initials", r"\binitials\s*\+=")
+            | ("robust-average", r"\btotal\s*\+=")
+    )
+}
+
+fn m3_behavior_step_is_configured(lesson_sort: u32, step_id: &str) -> bool {
+    matches!(
+        (lesson_sort, step_id),
+        (1, "guided-function" | "debug-return" | "independent-function" | "safe-divide")
+            | (2, "guided-default" | "debug-comma" | "independent-default" | "clamp")
+            | (3, "guided-list" | "debug-key" | "independent-list" | "student-dict")
+            | (4, "guided-average" | "debug-keyerror" | "independent-count" | "passing-count")
+            | (5, "guided-username" | "debug-unpack" | "independent-words" | "initials")
+            | (6, "guided-profile" | "debug-nested-index" | "independent-students" | "update-nested")
+            | (7, "debug-average" | "debug-two-bugs" | "fix-count" | "robust-average")
+            | (8, "guided-task-a" | "debug-return-place" | "independent-task-b")
+    )
+}
+
+fn has_accumulator_update(source: &str) -> bool {
+    regex_search(r"\b\w+\s*\+=", "", source)
+        || regex_search(r"\b\w+\s*=\s*\w+\s*\+\s*\w+", "", source)
 }
 
 pub fn validate_guided_code(
@@ -7207,7 +10172,6 @@ pub fn validate_guided_code(
     if !run.error.is_empty() {
         return (false, python_error_feedback(&run.error, source));
     }
-    let normalized_output = normalize_guided_output(&run.stdout);
     if step.custom_check {
         let custom_minimum = match (lesson_sort, step.id) {
             (9, "guided") => Some(1),
@@ -7223,6 +10187,674 @@ pub fn validate_guided_code(
     let Some(check) = &step.check else {
         return (false, "This activity has no checker.".to_string());
     };
+    if m3_behavior_step_is_configured(lesson_sort, step.id) {
+        let source_requires: Vec<SourceRule> = check
+            .source_requires
+            .iter()
+            .copied()
+            .filter(|rule| !m3_source_rule_is_covered_by_behavior(step.id, rule.pattern))
+            .collect();
+        let checked = validate_code_check_with_source_rules(
+            check,
+            step.explanation,
+            source,
+            run,
+            &source_requires,
+        );
+        if !checked.0 {
+            return checked;
+        }
+        if matches!(
+            step.id,
+            "guided-average" | "passing-count" | "initials" | "robust-average"
+        ) && !has_accumulator_update(source)
+        {
+            return (
+                false,
+                "Use a loop accumulator to build the result from the input values.".to_string(),
+            );
+        }
+        return checked;
+    }
+    validate_code_check(check, step.explanation, source, run)
+}
+
+#[cfg(feature = "ssr")]
+pub fn validate_authored_code(
+    activity: &learn_v2::AuthoredCodeSpec,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    validate_authored_code_with_test_runs(activity, source, run, &[])
+}
+
+/// Creates the server-only changed-input programs required by authored
+/// behavior activities. Only one direct literal assignment for each named
+/// variable is rewritten; all other learner code is preserved.
+#[cfg(feature = "ssr")]
+pub fn authored_code_test_sources(
+    activity: &learn_v2::AuthoredCodeSpec,
+    source: &str,
+) -> Result<Vec<String>, String> {
+    let (variable, threshold) = match activity.output_rule {
+        AuthoredOutputRule::ComparisonBoundary {
+            variable,
+            threshold,
+        }
+        | AuthoredOutputRule::DecisionBoundary {
+            variable,
+            threshold,
+            ..
+        } => (variable, threshold),
+        AuthoredOutputRule::InputCases { cases } => {
+            if cases.is_empty() {
+                return Err("This activity has no behavioral test cases.".to_string());
+            }
+            let mut sources = Vec::with_capacity(cases.len());
+            for case in cases {
+                if case.inputs.is_empty() {
+                    return Err(
+                        "Each behavioral test needs at least one changed input.".to_string()
+                    );
+                }
+                let mut test_source = source.to_string();
+                for (index, input) in case.inputs.iter().enumerate() {
+                    if case.inputs[..index]
+                        .iter()
+                        .any(|previous| previous.variable == input.variable)
+                    {
+                        return Err(format!(
+                            "The test input {} is listed more than once.",
+                            input.variable
+                        ));
+                    }
+                    test_source = replace_authored_integer_assignment(
+                        &test_source,
+                        input.variable,
+                        input.value,
+                    )
+                    .ok_or_else(|| {
+                        format!(
+                            "Set {} to one whole-number value so the checker can test different inputs.",
+                            input.variable
+                        )
+                    })?;
+                }
+                sources.push(test_source);
+            }
+            return Ok(sources);
+        }
+        AuthoredOutputRule::TypedInputCases { cases } => {
+            if cases.is_empty() {
+                return Err("This activity has no behavioral test cases.".to_string());
+            }
+            let mut sources = Vec::with_capacity(cases.len());
+            for case in cases {
+                if case.inputs.is_empty() {
+                    return Err(
+                        "Each behavioral test needs at least one changed input.".to_string()
+                    );
+                }
+                let mut test_source = source.to_string();
+                for (index, input) in case.inputs.iter().enumerate() {
+                    if case.inputs[..index]
+                        .iter()
+                        .any(|previous| previous.variable == input.variable)
+                    {
+                        return Err(format!(
+                            "The test input {} is listed more than once.",
+                            input.variable
+                        ));
+                    }
+                    let literal = authored_input_python_literal(input.value);
+                    test_source = replace_authored_typed_assignment(
+                        &test_source,
+                        input.variable,
+                        &literal,
+                        input.value,
+                    )
+                    .ok_or_else(|| {
+                        format!(
+                            "Set {} to one direct literal value so the checker can test different inputs.",
+                            input.variable
+                        )
+                    })?;
+                }
+                sources.push(test_source);
+            }
+            return Ok(sources);
+        }
+        _ => return Ok(Vec::new()),
+    };
+    let values = [
+        threshold.saturating_sub(1),
+        threshold,
+        threshold.saturating_add(1),
+    ];
+    values
+        .into_iter()
+        .map(|value| {
+            replace_authored_integer_assignment(source, variable, value).ok_or_else(|| {
+                format!(
+                    "Set {variable} to one whole-number value so the checker can test the values around {threshold}."
+                )
+            })
+        })
+        .collect()
+}
+
+/// Validates an authored activity against its original run and any
+/// server-executed changed-value cases.
+#[cfg(feature = "ssr")]
+pub fn validate_authored_code_with_test_runs(
+    activity: &learn_v2::AuthoredCodeSpec,
+    source: &str,
+    run: &RunResult,
+    test_runs: &[RunResult],
+) -> (bool, String) {
+    if !run.ok || !run.error.is_empty() {
+        return (false, python_error_feedback(&run.error, source));
+    }
+    let (passed, feedback) =
+        validate_code_check(&activity.check, activity.explanation, source, run);
+    if !passed {
+        return (false, feedback);
+    }
+    match activity.output_rule {
+        AuthoredOutputRule::CheckDefinition => (true, feedback),
+        AuthoredOutputRule::IncrementCurrent { variable, amount } => {
+            let starting_value = source.lines().find_map(|line| {
+                let (name, value) = line.trim().split_once('=')?;
+                (name.trim() == variable)
+                    .then(|| value.trim().parse::<i64>().ok())
+                    .flatten()
+            });
+            let Some(starting_value) = starting_value else {
+                return (
+                    false,
+                    format!("Start by assigning a whole number to {variable}."),
+                );
+            };
+            let expected = starting_value.saturating_add(amount).to_string();
+            let actual = normalize_guided_output(&run.stdout);
+            if actual == expected {
+                (true, feedback)
+            } else {
+                (false, format!("The output should be the starting value plus {amount}. Update and display {variable}, then compare the console."))
+            }
+        }
+        AuthoredOutputRule::NonEmptyOutput => {
+            if normalize_guided_output(&run.stdout).trim().is_empty() {
+                (
+                    false,
+                    "Your code ran, but the console is empty. Use print() to display your own message.".to_string(),
+                )
+            } else {
+                (true, feedback)
+            }
+        }
+        AuthoredOutputRule::ComparisonBoundary {
+            variable,
+            threshold,
+        } => {
+            let Some(starting_value) = authored_integer_assignment(source, variable) else {
+                return (
+                    false,
+                    format!("Set {variable} to one whole-number value so the checker can test the values around {threshold}."),
+                );
+            };
+            let expected = if starting_value >= threshold {
+                "True"
+            } else {
+                "False"
+            };
+            if normalize_guided_output(&run.stdout) != expected {
+                return (
+                    false,
+                    format!("With {variable} set to {starting_value}, the comparison should print {expected}. Use the current value in your comparison."),
+                );
+            }
+            validate_authored_boundary_runs(
+                activity.output_rule,
+                variable,
+                threshold,
+                test_runs,
+                feedback,
+            )
+        }
+        AuthoredOutputRule::DecisionBoundary {
+            variable,
+            threshold,
+            ..
+        } => {
+            let Some(starting_value) = authored_integer_assignment(source, variable) else {
+                return (
+                    false,
+                    format!("Set {variable} to one whole-number value so the checker can test the values around {threshold}."),
+                );
+            };
+            let expected = expected_authored_boundary_output(activity.output_rule, starting_value);
+            if normalize_guided_output(&run.stdout) != expected {
+                return (
+                    false,
+                    format!("With {variable} set to {starting_value}, this decision should print {expected}. Check which branch runs at the boundary."),
+                );
+            }
+            validate_authored_boundary_runs(
+                activity.output_rule,
+                variable,
+                threshold,
+                test_runs,
+                feedback,
+            )
+        }
+        AuthoredOutputRule::InputCases { cases } => {
+            validate_authored_input_cases(cases, test_runs, feedback)
+        }
+        AuthoredOutputRule::TypedInputCases { cases } => {
+            validate_authored_typed_input_cases(cases, test_runs, feedback)
+        }
+    }
+}
+
+fn validate_authored_input_cases(
+    cases: &[learn_v2::AuthoredTestCase],
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    let expected: Vec<(String, &str)> = cases
+        .iter()
+        .map(|case| {
+            let inputs = case
+                .inputs
+                .iter()
+                .map(|input| format!("{} = {}", input.variable, input.value))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (inputs, case.expected_output)
+        })
+        .collect();
+    validate_authored_case_outputs(&expected, test_runs, success_feedback)
+}
+
+fn validate_authored_typed_input_cases(
+    cases: &[learn_v2::AuthoredTypedTestCase],
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    let expected: Vec<(String, &str)> = cases
+        .iter()
+        .map(|case| {
+            let inputs = case
+                .inputs
+                .iter()
+                .map(|input| {
+                    format!(
+                        "{} = {}",
+                        input.variable,
+                        authored_input_python_literal(input.value)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            (inputs, case.expected_output)
+        })
+        .collect();
+    validate_authored_case_outputs(&expected, test_runs, success_feedback)
+}
+
+fn validate_authored_case_outputs(
+    cases: &[(String, &str)],
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    if test_runs.len() != cases.len() {
+        return (
+            false,
+            "The changed-input checks did not finish. Run Check answer again.".to_string(),
+        );
+    }
+    for (case, test_run) in cases.iter().zip(test_runs) {
+        let (_inputs, expected_output) = case;
+        if !test_run.ok || !test_run.error.is_empty() {
+            let error = if test_run.error.is_empty() {
+                "Python could not finish this test.".to_string()
+            } else {
+                python_error_feedback(&test_run.error, "")
+            };
+            return (
+                false,
+                format!("A changed-input check could not finish. {error}"),
+            );
+        }
+        let expected = normalize_guided_output(expected_output);
+        let actual = normalize_guided_output(&test_run.stdout);
+        if actual != expected {
+            return (
+                false,
+                "The program did not produce the expected result for a changed input. Trace which value the code uses and check every branch or loop update.".to_string(),
+            );
+        }
+    }
+    (true, success_feedback)
+}
+
+fn validate_authored_boundary_runs(
+    rule: AuthoredOutputRule,
+    variable: &str,
+    threshold: i64,
+    test_runs: &[RunResult],
+    success_feedback: String,
+) -> (bool, String) {
+    if test_runs.len() != 3 {
+        return (
+            false,
+            "The boundary checks did not finish. Run Check answer again.".to_string(),
+        );
+    }
+    for (value, test_run) in [
+        threshold.saturating_sub(1),
+        threshold,
+        threshold.saturating_add(1),
+    ]
+    .into_iter()
+    .zip(test_runs)
+    {
+        if !test_run.ok || !test_run.error.is_empty() {
+            let error = if test_run.error.is_empty() {
+                "Python could not finish this test.".to_string()
+            } else {
+                python_error_feedback(&test_run.error, "")
+            };
+            return (
+                false,
+                format!("The test with {variable} = {value} could not run. {error}"),
+            );
+        }
+        let expected = expected_authored_boundary_output(rule, value);
+        let actual = normalize_guided_output(&test_run.stdout);
+        if actual != expected {
+            return (
+                false,
+                format!("With {variable} set to {value}, expected {expected}, but the program printed a different result. Use the variable's current value so the result changes at the boundary."),
+            );
+        }
+    }
+    (true, success_feedback)
+}
+
+fn expected_authored_boundary_output(rule: AuthoredOutputRule, value: i64) -> &'static str {
+    match rule {
+        AuthoredOutputRule::ComparisonBoundary { threshold, .. } => {
+            if value >= threshold {
+                "True"
+            } else {
+                "False"
+            }
+        }
+        AuthoredOutputRule::DecisionBoundary {
+            threshold,
+            pass_output,
+            fail_output,
+            ..
+        } => {
+            if value >= threshold {
+                pass_output
+            } else {
+                fail_output
+            }
+        }
+        _ => "",
+    }
+}
+
+fn authored_integer_assignment(source: &str, variable: &str) -> Option<i64> {
+    source.lines().find_map(|line| {
+        let code = line.split_once('#').map_or(line, |(code, _)| code);
+        let (name, value) = code.split_once('=')?;
+        if name.trim() != variable || value.trim_start().starts_with('=') {
+            return None;
+        }
+        value.trim().parse::<i64>().ok()
+    })
+}
+
+fn authored_input_python_literal(value: learn_v2::AuthoredInputValue) -> String {
+    match value {
+        learn_v2::AuthoredInputValue::Integer(number) => number.to_string(),
+        learn_v2::AuthoredInputValue::Text(text) => {
+            serde_json::to_string(text).expect("a string always serializes as JSON")
+        }
+        learn_v2::AuthoredInputValue::Boolean(value) => {
+            if value { "True" } else { "False" }.to_string()
+        }
+        learn_v2::AuthoredInputValue::NoneValue => "None".to_string(),
+        learn_v2::AuthoredInputValue::List(values) => format!(
+            "[{}]",
+            values
+                .iter()
+                .map(|value| authored_input_python_literal(*value))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        learn_v2::AuthoredInputValue::Dict(values) => format!(
+            "{{{}}}",
+            values
+                .iter()
+                .map(|(key, value)| format!(
+                    "{}: {}",
+                    serde_json::to_string(key).expect("a string always serializes as JSON"),
+                    authored_input_python_literal(*value)
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn authored_typed_literal_matches(
+    source_value: &str,
+    expected: learn_v2::AuthoredInputValue,
+) -> bool {
+    let value = source_value.trim();
+    match expected {
+        learn_v2::AuthoredInputValue::Integer(_) => value.parse::<i64>().is_ok(),
+        learn_v2::AuthoredInputValue::Text(_) => is_python_string_literal(value),
+        learn_v2::AuthoredInputValue::Boolean(_) => matches!(value, "True" | "False"),
+        learn_v2::AuthoredInputValue::NoneValue => value == "None",
+        learn_v2::AuthoredInputValue::List(_) => is_balanced_literal_container(value, '[', ']'),
+        learn_v2::AuthoredInputValue::Dict(_) => is_balanced_literal_container(value, '{', '}'),
+    }
+}
+
+fn is_python_string_literal(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let Some(quote @ (b'\'' | b'"')) = bytes.first().copied() else {
+        return false;
+    };
+    if bytes.len() < 2 || bytes.last() != Some(&quote) {
+        return false;
+    }
+    let mut index = 1;
+    while index < bytes.len() - 1 {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'\n' | b'\r' => return false,
+            byte if byte == quote => return false,
+            _ => index += 1,
+        }
+    }
+    index == bytes.len() - 1
+}
+
+fn is_balanced_literal_container(value: &str, opening: char, closing: char) -> bool {
+    let trimmed = value.trim();
+    if !trimmed.starts_with(opening) || !trimmed.ends_with(closing) {
+        return false;
+    }
+    let mut stack = Vec::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in trimmed.char_indices() {
+        if let Some(active_quote) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        if character == '\'' || character == '"' {
+            quote = Some(character);
+            continue;
+        }
+        match character {
+            '[' => stack.push(']'),
+            '{' => stack.push('}'),
+            ']' | '}' => {
+                if stack.pop() != Some(character) {
+                    return false;
+                }
+                if stack.is_empty() && index + character.len_utf8() != trimmed.len() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    quote.is_none() && !escaped && stack.is_empty()
+}
+
+fn replace_authored_typed_assignment(
+    source: &str,
+    variable: &str,
+    replacement: &str,
+    expected: learn_v2::AuthoredInputValue,
+) -> Option<String> {
+    let mut matching_assignments = 0usize;
+    let mut lines = Vec::new();
+    for line in source.lines() {
+        let comment_at = line.find('#').unwrap_or(line.len());
+        let code = &line[..comment_at];
+        let comment = &line[comment_at..];
+        let Some((name, value)) = code.split_once('=') else {
+            lines.push(line.to_string());
+            continue;
+        };
+        if name.trim() != variable || value.trim_start().starts_with('=') {
+            lines.push(line.to_string());
+            continue;
+        }
+        matching_assignments += 1;
+        if !authored_typed_literal_matches(value, expected) {
+            return None;
+        }
+        let equals_at = name.len();
+        let leading_space = value.len() - value.trim_start().len();
+        let trailing_space = value.len() - value.trim_end().len();
+        let suffix = if trailing_space == 0 {
+            ""
+        } else {
+            &value[value.len() - trailing_space..]
+        };
+        lines.push(format!(
+            "{}={}{}{}{}",
+            &code[..equals_at],
+            &value[..leading_space],
+            replacement,
+            suffix,
+            comment
+        ));
+    }
+    if matching_assignments != 1 {
+        return None;
+    }
+    let mut replaced = lines.join("\n");
+    if source.ends_with('\n') {
+        replaced.push('\n');
+    }
+    Some(replaced)
+}
+
+fn replace_authored_integer_assignment(
+    source: &str,
+    variable: &str,
+    replacement: i64,
+) -> Option<String> {
+    let mut matching_assignments = 0usize;
+    let mut lines = Vec::new();
+    for line in source.lines() {
+        let comment_at = line.find('#').unwrap_or(line.len());
+        let code = &line[..comment_at];
+        let comment = &line[comment_at..];
+        let Some((name, value)) = code.split_once('=') else {
+            lines.push(line.to_string());
+            continue;
+        };
+        if name.trim() != variable || value.trim_start().starts_with('=') {
+            lines.push(line.to_string());
+            continue;
+        }
+        if value.trim().parse::<i64>().is_err() {
+            lines.push(line.to_string());
+            continue;
+        }
+        matching_assignments += 1;
+        let equals_at = name.len();
+        let leading_space = value.len() - value.trim_start().len();
+        let trailing_space = value.len() - value.trim_end().len();
+        let suffix = if trailing_space == 0 {
+            ""
+        } else {
+            &value[value.len() - trailing_space..]
+        };
+        lines.push(format!(
+            "{}={}{}{}{}",
+            &code[..equals_at],
+            &value[..leading_space],
+            replacement,
+            suffix,
+            comment
+        ));
+    }
+    if matching_assignments != 1 {
+        return None;
+    }
+    let mut replaced = lines.join("\n");
+    if source.ends_with('\n') {
+        replaced.push('\n');
+    }
+    Some(replaced)
+}
+
+fn validate_code_check(
+    check: &CodeCheck,
+    explanation: &str,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    validate_code_check_with_source_rules(
+        check,
+        explanation,
+        source,
+        run,
+        check.source_requires,
+    )
+}
+
+fn validate_code_check_with_source_rules(
+    check: &CodeCheck,
+    explanation: &str,
+    source: &str,
+    run: &RunResult,
+    source_requires: &[SourceRule],
+) -> (bool, String) {
+    if !run.error.is_empty() {
+        return (false, python_error_feedback(&run.error, source));
+    }
+    let normalized_output = normalize_guided_output(&run.stdout);
     if let Some(expected_raw) = check.exact_output {
         let expected = normalize_guided_output(expected_raw);
         if normalized_output != expected {
@@ -7251,7 +10883,7 @@ pub fn validate_guided_code(
             );
         }
     }
-    for rule in check.source_requires {
+    for rule in source_requires {
         if !regex_search(rule.pattern, rule.flags, source) {
             let feedback = if rule.message.is_empty() {
                 "Your code is missing a required part of this task."
@@ -7290,7 +10922,7 @@ pub fn validate_guided_code(
             ),
         );
     }
-    (true, step.explanation.to_string())
+    (true, with_correct_prefix(explanation))
 }
 
 pub fn validate_guided_activity(
@@ -7308,12 +10940,1173 @@ pub fn validate_guided_activity(
     }
 }
 
+#[cfg(feature = "ssr")]
+fn behavior_case(
+    inputs: Vec<BehaviorInput>,
+    range_values: Option<Vec<i64>>,
+    test_source: &'static str,
+    expected_program_output: Option<&str>,
+    expected_test_output: &str,
+) -> BehaviorCase {
+    BehaviorCase {
+        inputs,
+        range_values: range_values.into_iter().collect(),
+        call_overrides: Vec::new(),
+        list_values: None,
+        test_source,
+        expected_program_output: expected_program_output.map(str::to_string),
+        expected_test_output: expected_test_output.to_string(),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_case_with_call_override(
+    mut case: BehaviorCase,
+    function: &'static str,
+    argument_index: usize,
+    value: BehaviorInputValue,
+) -> BehaviorCase {
+    case.call_overrides.push(BehaviorCallOverride {
+        function,
+        argument_index,
+        value,
+    });
+    case
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_case_with_range_queue(
+    mut case: BehaviorCase,
+    ranges: &[&[i64]],
+) -> BehaviorCase {
+    case.range_values = ranges.iter().map(|range| range.to_vec()).collect();
+    case
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_case_with_list_values(
+    mut case: BehaviorCase,
+    values: &[BehaviorInputValue],
+) -> BehaviorCase {
+    case.list_values = Some(values.to_vec());
+    case
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_input(variable: &'static str, value: BehaviorInputValue) -> BehaviorInput {
+    BehaviorInput { variable, value }
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_ints(values: &[i64]) -> BehaviorInputValue {
+    BehaviorInputValue::List(values.iter().copied().map(BehaviorInputValue::Int).collect())
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_texts(values: &[&'static str]) -> BehaviorInputValue {
+    BehaviorInputValue::List(
+        values
+            .iter()
+            .copied()
+            .map(BehaviorInputValue::Text)
+            .collect(),
+    )
+}
+
+#[cfg(feature = "ssr")]
+fn behavior_dict(values: Vec<(&'static str, BehaviorInputValue)>) -> BehaviorInputValue {
+    BehaviorInputValue::Dict(values)
+}
+
+/// Controlled changed-input checks for the existing M3 activity IDs. These
+/// are validator data, not lesson copy or client-submitted test definitions.
+#[cfg(feature = "ssr")]
+fn m3_behavior_cases(lesson_sort: u32, step_id: &str) -> Vec<BehaviorCase> {
+    if !(1..=8).contains(&lesson_sort) {
+        return Vec::new();
+    }
+    let input = behavior_input;
+    match (lesson_sort, step_id) {
+        (1, "guided-function") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(area_of_square(3))\nprint(area_of_square(7))\n",
+            None,
+            "9\n49",
+        )],
+        (1, "debug-return") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(add(2, 10))\nprint(add(-3, 4))\n",
+            None,
+            "12\n1",
+        )],
+        (1, "independent-function") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(grade_label(95))\nprint(grade_label(60))\nprint(grade_label(59))\n",
+            None,
+            "Excellent\nPass\nRetry",
+        )],
+        (1, "safe-divide") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(safe_divide(9, 3))\nprint(safe_divide(9, 0))\nprint(safe_divide(-8, 2))\n",
+            None,
+            "3.0\nNone\n-4.0",
+        )],
+        (2, "guided-default") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(welcome(\"Mia\"))\nprint(welcome(\"Noor\", \"Rust\"))\n",
+            None,
+            "Welcome Mia to Python\nWelcome Noor to Rust",
+        )],
+        (2, "debug-comma") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(greet(\"Asha\"))\nprint(greet(\"Mia\", \"Rust\"))\n",
+            None,
+            "Hello Asha in Python\nHello Mia in Rust",
+        )],
+        (2, "independent-default") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(repeat_word(\"ha\"))\nprint(repeat_word(\"go\", 3))\n",
+            None,
+            "haha\ngogogo",
+        )],
+        (2, "clamp") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(clamp(0))\nprint(clamp(100))\nprint(clamp(-1))\nprint(clamp(101))\nprint(clamp(40))\n",
+            None,
+            "0\n100\n0\n100\n40",
+        )],
+        (3, "guided-list") => vec![behavior_case(
+            vec![input("shopping", behavior_texts(&["tea", "eggs", "rice"]))],
+            None,
+            "",
+            Some("['curd', 'rice', 'bread']\n3"),
+            "",
+        )],
+        (3, "debug-key") => vec![behavior_case(
+            vec![input(
+                "student",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("score", BehaviorInputValue::Int(41)),
+                ]),
+            )],
+            None,
+            "",
+            Some("41"),
+            "",
+        )],
+        (3, "independent-list") => vec![behavior_case(
+            vec![input(
+                "courses",
+                behavior_texts(&["Python", "Java", "Rust"]),
+            )],
+            None,
+            "",
+            Some("['C', 'Rust', 'SQL']"),
+            "",
+        )],
+        (3, "student-dict") => vec![behavior_case(
+            vec![input(
+                "profile",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("course", BehaviorInputValue::Text("Rust")),
+                    ("score", BehaviorInputValue::Int(42)),
+                ]),
+            )],
+            None,
+            "",
+            Some("{'name': 'Mia', 'score': 85, 'city': 'Delhi'}\nTrue"),
+            "",
+        )],
+        (4, "guided-average") => vec![behavior_case(
+            vec![input("scores", behavior_ints(&[1, 2, 6]))],
+            None,
+            "",
+            Some("9\n3.0"),
+            "",
+        )],
+        (4, "debug-keyerror") => vec![
+            behavior_case(
+                vec![input(
+                    "counts",
+                    behavior_dict(vec![("Java", BehaviorInputValue::Int(41))]),
+                )],
+                None,
+                "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\n",
+                Some("41"),
+                "2\n1\n41",
+            ),
+            behavior_case(
+                vec![input("counts", behavior_dict(Vec::new()))],
+                None,
+                "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\n",
+                Some("0"),
+                "2\n1\n0",
+            ),
+            behavior_case(
+                vec![input(
+                    "counts",
+                    behavior_dict(vec![
+                        ("Python", BehaviorInputValue::Int(10)),
+                        ("C", BehaviorInputValue::Int(-2)),
+                        ("Java", BehaviorInputValue::Int(7)),
+                    ]),
+                )],
+                None,
+                "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\n",
+                Some("7"),
+                "12\n-1\n7",
+            ),
+        ],
+        (4, "independent-count") => vec![
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("1"),
+                    "1\n0\n0\n2",
+                ),
+                &[
+                    BehaviorInputValue::Text("Python"),
+                    BehaviorInputValue::Text("Rust"),
+                    BehaviorInputValue::Text("Rust"),
+                ],
+            ),
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("2"),
+                    "2\n3\n0\n0",
+                ),
+                &[
+                    BehaviorInputValue::Text("C"),
+                    BehaviorInputValue::Text("C"),
+                    BehaviorInputValue::Text("C"),
+                    BehaviorInputValue::Text("Python"),
+                    BehaviorInputValue::Text("Python"),
+                ],
+            ),
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("1"),
+                    "1\n0\n0\n0",
+                ),
+                &[BehaviorInputValue::Text("Python")],
+            ),
+            behavior_case_with_list_values(
+                behavior_case(
+                    Vec::new(),
+                    None,
+                    "print(counts.get(\"Python\", 0))\nprint(counts.get(\"C\", 0))\nprint(counts.get(\"Java\", 0))\nprint(counts.get(\"Rust\", 0))\n",
+                    Some("1"),
+                    "1\n1\n2\n0",
+                ),
+                &[
+                    BehaviorInputValue::Text("Java"),
+                    BehaviorInputValue::Text("Python"),
+                    BehaviorInputValue::Text("Java"),
+                    BehaviorInputValue::Text("C"),
+                ],
+            ),
+        ],
+        (4, "passing-count") => vec![behavior_case(
+            vec![input("scores", behavior_ints(&[0, 59, 60, 61, 100]))],
+            None,
+            "",
+            Some("3"),
+            "",
+        )],
+        (5, "guided-username") => vec![behavior_case(
+            vec![input("name", BehaviorInputValue::Text("Mia Chen"))],
+            None,
+            "",
+            Some("mchen"),
+            "",
+        )],
+        (5, "debug-unpack") => vec![behavior_case(
+            vec![input(
+                "line",
+                BehaviorInputValue::Text("Mia, 91, Rust"),
+            )],
+            None,
+            "",
+            Some("Mia 91"),
+            "",
+        )],
+        (5, "independent-words") => vec![behavior_case(
+            vec![input(
+                "sentence",
+                BehaviorInputValue::Text("  rust is quite clear  "),
+            )],
+            None,
+            "",
+            Some("4\nRUST"),
+            "",
+        )],
+        (5, "initials") => vec![behavior_case(
+            vec![input(
+                "name",
+                BehaviorInputValue::Text("mia chen noor"),
+            )],
+            None,
+            "",
+            Some("MCN"),
+            "",
+        )],
+        (6, "guided-profile") => vec![behavior_case(
+            vec![input(
+                "profile",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("scores", behavior_ints(&[10, 20])),
+                ]),
+            )],
+            None,
+            "",
+            Some("Mia\n[75, 20, 90]\n3"),
+            "",
+        )],
+        (6, "debug-nested-index") => vec![behavior_case(
+            vec![input(
+                "grades",
+                behavior_dict(vec![
+                    ("Asha", behavior_ints(&[11, 23])),
+                    ("Ravi", behavior_ints(&[70])),
+                ]),
+            )],
+            None,
+            "",
+            Some("23"),
+            "",
+        )],
+        (6, "independent-students") => vec![behavior_case(
+            vec![input(
+                "students",
+                BehaviorInputValue::List(vec![
+                    behavior_dict(vec![
+                        ("name", BehaviorInputValue::Text("Mia")),
+                        ("score", BehaviorInputValue::Int(41)),
+                    ]),
+                    behavior_dict(vec![
+                        ("name", BehaviorInputValue::Text("Noor")),
+                        ("score", BehaviorInputValue::Int(99)),
+                    ]),
+                ]),
+            )],
+            None,
+            "",
+            Some("Mia 41\nNoor 99"),
+            "",
+        )],
+        (6, "update-nested") => vec![behavior_case(
+            vec![input(
+                "club",
+                behavior_dict(vec![
+                    ("members", behavior_texts(&["Mia", "Noor", "Jay"])),
+                    ("count", BehaviorInputValue::Int(3)),
+                ]),
+            )],
+            None,
+            "",
+            Some("['Mia', 'Noor', 'Jay', 'Mia']\n4"),
+            "",
+        )],
+        (7, "debug-average") => vec![behavior_case(
+            vec![input("scores", behavior_ints(&[10, 20, 30]))],
+            None,
+            "",
+            Some("20.0"),
+            "",
+        )],
+        (7, "debug-two-bugs") => vec![behavior_case(
+            vec![input(
+                "student",
+                behavior_dict(vec![
+                    ("name", BehaviorInputValue::Text("Mia")),
+                    ("scores", behavior_ints(&[20, 40, 60])),
+                ]),
+            )],
+            None,
+            "",
+            Some("Average: 40.0"),
+            "",
+        )],
+        (7, "fix-count") => vec![behavior_case(
+            vec![input(
+                "words",
+                behavior_texts(&["go", "stop", "go", "go", "stop"]),
+            )],
+            None,
+            "",
+            Some("3"),
+            "",
+        )],
+        (7, "robust-average") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(average([2, 4]))\nprint(average([1]))\n",
+            None,
+            "3.0\n1.0",
+        )],
+        (8, "guided-task-a") => vec![behavior_case_with_call_override(
+            behavior_case(
+                Vec::new(),
+                None,
+                "print(passed_count([59, 60]))\n",
+                Some("2"),
+                "1",
+            ),
+            "passed_count",
+            0,
+            behavior_ints(&[59, 60, 91]),
+        )],
+        (8, "debug-return-place") => vec![behavior_case(
+            Vec::new(),
+            None,
+            "print(total_score([2, 3, 5, 8]))\nprint(total_score([7]))\n",
+            None,
+            "18\n7",
+        )],
+        (8, "independent-task-b") => vec![behavior_case_with_call_override(
+            behavior_case(
+                Vec::new(),
+                None,
+                "print(verdict(59))\nprint(verdict(60))\n",
+                Some("Asha Retry"),
+                "Retry\nPass",
+            ),
+            "verdict",
+            0,
+            BehaviorInputValue::Int(59),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(feature = "ssr")]
+pub async fn validate_guided_activity_with_behavior(
+    module_sort_order: u32,
+    lesson_sort: u32,
+    step: &GuidedStep,
+    answer: &str,
+    source: &str,
+    run: &RunResult,
+) -> (bool, String) {
+    let base = validate_guided_activity(lesson_sort, step, answer, source, run);
+    if !base.0 || module_sort_order != PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32 {
+        return base;
+    }
+    let cases = m3_behavior_cases(lesson_sort, step.id);
+    for case in cases {
+        let (program_run, test_run) = run_python_behavior_test(
+            source,
+            &case.inputs,
+            &case.range_values,
+            &case.call_overrides,
+            case.list_values.as_deref(),
+            case.test_source,
+        )
+        .await;
+        if !program_run.ok {
+            return (
+                false,
+                format!(
+                    "The sample ran, but a changed-input check could not run. {}",
+                    python_error_feedback(&program_run.error, source)
+                ),
+            );
+        }
+        if let Some(expected) = &case.expected_program_output {
+            if normalize_guided_output(&program_run.stdout)
+                != normalize_guided_output(expected)
+            {
+                return (
+                    false,
+                    "The sample output matched, but a changed-input check did not. Trace how the result is computed from each input.".to_string(),
+                );
+            }
+        }
+        if !test_run.ok {
+            return (
+                false,
+                format!(
+                    "The sample output matched, but a changed-input check failed. {}",
+                    python_error_feedback(&test_run.error, source)
+                ),
+            );
+        }
+        if normalize_guided_output(&test_run.stdout)
+            != normalize_guided_output(&case.expected_test_output)
+        {
+            return (
+                false,
+                "The sample output matched, but the function did not produce the expected result for a changed input. Check that it uses its argument and handles the boundary case.".to_string(),
+            );
+        }
+    }
+    base
+}
+
 #[cfg(test)]
 mod guided_tests {
     use super::*;
 
+    #[test]
+    fn project_query_bypasses_guided_lesson_short_circuit() {
+        assert!(guided_lesson_owns_route(None, None));
+        assert!(!guided_lesson_owns_route(
+            None,
+            Some("personal-introduction")
+        ));
+        assert!(!guided_lesson_owns_route(
+            None,
+            Some("study-session-tracker")
+        ));
+        assert!(!guided_lesson_owns_route(
+            None,
+            Some("study-progress-tracker")
+        ));
+        assert!(!guided_lesson_owns_route(Some("2"), None));
+    }
+
     fn empty_run() -> RunResult {
-        RunResult { ok: true, stdout: String::new(), stderr: String::new(), error: String::new() }
+        RunResult {
+            ok: true,
+            stdout: String::new(),
+            stderr: String::new(),
+            error: String::new(),
+        }
+    }
+
+    const TYPED_TEXT_CASES: &[learn_v2::AuthoredTypedTestCase] = &[
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "name",
+                value: learn_v2::AuthoredInputValue::Text("Mia"),
+            }],
+            expected_output: "Hello, Mia",
+        },
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "name",
+                value: learn_v2::AuthoredInputValue::Text("Noor"),
+            }],
+            expected_output: "Hello, Noor",
+        },
+    ];
+
+    const TYPED_LIST_CASES: &[learn_v2::AuthoredTypedTestCase] = &[
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "scores",
+                value: learn_v2::AuthoredInputValue::List(&[
+                    learn_v2::AuthoredInputValue::Integer(1),
+                    learn_v2::AuthoredInputValue::Integer(3),
+                    learn_v2::AuthoredInputValue::Integer(5),
+                ]),
+            }],
+            expected_output: "9",
+        },
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "scores",
+                value: learn_v2::AuthoredInputValue::List(&[]),
+            }],
+            expected_output: "0",
+        },
+    ];
+
+    const TYPED_NESTED_CASES: &[learn_v2::AuthoredTypedTestCase] = &[
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "record",
+                value: learn_v2::AuthoredInputValue::Dict(&[(
+                    "student",
+                    learn_v2::AuthoredInputValue::Dict(&[
+                        ("name", learn_v2::AuthoredInputValue::Text("Mia")),
+                        (
+                            "scores",
+                            learn_v2::AuthoredInputValue::List(&[
+                                learn_v2::AuthoredInputValue::Integer(10),
+                                learn_v2::AuthoredInputValue::Integer(20),
+                            ]),
+                        ),
+                    ]),
+                )]),
+            }],
+            expected_output: "Mia 30",
+        },
+        learn_v2::AuthoredTypedTestCase {
+            inputs: &[learn_v2::AuthoredTypedTestInput {
+                variable: "record",
+                value: learn_v2::AuthoredInputValue::Dict(&[(
+                    "student",
+                    learn_v2::AuthoredInputValue::Dict(&[
+                        ("name", learn_v2::AuthoredInputValue::Text("Noor")),
+                        (
+                            "scores",
+                            learn_v2::AuthoredInputValue::List(&[
+                                learn_v2::AuthoredInputValue::Integer(2),
+                                learn_v2::AuthoredInputValue::Integer(3),
+                                learn_v2::AuthoredInputValue::Integer(4),
+                            ]),
+                        ),
+                    ]),
+                )]),
+            }],
+            expected_output: "Noor 9",
+        },
+    ];
+
+    fn typed_test_activity(cases: &'static [learn_v2::AuthoredTypedTestCase]) -> AuthoredCodeSpec {
+        AuthoredCodeSpec {
+            id: "test-only-typed-inputs",
+            prompt: "",
+            instructions: &[],
+            starter: "",
+            expected_output: "",
+            expected_behaviour: "",
+            hints: &[],
+            explanation: "The program responds to each changed input.",
+            #[cfg(feature = "ssr")]
+            output_rule: AuthoredOutputRule::TypedInputCases { cases },
+            #[cfg(feature = "ssr")]
+            check: CodeCheck {
+                exact_output: None,
+                example_output: "",
+                output_pattern: "",
+                output_pattern_flags: "",
+                pattern_message: "",
+                min_output_lines: 0,
+                min_comments: 0,
+                min_print_calls: 0,
+                source_requires: &[],
+                source_forbids: &[],
+                failure: "",
+            },
+        }
+    }
+
+    #[test]
+    fn typed_behavior_cases_rewrite_text_lists_and_nested_records() {
+        let scenarios = [
+            (
+                TYPED_TEXT_CASES,
+                "name = 'Asha'\nprint('Hello, ' + name)\n",
+                vec!["Hello, Mia\n", "Hello, Noor\n"],
+            ),
+            (
+                TYPED_LIST_CASES,
+                "scores = [70, 82, 65]\nprint(sum(scores))\n",
+                vec!["9\n", "0\n"],
+            ),
+            (
+                TYPED_NESTED_CASES,
+                "record = {'student': {'name': 'Asha', 'scores': [70, 80]}}\nprint(record['student']['name'], sum(record['student']['scores']))\n",
+                vec!["Mia 30\n", "Noor 9\n"],
+            ),
+        ];
+
+        for (cases, source, outputs) in scenarios {
+            let activity = typed_test_activity(cases);
+            let sources = authored_code_test_sources(&activity, source)
+                .expect("typed literal inputs should be rewritten");
+            assert_eq!(sources.len(), cases.len());
+            assert!(sources.iter().all(|test_source| test_source != source));
+            let test_runs: Vec<RunResult> = outputs
+                .into_iter()
+                .map(|stdout| RunResult {
+                    ok: true,
+                    stdout: stdout.to_string(),
+                    ..empty_run()
+                })
+                .collect();
+            let base_run = RunResult {
+                ok: true,
+                stdout: "sample output\n".to_string(),
+                ..empty_run()
+            };
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(&activity, source, &base_run, &test_runs);
+            assert!(passed, "typed behavior cases should pass: {feedback}");
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn assessment_cases_are_looked_up_from_server_owned_ids_only() {
+        assert!(!m3_behavior_cases(4, "debug-keyerror").is_empty());
+        assert!(m3_behavior_cases(4, "client-invented-step").is_empty());
+        assert!(m3_behavior_cases(99, "guided-function").is_empty());
+
+        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries")
+            .expect("authored activity");
+        match activity.output_rule {
+            AuthoredOutputRule::InputCases { cases } => {
+                assert!(cases.len() >= 3);
+                assert!(cases.iter().all(|case| !case.inputs.is_empty()));
+            }
+            _ => panic!("expected server-owned changed-input cases"),
+        }
+        assert!(authored_code_activity(2, 2, "client-invented-activity").is_none());
+    }
+
+    fn typed_behavior_cases_reject_hardcoded_output_and_nonliteral_inputs() {
+        let activity = typed_test_activity(TYPED_TEXT_CASES);
+        let source = "name = 'Asha'\nprint('Hello, Asha')\n";
+        let generated = authored_code_test_sources(&activity, source).expect("changed inputs");
+        let base = RunResult {
+            ok: true,
+            stdout: "Hello, Asha\n".to_string(),
+            ..empty_run()
+        };
+        let hardcoded_runs = ["Hello, Asha\n", "Hello, Asha\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.to_string(),
+            ..empty_run()
+        });
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(&activity, source, &base, &hardcoded_runs);
+        assert!(!passed);
+        assert!(!feedback.contains("Mia"), "feedback leaked a hidden input: {feedback}");
+        assert!(!feedback.contains("Hello, Mia"), "feedback leaked an expected output: {feedback}");
+        assert!(authored_code_test_sources(&activity, "name = get_name()\nprint(name)\n").is_err());
+        assert!(generated[0].contains("name = \"Mia\""));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn typed_text_list_and_nested_behavior_cases_execute_in_the_sandbox() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let scenarios = [
+            (
+                TYPED_TEXT_CASES,
+                "name = 'Asha'\nprint('Hello, ' + name)\n",
+                "Hello, Asha\n",
+            ),
+            (
+                TYPED_LIST_CASES,
+                "scores = [70, 82, 65]\nprint(sum(scores))\n",
+                "217\n",
+            ),
+            (
+                TYPED_NESTED_CASES,
+                "record = {'student': {'name': 'Asha', 'scores': [70, 80]}}\nprint(record['student']['name'], sum(record['student']['scores']))\n",
+                "Asha 150\n",
+            ),
+        ];
+        for (cases, source, expected_base) in scenarios {
+            let activity = typed_test_activity(cases);
+            let base_run = runtime.block_on(run_python_sandbox(source));
+            assert!(base_run.ok, "base code did not run: {}", base_run.error);
+            assert_eq!(base_run.stdout, expected_base);
+            let test_sources = authored_code_test_sources(&activity, source).expect("test sources");
+            let test_runs: Vec<RunResult> = test_sources
+                .iter()
+                .map(|test_source| runtime.block_on(run_python_sandbox(test_source)))
+                .collect();
+            for run in &test_runs {
+                assert!(run.ok, "changed-input code did not run: {}", run.error);
+            }
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(&activity, source, &base_run, &test_runs);
+            assert!(passed, "changed-input behavior failed: {feedback}");
+        }
+    }
+
+    #[test]
+    fn authored_plan_to_program_check_requires_the_algorithm_and_runs_changed_input() {
+        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        for (source, expected) in [
+            ("number = 6\nnumber = number + 2\nprint(number)\n", "8\n"),
+            ("number = 10\nnumber = number + 2\nprint(number)\n", "12\n"),
+            ("number = 0\nnumber = number + 2\nprint(number)\n", "2\n"),
+        ] {
+            let run = RunResult {
+                ok: true,
+                stdout: expected.into(),
+                ..empty_run()
+            };
+            let (passed, _) = validate_authored_code(activity, source, &run);
+            assert!(passed, "valid algorithm did not pass for source: {source}");
+        }
+
+        let literal = RunResult {
+            ok: true,
+            stdout: "8\n".into(),
+            ..empty_run()
+        };
+        let (passed, feedback) =
+            validate_authored_code(activity, "number = 6\nprint(8)\n", &literal);
+        assert!(!passed);
+        assert!(feedback.contains("Update number"));
+
+        let wrong = RunResult {
+            ok: true,
+            stdout: "9\n".into(),
+            ..empty_run()
+        };
+        let (passed, _) = validate_authored_code(
+            activity,
+            "number = 6\nnumber = number + 2\nprint(number)\n",
+            &wrong,
+        );
+        assert!(!passed);
+    }
+
+    #[test]
+    fn batch_two_authored_output_and_end_activities_check_the_real_behavior() {
+        let open_output = authored_code_activity(1, 2, "say-something-with-print").unwrap();
+        let message = RunResult {
+            ok: true,
+            stdout: "I want to build a game!\n".into(),
+            ..empty_run()
+        };
+        assert!(
+            validate_authored_code(
+                open_output,
+                "print(\"I want to build a game!\")\n",
+                &message
+            )
+            .0
+        );
+        let empty = empty_run();
+        let (passed, feedback) = validate_authored_code(open_output, "print()\n", &empty);
+        assert!(!passed);
+        assert!(feedback.contains("console is empty"));
+
+        let end_activity = authored_code_activity(1, 4, "join-output-with-end").unwrap();
+        let joined = RunResult {
+            ok: true,
+            stdout: "Loading... done\n".into(),
+            ..empty_run()
+        };
+        assert!(
+            validate_authored_code(
+                end_activity,
+                "print(\"Loading\", end=\"... \")\nprint(\"done\")\n",
+                &joined
+            )
+            .0
+        );
+        let (passed, feedback) = validate_authored_code(
+            end_activity,
+            "print(\"Loading\")\nprint(\"... done\")\n",
+            &joined,
+        );
+        assert!(!passed);
+        assert!(feedback.contains("end="));
+    }
+
+    #[test]
+    fn comparison_and_decision_activities_require_all_changed_value_cases() {
+        let comparison = authored_code_activity(1, 5, "compare-a-score-at-the-boundary").unwrap();
+        let comparison_source = "score = 60\nprint(score >= 60)\n";
+        let cases = authored_code_test_sources(comparison, comparison_source).unwrap();
+        assert_eq!(cases.len(), 3);
+        assert!(cases[0].contains("score = 59"));
+        assert!(cases[1].contains("score = 60"));
+        assert!(cases[2].contains("score = 61"));
+        let base = RunResult {
+            ok: true,
+            stdout: "True\n".into(),
+            ..empty_run()
+        };
+        let comparison_runs = ["False\n", "True\n", "True\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.into(),
+            ..empty_run()
+        });
+        assert!(
+            validate_authored_code_with_test_runs(
+                comparison,
+                comparison_source,
+                &base,
+                &comparison_runs
+            )
+            .0
+        );
+
+        let hardcoded = "score = 60\nresult = score >= 60\nprint(\"True\")\n";
+        let hardcoded_runs = ["True\n", "True\n", "True\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.into(),
+            ..empty_run()
+        });
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(comparison, hardcoded, &base, &hardcoded_runs);
+        assert!(!passed);
+        assert!(feedback.contains("59"));
+
+        let decision = authored_code_activity(1, 7, "write-a-score-decision").unwrap();
+        let decision_source = concat!(
+            "score = 60\n",
+            "if score >= 60:\n",
+            "    print(\"Pass\")\n",
+            "else:\n",
+            "    print(\"Try again\")\n",
+        );
+        let decision_cases = authored_code_test_sources(decision, decision_source).unwrap();
+        let decision_runs = ["Try again\n", "Pass\n", "Pass\n"].map(|stdout| RunResult {
+            ok: true,
+            stdout: stdout.into(),
+            ..empty_run()
+        });
+        let decision_base = RunResult {
+            ok: true,
+            stdout: "Pass\n".into(),
+            ..empty_run()
+        };
+        assert!(
+            validate_authored_code_with_test_runs(
+                decision,
+                decision_source,
+                &decision_base,
+                &decision_runs
+            )
+            .0
+        );
+        assert!(decision_cases
+            .iter()
+            .any(|source| source.contains("score = 59")));
+        assert!(decision_cases
+            .iter()
+            .any(|source| source.contains("score = 61")));
+
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(decision, decision_source, &decision_base, &[]);
+        assert!(!passed);
+        assert!(feedback.contains("did not finish"));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn authored_plan_to_program_executes_for_both_starting_values() {
+        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        for (source, expected) in [
+            ("number = 6\nnumber = number + 2\nprint(number)\n", "8\n"),
+            ("number = 10\nnumber = number + 2\nprint(number)\n", "12\n"),
+        ] {
+            let run = runtime.block_on(run_python_sandbox(source));
+            assert!(run.ok, "Python execution failed: {}", run.error);
+            assert_eq!(run.stdout, expected);
+            assert!(validate_authored_code(activity, source, &run).0);
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_two_boundary_activities_execute_the_server_generated_cases() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let scenarios = [
+            (
+                5,
+                "compare-a-score-at-the-boundary",
+                "score = 60\nprint(score >= 60)\n",
+                ["False\n", "True\n", "True\n"],
+                "True\n",
+            ),
+            (
+                7,
+                "write-a-score-decision",
+                "score = 60\nif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Try again\")\n",
+                ["Try again\n", "Pass\n", "Pass\n"],
+                "Pass\n",
+            ),
+        ];
+        for (lesson, activity_id, source, expected_cases, expected_base) in scenarios {
+            let activity = authored_code_activity(1, lesson, activity_id).unwrap();
+            let base_run = runtime.block_on(run_python_sandbox(source));
+            assert!(base_run.ok, "base program failed: {}", base_run.error);
+            assert_eq!(base_run.stdout, expected_base);
+            let case_sources = authored_code_test_sources(activity, source).unwrap();
+            let mut case_runs = Vec::new();
+            for case_source in case_sources {
+                let case_run = runtime.block_on(run_python_sandbox(&case_source));
+                assert!(case_run.ok, "boundary test failed: {}", case_run.error);
+                case_runs.push(case_run);
+            }
+            assert_eq!(
+                case_runs
+                    .iter()
+                    .map(|run| run.stdout.as_str())
+                    .collect::<Vec<_>>(),
+                expected_cases
+            );
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(activity, source, &base_run, &case_runs);
+            assert!(passed, "server-generated boundary check failed: {feedback}");
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_three_module_two_activities_pass_changed_input_cases() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let scenarios: &[(u32, &str, &str, &str, &[&str])] = &[
+            (
+                1,
+                "write-a-boolean-boundary-check",
+                "score = 60\nprint(score >= 60)\n",
+                "True\n",
+                &["False\n", "True\n", "True\n"],
+            ),
+            (
+                2,
+                "test-score-bands-at-boundaries",
+                "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Retry\")\n",
+                "Pass\n",
+                &["Retry\n", "Pass\n", "Pass\n", "Excellent\n", "Excellent\n"],
+            ),
+            (
+                3,
+                "independent-range-bounds",
+                "start = 2\nstop = 6\nfor value in range(start, stop):\n    print(value)\n",
+                "2\n3\n4\n5\n",
+                &["1\n2\n3\n", "", "3\n4\n5\n6\n"],
+            ),
+            (
+                3,
+                "accumulate-a-changed-range",
+                "start = 1\nstop = 5\ntotal = 10\nfor value in range(start, stop):\n    total += value\nprint(total)\n",
+                "20\n",
+                &["12\n", "8\n", "7\n"],
+            ),
+            (
+                4,
+                "trace-break-and-continue",
+                "start = 1\nstop = 8\nskip_at = 3\nstop_at = 6\nfor value in range(start, stop):\n    print(\"Check\", value)\n    if value == skip_at:\n        print(\"Skip\", value)\n        continue\n    if value == stop_at:\n        print(\"Break\", value)\n        break\n    print(\"Keep\", value)\n",
+                "Check 1\nKeep 1\nCheck 2\nKeep 2\nCheck 3\nSkip 3\nCheck 4\nKeep 4\nCheck 5\nKeep 5\nCheck 6\nBreak 6\n",
+                &[
+                    "Check 0\nKeep 0\nCheck 1\nSkip 1\nCheck 2\nKeep 2\nCheck 3\nKeep 3\nCheck 4\nBreak 4\n",
+                    "Check 2\nKeep 2\nCheck 3\nKeep 3\nCheck 4\nSkip 4\nCheck 5\nBreak 5\n",
+                ],
+            ),
+            (
+                4,
+                "repair-while-loop-progress",
+                "count = 0\nlimit = 3\nwhile count < limit:\n    print(count)\n    count += 1\n",
+                "0\n1\n2\n",
+                &["2\n3\n4\n", "0\n1\n", ""],
+            ),
+            (
+                5,
+                "assessment-condition-behavior",
+                "score = 60\nattendance = 75\nprint(score >= 60 and attendance >= 75)\n",
+                "True\n",
+                &["False\n", "True\n", "False\n", "True\n"],
+            ),
+            (
+                5,
+                "assessment-decision-boundaries",
+                "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Retry\")\n",
+                "Pass\n",
+                &["Retry\n", "Pass\n", "Pass\n", "Excellent\n", "Excellent\n"],
+            ),
+            (
+                5,
+                "assessment-loop-accumulator",
+                "start = 1\nstop = 5\ntotal = 0\nfor value in range(start, stop):\n    total += value\nprint(total)\n",
+                "10\n",
+                &["12\n", "8\n", "7\n"],
+            ),
+        ];
+
+        for (lesson, activity_id, source, expected_base, expected_cases) in scenarios {
+            let activity = authored_code_activity(2, *lesson, activity_id).unwrap();
+            let base_run = runtime.block_on(run_python_sandbox(source));
+            assert!(base_run.ok, "base program failed: {}", base_run.error);
+            assert_eq!(base_run.stdout, *expected_base, "{activity_id} base output");
+            let test_sources = authored_code_test_sources(activity, source)
+                .expect("server can rewrite the declared inputs");
+            assert_eq!(test_sources.len(), expected_cases.len(), "{activity_id}");
+            let test_runs: Vec<RunResult> = test_sources
+                .iter()
+                .map(|test_source| runtime.block_on(run_python_sandbox(test_source)))
+                .collect();
+            for run in &test_runs {
+                assert!(run.ok, "{activity_id} test did not finish: {}", run.error);
+            }
+            assert_eq!(
+                test_runs
+                    .iter()
+                    .map(|run| run.stdout.as_str())
+                    .collect::<Vec<_>>(),
+                *expected_cases,
+                "{activity_id} changed-input outputs"
+            );
+            let (passed, feedback) =
+                validate_authored_code_with_test_runs(activity, source, &base_run, &test_runs);
+            assert!(passed, "{activity_id} should pass all cases: {feedback}");
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_three_branch_checker_rejects_a_fixed_fallback_output() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries").unwrap();
+        let source = "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Pass\")\n";
+        let base_run = runtime.block_on(run_python_sandbox(source));
+        assert!(base_run.ok, "base program failed: {}", base_run.error);
+        assert_eq!(base_run.stdout, "Pass\n");
+        let test_runs: Vec<RunResult> = authored_code_test_sources(activity, source)
+            .unwrap()
+            .iter()
+            .map(|test_source| runtime.block_on(run_python_sandbox(test_source)))
+            .collect();
+        let (passed, feedback) =
+            validate_authored_code_with_test_runs(activity, source, &base_run, &test_runs);
+        assert!(
+            !passed,
+            "a fixed fallback label must not pass the boundary cases"
+        );
+        assert!(!feedback.contains("score = 59"), "feedback leaked an input: {feedback}");
+        assert!(!feedback.contains("Retry"), "feedback leaked an expected output: {feedback}");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn batch_three_while_repair_uses_the_existing_execution_limit() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let activity = authored_code_activity(2, 4, "repair-while-loop-progress").unwrap();
+        let broken = "count = 0\nlimit = 3\nwhile count < limit:\n    count -= 1\n";
+        let run = runtime.block_on(run_python_sandbox(broken));
+        assert!(!run.ok, "the broken loop must not run forever");
+        assert!(run.error.contains("ran for too long"), "{}", run.error);
+        let (passed, feedback) = validate_authored_code(activity, broken, &run);
+        assert!(!passed);
+        assert!(feedback.contains("condition"), "{feedback}");
+        assert!(feedback.contains("stopping condition"), "{feedback}");
     }
 
     fn all_guided_lessons() -> Vec<&'static GuidedLesson> {
@@ -7326,21 +12119,18 @@ mod guided_tests {
 
     #[test]
     fn curriculum_shape_is_complete() {
-        assert_eq!(PYTHON_MODULE_ONE_LESSONS.len(), 10);
+        assert_eq!(PYTHON_MODULE_ONE_LESSONS.len(), 7);
         let titles: Vec<&str> = PYTHON_MODULE_ONE_LESSONS.iter().map(|l| l.title).collect();
         assert_eq!(
             titles,
             vec![
-                "What is Programming?",
-                "Introduction to Python",
-                "Real-World Applications of Python",
-                "Understanding Programming Languages",
-                "Installing Python",
-                "Setting Up VS Code",
-                "Writing Your First Python Program",
-                "Understanding print()",
-                "Comments in Python",
-                "Python Syntax and Indentation",
+                "Understanding Programming and Algorithms",
+                "Introduction to Python and Its Applications",
+                "Installing and Running Python",
+                "Print, Comments and Clean Output",
+                "Variables, Values and Comparisons",
+                "Indentation, Decisions and Errors",
+                "Putting It All Together",
             ]
         );
         let total: usize = PYTHON_MODULE_ONE_LESSONS.iter().map(|l| l.steps.len()).sum();
@@ -7349,8 +12139,8 @@ mod guided_tests {
             .flat_map(|l| l.steps.iter())
             .filter(|s| s.kind != GuidedKind::Summary)
             .count();
-        assert_eq!(total, 115);
-        assert_eq!(guided, 105);
+        assert_eq!(total, 88);
+        assert_eq!(guided, 81);
         for lesson in PYTHON_MODULE_ONE_LESSONS {
             assert!(!lesson.objectives.is_empty());
             assert!(!lesson.summary.is_empty());
@@ -7363,8 +12153,17 @@ mod guided_tests {
                 }
             }
         }
+        for step in PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .flat_map(|lesson| lesson.steps.iter())
+            .filter(|step| step.kind == GuidedKind::Code || step.kind == GuidedKind::Debug)
+        {
+            assert!(!step.support_simpler.is_empty(), "{} has no simpler explanation", step.id);
+            assert!(!step.support_example.is_empty(), "{} has no second example", step.id);
+            assert!(!step.support_steps.is_empty(), "{} has no walkthrough", step.id);
+        }
         assert_eq!(PYTHON_MODULE_TWO_LESSONS.len(), 5);
-        assert_eq!(PYTHON_MODULE_THREE_LESSONS.len(), 5);
+        assert_eq!(PYTHON_MODULE_THREE_LESSONS.len(), 8);
         for lesson in PYTHON_MODULE_TWO_LESSONS {
             assert_eq!(lesson.module_sort_order, 2);
             assert!(!lesson.prerequisites.is_empty());
@@ -7377,6 +12176,7 @@ mod guided_tests {
         }
         assert!(is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 1));
         assert!(is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 5));
+        assert!(is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 8));
         assert!(!is_python_guided_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 4, 1));
         assert!(!is_python_guided_lesson(Some("another-course"), 2, 1));
         assert_eq!(GUIDED_FINAL_PROJECT_BRIEF.requirements.len(), 9);
@@ -7384,6 +12184,399 @@ mod guided_tests {
         assert_eq!(GUIDED_FINAL_PROJECT_BRIEF.self_review.len(), 7);
         assert!(GUIDED_FINAL_PROJECT_BRIEF.sample_output.contains("MY INTRODUCTION"));
         assert!(!GUIDED_FINAL_PROJECT_BRIEF.no_solution_note.is_empty());
+    }
+
+    #[test]
+    fn choice_option_labels_are_nonempty_and_exactly_distinct() {
+        for lesson in all_guided_lessons() {
+            for step in lesson.steps {
+                if step.kind != GuidedKind::Choice {
+                    continue;
+                }
+                let mut seen = std::collections::BTreeSet::new();
+                for option in step.options {
+                    let label = option.label.replace("\r\n", "\n");
+                    assert!(!label.trim().is_empty(), "{}:{} empty option", lesson.sort_order, step.id);
+                    assert!(
+                        seen.insert(label.clone()),
+                        "{}:{} duplicate option {:?}",
+                        lesson.sort_order,
+                        step.id,
+                        label
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multiline_option_text_keeps_its_line_break() {
+        // Lesson 2: the correct option is "Python\nis fun"; the distractor is
+        // "Python is fun". Rendering must preserve that difference.
+        let correct = "Python\nis fun";
+        let distractor = "Python is fun";
+        assert_eq!(correct.lines().collect::<Vec<_>>(), vec!["Python", "is fun"]);
+        assert_eq!(distractor.lines().collect::<Vec<_>>(), vec!["Python is fun"]);
+        assert_ne!(
+            correct.lines().collect::<Vec<_>>(),
+            distractor.lines().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn auth_cookie_chunks_join_in_order_for_student_identity() {
+        let session = serde_json::json!({
+            "access_token": "header.payload.signature",
+            "user": { "id": "student-a" }
+        })
+        .to_string();
+        let (first, second) = session.split_at(session.len() / 2);
+        // Header order is deliberately reversed: the .0 chunk must still come first.
+        let header = format!("theme=dark; sb-x-auth-token.1={second}; sb-x-auth-token.0={first}");
+        let (name, raw) = session_json_from_cookie(&header).expect("chunked session");
+        assert_eq!(name, "sb-x-auth-token");
+        assert_eq!(raw, session);
+        assert_eq!(session_json_from_cookie("theme=dark"), None);
+    }
+
+    #[test]
+    fn beginner_error_explains_missing_quote_with_location() {
+        let source = "print(\"Python is readable)";
+        let raw = "SyntaxError: Got unexpected string at byte offset 26";
+        let message = python_error_feedback(raw, source);
+        assert!(message.contains("quotation mark"), "{message}");
+        assert!(message.contains("Where: line 1"), "{message}");
+        assert!(message.contains("How to fix:"), "{message}");
+        assert!(message.contains("Example:"), "{message}");
+        assert!(message.contains("Why:"), "{message}");
+        assert!(!message.contains(raw), "raw error must not be repeated in the beginner feedback: {message}");
+    }
+
+    #[test]
+    fn beginner_error_covers_common_mistakes_without_repeating_raw_text() {
+        let indent = python_error_feedback(
+            "IndentationError: expected an indented block at byte offset 10",
+            "if True:\nprint(1)",
+        );
+        assert!(indent.contains("indented"), "{indent}");
+        assert!(indent.contains("What happened:"), "{indent}");
+        assert!(!indent.contains("IndentationError: expected an indented block at byte offset 10"), "{indent}");
+        let name = python_error_feedback("NameError: name 'Print' is not defined", "Print(\"hi\")");
+        assert!(name.contains("case-sensitive"), "{name}");
+        assert!(name.contains("'Print'"), "{name}");
+        assert!(!name.contains("NameError: name 'Print' is not defined"), "{name}");
+        assert_eq!(python_error_feedback("", "print(1)"), "");
+    }
+
+    #[test]
+    fn beginner_error_uses_student_key_dict_and_list() {
+        let key = python_error_feedback(
+            "KeyError: 'Java'",
+            "counts = {\"Python\": 2}\nprint(counts[\"Java\"])",
+        );
+        assert!(key.contains("counts.get(\"Java\", \"not found\")"), "{key}");
+        assert!(key.contains("Where: line 2"), "{key}");
+        assert!(key.contains("Why:"), "{key}");
+        let index = python_error_feedback(
+            "IndexError: list index out of range",
+            "values = [10, 20]\nprint(values[5])",
+        );
+        assert!(index.contains("values has 2 items"), "{index}");
+        assert!(index.contains("values[1]"), "{index}");
+        assert!(index.contains("Where: line 2"), "{index}");
+    }
+
+    #[test]
+    fn beginner_error_covers_range_zero_timeout_output_and_eof() {
+        let range_zero = python_error_feedback(
+            "ValueError: range() arg 3 must not be zero",
+            "for value in range(1, 5, 0):\n    print(value)",
+        );
+        assert!(range_zero.contains("range(1, 5, 1)"), "{range_zero}");
+        assert!(range_zero.contains("step of 0"), "{range_zero}");
+        let timeout = python_error_feedback(
+            "RuntimeError: This program ran for too long without finishing. Check that loops change their condition correctly so they finish.",
+            "count = 0\nwhile count < 3:\n    print(count)\ncount += 1",
+        );
+        assert!(timeout.contains("outside the indented block"), "{timeout}");
+        assert!(timeout.contains("Indent the update"), "{timeout}");
+        let output = python_error_feedback(
+            "RuntimeError: TooMuchOutput: this program printed too much output and was stopped.",
+            "n = 1\nwhile n < 10:\n    print(n)\n    n += 1",
+        );
+        assert!(output.contains("printed too much output"), "{output}");
+        assert!(output.contains("Where: line 3"), "{output}");
+        assert!(!output.contains("did not finish"), "{output}");
+        let eof_source = "print(1)\nprint(2\n";
+        let eof = python_error_feedback(
+            &format!("SyntaxError: unexpected EOF at byte offset {}", eof_source.len()),
+            eof_source,
+        );
+        assert!(eof.contains("Where: line 2"), "{eof}");
+        assert!(!eof.contains("Where: line 3"), "{eof}");
+    }
+
+    #[test]
+    fn correct_feedback_prefix_and_wrong_output_lines() {
+        assert_eq!(with_correct_prefix("The loop adds every value."), "Correct. The loop adds every value.");
+        assert_eq!(with_correct_prefix("Correct. Already explicit."), "Correct. Already explicit.");
+        let missing = exact_output_feedback("1\n2", "1");
+        assert!(missing.contains("stopped early"), "{missing}");
+        let extra = exact_output_feedback("1", "1\n2");
+        assert!(extra.contains("extra"), "{extra}");
+    }
+
+    #[test]
+    fn project_sidebar_labels_are_consistent() {
+        assert_eq!(project_def_by_id("personal-introduction").expect("project").sidebar_label, "MODULE 1 PROJECT");
+        assert_eq!(project_def_by_id("study-session-tracker").expect("project").sidebar_label, "MODULE 2 PROJECT");
+        assert_eq!(project_def_by_id("study-progress-tracker").expect("project").sidebar_label, "FINAL PROJECT");
+    }
+
+    #[test]
+    fn direct_module_project_urls_open_the_requested_workspace_without_replacing_lesson_routes() {
+        let course = Course {
+            id: "python-course".to_string(),
+            title: Some("Python Beginner".to_string()),
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            ..Course::default()
+        };
+        let host = |id: &str, sort_order: i64, title: &str, marker: &str| LessonData {
+            id: id.to_string(),
+            title: title.to_string(),
+            content: marker.to_string(),
+            sort_order,
+            is_published: true,
+        };
+        let detail = CourseDetail {
+            modules: vec![
+                ModuleData {
+                    sort_order: 2,
+                    lessons: vec![host(
+                        "m2-assessment",
+                        5,
+                        "Module 2 Assessment",
+                        "# Module 2 Project -- Study Session Tracker",
+                    )],
+                    ..ModuleData::default()
+                },
+                ModuleData {
+                    sort_order: 3,
+                    lessons: vec![host(
+                        "m3-assessment",
+                        8,
+                        "Module 3 Assessment",
+                        "# Final Project -- Study Progress Tracker",
+                    )],
+                    ..ModuleData::default()
+                },
+            ],
+            ..CourseDetail::default()
+        };
+        let source = LessonSource {
+            catalogue: CatalogueData {
+                enrollments: vec![Enrollment {
+                    course_id: course.id.clone(),
+                }],
+                ..CatalogueData::default()
+            },
+            course: Some(course),
+            detail: Some(detail),
+        };
+
+        let final_html = Owner::new().with(|| {
+            let final_project = build_dialog_for(
+                &source,
+                Some("module-3-assessment".to_string()),
+                false,
+                Some("study-progress-tracker".to_string()),
+                "",
+                false,
+            )
+            .expect("direct Module 3 project route");
+            leptos::tachys::view::RenderHtml::to_html(final_project)
+        });
+        assert!(final_html.contains("python-project-workspace"));
+        assert!(final_html.contains("Study Progress Tracker"));
+        assert!(final_html.contains("study_progress_tracker.py"));
+        assert!(final_html.contains("0 of 7 steps complete"));
+
+        let module_two_html = Owner::new().with(|| {
+            let module_two_project = build_dialog_for(
+                &source,
+                Some("module-2-assessment".to_string()),
+                false,
+                Some("study-session-tracker".to_string()),
+                "",
+                false,
+            )
+            .expect("direct Module 2 project route");
+            leptos::tachys::view::RenderHtml::to_html(module_two_project)
+        });
+        assert!(module_two_html.contains("Study Session Tracker"));
+        assert!(module_two_html.contains("study_session_tracker.py"));
+        assert!(!module_two_html.contains("study_progress_tracker.py"));
+
+        let assessment_html = Owner::new().with(|| {
+            let assessment = build_dialog_for(
+                &source,
+                Some("module-3-assessment".to_string()),
+                false,
+                None,
+                "",
+                false,
+            )
+            .expect("Module 3 assessment route without project query");
+            leptos::tachys::view::RenderHtml::to_html(assessment)
+        });
+        assert!(!assessment_html.contains("python-project-workspace"));
+        assert!(assessment_html.contains("Module 3 Assessment"));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_output_limit_aborts_run_distinct_from_timeout() {
+        let flooded = run_sandbox_blocking("n = 1\nwhile n < 1000000:\n    print(n)\n    n += 1");
+        assert!(!flooded.ok, "flooding run must fail: {}", flooded.error);
+        assert!(flooded.error.contains("TooMuchOutput"), "{}", flooded.error);
+        assert!(flooded.stdout.chars().count() <= 4200, "output must be capped during the run, got {} chars", flooded.stdout.chars().count());
+        assert!(flooded.stdout.lines().count() <= 202, "output lines must be capped, got {}", flooded.stdout.lines().count());
+        let silent = run_sandbox_blocking("n = 1\nwhile n < 1000000:\n    n += 1");
+        assert!(!silent.ok, "silent infinite run must fail: {}", silent.error);
+        assert!(silent.error.contains("ran for too long"), "{}", silent.error);
+        assert!(!silent.error.contains("TooMuchOutput"), "{}", silent.error);
+    }
+
+    #[test]
+    fn byte_offset_maps_to_line_and_column() {
+        let source = "one\ntwo\nthree";
+        assert_eq!(line_column_at(source, 0), (1, 1));
+        assert_eq!(line_column_at(source, 4), (2, 1));
+        assert_eq!(line_column_at(source, 9), (3, 2));
+        assert_eq!(byte_offset_from_error("... at byte offset 12"), Some(12));
+        assert_eq!(byte_offset_from_error("no offset here"), None);
+    }
+
+    #[test]
+    fn language_choice_accepts_reasoned_prose_with_a_tradeoff() {
+        let step = PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .flat_map(|lesson| lesson.steps.iter())
+            .find(|step| step.id == "independent-language")
+            .expect("independent-language step");
+        let labelled = "I would choose Python because pandas and matplotlib make CSV analysis and charts straightforward, and the syntax is readable for beginners. The trade-off is that it can be slower than C for heavy computation.";
+        let (passed, feedback) = validate_guided_text(4, step, labelled);
+        assert!(passed, "{feedback}");
+        let prose = "Python is my pick. Its data libraries handle the CSV and chart work, the syntax stays beginner-readable, though it is slower than C for heavy number crunching.";
+        let (passed, feedback) = validate_guided_text(4, step, prose);
+        assert!(passed, "{feedback}");
+        let (passed, feedback) = validate_guided_text(4, step, "Python is good.");
+        assert!(!passed, "a bare preference must not pass: {feedback}");
+        let (passed, feedback) = validate_guided_text(
+            4,
+            step,
+            "I would choose Python because pandas is convenient and the syntax is readable.",
+        );
+        assert!(!passed, "a missing trade-off must be named: {feedback}");
+    }
+
+    #[test]
+    fn archived_and_unpublished_lessons_never_reach_the_student_outline() {
+        let lesson = |id: &str, sort_order: i64, is_published: bool| LessonData {
+            id: id.to_string(),
+            title: format!("Lesson {sort_order}"),
+            content: String::new(),
+            sort_order,
+            is_published,
+        };
+        let visible = student_visible_lessons(vec![
+            lesson("project", 10, true),
+            lesson("new-1", 1, true),
+            lesson("old-1", 101, false),
+            lesson("old-2", 102, false),
+            lesson("draft", 8, false),
+        ]);
+        assert_eq!(
+            visible.iter().map(|lesson| lesson.sort_order).collect::<Vec<_>>(),
+            vec![1, 10]
+        );
+        assert!(visible.iter().all(|lesson| lesson.is_published));
+    }
+
+    #[test]
+    fn all_three_projects_are_registered_and_only_module_one_host_is_project_only() {
+        let expected = [
+            ("personal-introduction", 1u32, 10u32),
+            ("study-session-tracker", 2, 5),
+            ("study-progress-tracker", 3, 8),
+        ];
+        for (id, module_sort, lesson_sort) in expected {
+            let project = project_def_by_id(id).expect("project def must exist");
+            assert_eq!(
+                (project.module_sort_order, project.lesson_sort_order),
+                (module_sort, lesson_sort),
+                "{id} must stay on its agreed host lesson"
+            );
+            assert!(project_def_by_module_lesson(module_sort, lesson_sort).is_some());
+            assert!(!project.steps.is_empty(), "{id} has no checkpoints");
+            assert!(!project.brief.requirements.is_empty(), "{id} has no brief");
+        }
+        // Module 1's project host is project-only: it is not a lesson.
+        assert!(is_python_project_lesson(Some(PYTHON_COURSE_SLUG), 1, 10));
+        // Module 2/3 hosts are assessment lessons: keep them in the outline once.
+        assert!(!is_python_project_lesson(Some(PYTHON_COURSE_SLUG), 2, 5));
+        assert!(!is_python_project_lesson(Some(PYTHON_COURSE_SLUG), 3, 8));
+        // Other courses and invalid orders are never treated as project hosts.
+        assert!(!is_python_project_lesson(Some("another-course"), 1, 10));
+        assert!(!is_python_project_lesson(None, 1, 10));
+        assert!(!is_python_project_lesson(Some(PYTHON_COURSE_SLUG), -1, 10));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn final_project_rejects_hardcoded_output() {
+        let lines = vec!["STUDY PROGRESS TRACKER".to_string(), "Welcome, Asha!".to_string()];
+        let placeholder = "def greet(name):\n    return \"Welcome, Asha!\"\n\nprint(\"STUDY PROGRESS TRACKER\")\nprint(greet(\"Asha\"))";
+        assert!(final_project_requirement_passed(0, placeholder, &lines));
+        assert!(final_project_requirement_passed_hardened(0, placeholder, &lines));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let project = project_def_by_id("study-progress-tracker").expect("final project");
+        let run = run_sandbox_blocking(placeholder);
+        assert!(run.ok);
+        let (passed, _) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            0,
+            placeholder,
+            &run,
+        ));
+        assert!(!passed, "changed-name execution must reject a fixed greeting");
+        let real = "def greet(name):\n    return f\"Welcome, {name}!\"\n\nprint(\"STUDY PROGRESS TRACKER\")\nprint(greet(\"Asha\"))";
+        assert!(final_project_requirement_passed_hardened(0, real, &lines));
+    }
+
+    #[test]
+    fn final_project_rejects_comment_only_logic() {
+        let lines = vec![
+            "Scores: [70, 82, 65, 90]".to_string(),
+            "Total: 307".to_string(),
+            "Average: 76.75".to_string(),
+        ];
+        let source = "def total_score(values):\n    # for value in values: total += value\n    return 307\nprint(\"Total:\", total_score([70, 82, 65, 90]))\nprint(\"Average:\", round(total_score([70, 82, 65, 90]) / 4, 2))";
+        assert!(final_project_requirement_passed(4, source, &lines));
+        assert!(!final_project_requirement_passed_hardened(4, source, &lines));
+    }
+
+    #[test]
+    fn final_project_rejects_placeholder_function() {
+        let lines = vec![
+            "Scores: [70, 82, 65, 90]".to_string(),
+            "Latest grade: Excellent".to_string(),
+        ];
+        let source = "def grade_for(score):\n    return \"Excellent\"\nprint(\"Latest grade:\", grade_for(90))";
+        assert!(final_project_requirement_passed(3, source, &lines));
+        assert!(!final_project_requirement_passed_hardened(3, source, &lines));
     }
 
     fn project_source_sample() -> String {
@@ -7636,8 +12829,17 @@ Great work, keep learning!",
             positions.push(pos);
         }
         positions.sort();
-        // 4 choice steps, 4 options, fullCycles=1 remainder=0 -> each position once
-        assert_eq!(positions, vec![0, 1, 2, 3]);
+        assert_eq!(positions.len(), choice_steps.len());
+        assert!(positions.iter().all(|position| *position < 4));
+        // The planner balances correct-answer positions across the lesson:
+        // each position is used about equally often.
+        let counts: Vec<usize> = (0..4)
+            .map(|position| positions.iter().filter(|value| **value == position).count())
+            .collect();
+        assert!(
+            counts.iter().max().unwrap() - counts.iter().min().unwrap() <= 1,
+            "positions are unbalanced: {positions:?}"
+        );
         // determinism with same seed
         let mut rng_a = Mulberry32::new(99);
         let p1 = create_guided_progress(lesson, &mut rng_a);
@@ -7748,7 +12950,7 @@ Great work, keep learning!",
                 checked += 1;
             }
         }
-        assert_eq!(checked, 44, "14 Module 1 + 15 Module 2 + 15 Module 3 code/debug solutions exercised");
+        assert_eq!(checked, 62, "16 Module 1 + 15 Module 2 + 31 Module 3 code/debug solutions exercised");
     }
 
     #[cfg(feature = "ssr")]
@@ -7771,7 +12973,10 @@ Great work, keep learning!",
                 checked += 1;
             }
         }
-        assert_eq!(checked, 15, "5 Module 1 + 10 Module 2/3 debug starters exercised");
+        assert!(
+            checked >= 18,
+            "expected at least 18 debug starters to be exercised, got {checked}"
+        );
     }
 
     #[cfg(feature = "ssr")]
@@ -7814,11 +13019,19 @@ Great work, keep learning!",
             assert_eq!(run.stdout, *expected, "feature case stdout mismatch: {}", source.replace('\n', " | "));
         }
     }
+    fn module2_project_source() -> &'static str {
+        "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(\"Sessions completed:\", sessions_completed)\nprint(\"Best score:\", best_score)\nif best_score >= 90:\n    print(\"Result: Excellent\")\nelif best_score >= 60:\n    print(\"Result: Pass\")\nelse:\n    print(\"Result: Retry\")\nfor session in range(1, 5):\n    print(\"Session\", session, \"complete\")\nremaining = 3\nwhile remaining > 0:\n    print(\"Countdown:\", remaining)\n    remaining -= 1\ntotal = 0\nfor value in range(1, 11):\n    if value % 2 == 1:\n        continue\n    total += value\nprint(\"Even total:\", total)\nprint(\"Keep going!\")\n"
+    }
+
+    fn final_project_source() -> &'static str {
+        "def greet(name):\n    return \"Welcome, \" + name + \"!\"\n\ndef grade_for(score):\n    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\ndef total_score(values):\n    total = 0\n    for value in values:\n        total += value\n    return total\n\ndef passed_count(values):\n    count = 0\n    for value in values:\n        if value >= 60:\n            count += 1\n    return count\n\ndef summary_line(passed, attempts):\n    return \"Passed \" + str(passed) + \" of \" + str(attempts) + \" subjects\"\n\nlearner = {\"name\": \"Asha\", \"course\": \"Python Beginner\", \"goal\": \"Build a study tracker\"}\nscores = [70, 82, 65, 90]\nlearner[\"scores\"] = scores\n\nprint(\"====================\")\nprint(\"STUDY PROGRESS TRACKER\")\nprint(\"--------------------\")\nprint(greet(\"Asha\"))\nprint(\"Course:\", learner[\"course\"])\nprint(\"Scores:\", learner[\"scores\"])\nprint(\"Attempts:\", len(learner[\"scores\"]))\nprint(\"Latest grade:\", grade_for(scores[-1]))\nprint(\"Total:\", total_score(scores))\nprint(\"Average:\", round(total_score(scores) / len(scores), 2))\nprint(\"Passed subjects:\", passed_count(scores))\nprint(summary_line(passed_count(scores), len(scores)))\nprint(\"Keep practising - you are improving!\")\n"
+    }
+
     #[cfg(feature = "ssr")]
     #[test]
     fn module_projects_validate_and_run() {
         let module2 = project_def_by_module_lesson(2, 5).expect("module 2 project def");
-        let module2_source = "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(\"Sessions completed:\", sessions_completed)\nprint(\"Best score:\", best_score)\nif best_score >= 90:\n    print(\"Result: Excellent\")\nelif best_score >= 60:\n    print(\"Result: Pass\")\nelse:\n    print(\"Result: Retry\")\nfor session in range(1, 5):\n    print(\"Session\", session, \"complete\")\nremaining = 3\nwhile remaining > 0:\n    print(\"Countdown:\", remaining)\n    remaining -= 1\ntotal = 0\nfor value in range(1, 11):\n    if value % 2 == 1:\n        continue\n    total += value\nprint(\"Even total:\", total)\nprint(\"Keep going!\")\n";
+        let module2_source = module2_project_source();
         let module2_output = "====================\nSTUDY SESSION TRACKER\n--------------------\nSessions completed: 4\nBest score: 82\nResult: Pass\nSession 1 complete\nSession 2 complete\nSession 3 complete\nSession 4 complete\nCountdown: 3\nCountdown: 2\nCountdown: 1\nEven total: 30\nKeep going!\n";
         let run2 = run_sandbox_blocking(module2_source);
         assert!(run2.ok, "module 2 project source must run: {}", run2.error);
@@ -7828,8 +13041,8 @@ Great work, keep learning!",
         let (passed, _) = validate_project_step_for(module2, 2, module2_source, module2_output, "");
         assert!(passed, "module 2 project cumulative steps 1-3");
 
-        let final_project = project_def_by_module_lesson(3, 5).expect("final project def");
-        let final_source = "def greet(name):\n    return \"Welcome, \" + name + \"!\"\n\ndef grade_for(score):\n    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\ndef total_score(values):\n    total = 0\n    for value in values:\n        total += value\n    return total\n\ndef passed_count(values):\n    count = 0\n    for value in values:\n        if value >= 60:\n            count += 1\n    return count\n\ndef summary_line(passed, attempts):\n    return \"Passed \" + str(passed) + \" of \" + str(attempts) + \" subjects\"\n\nlearner = {\"name\": \"Asha\", \"course\": \"Python Beginner\", \"goal\": \"Build a study tracker\"}\nscores = [70, 82, 65, 90]\n\nprint(\"====================\")\nprint(\"STUDY PROGRESS TRACKER\")\nprint(\"--------------------\")\nprint(greet(\"Asha\"))\nprint(\"Course:\", learner[\"course\"])\nprint(\"Scores:\", scores)\nprint(\"Attempts:\", len(scores))\nprint(\"Latest grade:\", grade_for(scores[-1]))\nprint(\"Total:\", total_score(scores))\nprint(\"Average:\", round(total_score(scores) / len(scores), 2))\nprint(\"Passed subjects:\", passed_count(scores))\nprint(summary_line(passed_count(scores), len(scores)))\nprint(\"Keep practising - you are improving!\")\n";
+        let final_project = project_def_by_module_lesson(3, 8).expect("final project def");
+        let final_source = final_project_source();
         let final_output = "====================\nSTUDY PROGRESS TRACKER\n--------------------\nWelcome, Asha!\nCourse: Python Beginner\nScores: [70, 82, 65, 90]\nAttempts: 4\nLatest grade: Excellent\nTotal: 307\nAverage: 76.75\nPassed subjects: 4\nPassed 4 of 4 subjects\nKeep practising - you are improving!\n";
         let run3 = run_sandbox_blocking(final_source);
         assert!(run3.ok, "final project source must run: {}", run3.error);
@@ -7839,6 +13052,306 @@ Great work, keep learning!",
         let (passed, _) = validate_project_step_for(project_def_by_id("personal-introduction").unwrap(), 6, &project_source_sample(), &project_output_sample(), "");
         assert!(passed, "module 1 project still validates through the generic entry point");
     }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn module_two_project_behavior_rejects_hardcoded_output_and_accepts_alternatives() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let project = project_def_by_module_lesson(2, 5).expect("module 2 project def");
+        let run = |source: &str| {
+            let result = run_sandbox_blocking(source);
+            assert!(result.ok, "project source must run: {} :: {}", result.error, source.replace('\n', " | "));
+            result
+        };
+
+        let sample = module2_project_source();
+        let sample_run = run(sample);
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            sample,
+            &sample_run,
+        ));
+        assert!(passed, "sample project should pass behavior: {feedback}");
+
+        let alternative = "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(f\"Sessions completed: {sessions_completed}\")\nprint(f\"Best score: {best_score}\")\nif best_score >= 90:\n    print(\"Result: Excellent\")\nelif best_score >= 60:\n    print(\"Result: Pass\")\nelse:\n    print(\"Result: Retry\")\nfor session in range(1, 5):\n    print(f\"Session {session} complete\")\nremaining = 3\nwhile remaining > 0:\n    print(f\"Countdown: {remaining}\")\n    remaining = remaining - 1\ntotal = 0\nfor value in range(1, 11):\n    if value % 2 != 0:\n        continue\n    total = total + value\nprint(f\"Even total: {total}\")\nprint(\"You can do this!\")\n";
+        let alternative_run = run(alternative);
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            alternative,
+            &alternative_run,
+        ));
+        assert!(passed, "equivalent implementation should pass: {feedback}");
+
+        let hardcoded = "print(\"====================\")\nprint(\"STUDY SESSION TRACKER\")\nprint(\"--------------------\")\nsessions_completed = 4\nbest_score = 82\nprint(\"Sessions completed:\", sessions_completed)\nprint(\"Best score:\", best_score)\nprint(\"Result: Pass\")\nprint(\"Session 1 complete\")\nprint(\"Session 2 complete\")\nprint(\"Session 3 complete\")\nprint(\"Session 4 complete\")\nremaining = 3\nprint(\"Countdown: 3\")\nprint(\"Countdown: 2\")\nprint(\"Countdown: 1\")\nprint(\"Even total: 30\")\nprint(\"Keep going!\")\nif False:\n    pass\nelif True:\n    pass\nwhile False:\n    pass\nfor _ in range(1):\n    continue\n";
+        let hardcoded_run = run(hardcoded);
+        let (base_passed, _) =
+            validate_project_step_for(project, 5, hardcoded, &hardcoded_run.stdout, "");
+        assert!(base_passed, "hardcoded source should satisfy the old shape checks");
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            hardcoded,
+            &hardcoded_run,
+        ));
+        assert!(!passed, "hardcoded sample output must fail behavior: {feedback}");
+
+        let wrong_order = sample
+            .replace("if best_score >= 90:", "if best_score >= 60:")
+            .replace("elif best_score >= 60:", "elif best_score >= 90:");
+        let wrong_order_run = run(&wrong_order);
+        let (base_passed, _) =
+            validate_project_step_for(project, 5, &wrong_order, &wrong_order_run.stdout, "");
+        assert!(base_passed, "wrong branch order still matches the sample output");
+        let (passed, _) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            5,
+            &wrong_order,
+            &wrong_order_run,
+        ));
+        assert!(!passed, "wrong branch order must fail a changed best score");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn module_three_code_solutions_pass_server_changed_input_checks() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let mut checked = 0usize;
+        for lesson in PYTHON_MODULE_THREE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                assert!(run.ok, "lesson {} step {} sample failed: {}", lesson.sort_order, step.id, run.error);
+                let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+                    3,
+                    lesson.sort_order,
+                    step,
+                    "",
+                    step.solution_code,
+                    &run,
+                ));
+                assert!(passed, "lesson {} step {}: {feedback}", lesson.sort_order, step.id);
+                checked += 1;
+            }
+        }
+        assert!(checked >= 20, "expected broad Module 3 coverage, checked {checked} activities");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn module_three_l4_dictionary_activities_reject_hardcoded_answers_and_accept_equivalents() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let cases = [
+            (
+                4u32,
+                "debug-keyerror",
+                "counts = {}\nfor word in [\"Python\", \"C\", \"Python\"]:\n    counts[word] = counts.get(word, 0) + 1\nprint(0)\n",
+                false,
+            ),
+            (
+                4,
+                "debug-keyerror",
+                "counts = {}\nfor word in [\"Python\", \"C\", \"Python\"]:\n    counts[word] = counts.get(word, 0) + 1\nif \"Java\" in counts:\n    print(counts[\"Java\"])\nelse:\n    print(0)\n",
+                true,
+            ),
+            (
+                4,
+                "independent-count",
+                "counts = {\"Python\": 2, \"C\": 1}\ncounts.get(\"unused\", 0)\nprint(counts[\"Python\"])\n",
+                false,
+            ),
+            (
+                4,
+                "independent-count",
+                "words = [\"Python\", \"C\", \"Python\"]\ncounts = {}\nfor word in words:\n    seen = counts.get(word, 0)\n    counts[word] = seen + 1\nprint(counts[\"Python\"])\n",
+                true,
+            ),
+        ];
+        for (lesson_sort, step_id, source, expected) in cases {
+            let lesson = PYTHON_MODULE_THREE_LESSONS
+                .iter()
+                .find(|lesson| lesson.sort_order == lesson_sort)
+                .expect("module 3 lesson");
+            let step = lesson
+                .steps
+                .iter()
+                .find(|step| step.id == step_id)
+                .expect("activity step");
+            let run = runtime.block_on(run_python_sandbox(source));
+            assert!(run.ok, "{} should run: {}", step_id, run.error);
+            let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+                3,
+                lesson_sort,
+                step,
+                "",
+                source,
+                &run,
+            ));
+            assert_eq!(
+                passed,
+                expected,
+                "{} {}: {}",
+                step_id,
+                if expected {
+                    "should accept this equivalent implementation"
+                } else {
+                    "must reject a hardcoded answer"
+                },
+                feedback
+            );
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn final_project_changed_inputs_reject_hardcoded_and_wrong_boundary_answers() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let project = project_def_by_id("study-progress-tracker").expect("final project");
+        let sample = final_project_source();
+        let sample_run = run_sandbox_blocking(sample);
+        assert!(sample_run.ok, "sample project should run: {}", sample_run.error);
+        for step_index in 0..project.steps.len() {
+            let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+                project,
+                step_index,
+                sample,
+                &sample_run,
+            ));
+            assert!(passed, "sample checkpoint {}: {feedback}", step_index + 1);
+        }
+
+        let hardcoded_greeting = sample.replace(
+            "return \"Welcome, \" + name + \"!\"",
+            "return \"Welcome, Asha!\"",
+        );
+        let hardcoded_grade = sample.replace(
+            "    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"",
+            "    if score >= 90:\n        return \"Excellent\"\n    elif score >= 60:\n        return \"Excellent\"\n    else:\n        return \"Excellent\"",
+        );
+        let wrong_count = sample.replace(
+            "        if value >= 60:\n            count += 1",
+            "        if value >= 0:\n            count += 1",
+        );
+        for (label, source, step_index) in [
+            ("hardcoded greeting", hardcoded_greeting, 0usize),
+            ("hardcoded grade", hardcoded_grade, 3usize),
+            ("wrong pass boundary", wrong_count, 5usize),
+        ] {
+            let run = run_sandbox_blocking(&source);
+            assert!(run.ok, "{label} sample should still run: {}", run.error);
+            assert!(validate_project_step_for(project, step_index, &source, &run.stdout, "").0,
+                "{label} should retain the original sample result to prove the changed-input check is doing the work");
+            let (passed, _) = runtime.block_on(validate_project_step_for_with_behavior(
+                project,
+                step_index,
+                &source,
+                &run,
+            ));
+            assert!(!passed, "{label} incorrectly passed changed-input validation");
+        }
+
+        let alternative_accumulator = sample
+            .replace("total += value", "total = total + value")
+            .replace("count += 1", "count = count + 1");
+        let alternate_run = run_sandbox_blocking(&alternative_accumulator);
+        assert!(alternate_run.ok, "alternative accumulator should run: {}", alternate_run.error);
+        let (passed, feedback) = runtime.block_on(validate_project_step_for_with_behavior(
+            project,
+            project.steps.len() - 1,
+            &alternative_accumulator,
+            &alternate_run,
+        ));
+        assert!(passed, "equivalent accumulator syntax should pass: {feedback}");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn every_project_checkpoint_validates_the_accumulated_program() {
+        let samples = [
+            ("personal-introduction", project_source_sample()),
+            ("study-session-tracker", module2_project_source().to_string()),
+            ("study-progress-tracker", final_project_source().to_string()),
+        ];
+        for (id, source) in samples {
+            let project = project_def_by_id(id).expect("known project");
+            let run = run_sandbox_blocking(&source);
+            assert!(run.ok, "{id}: sample program must run: {}", run.error);
+            assert!(!run.stdout.is_empty(), "{id}: sample program must produce output");
+            for index in 0..project.steps.len() {
+                let (passed, feedback) =
+                    validate_project_step_for(project, index, &source, &run.stdout, "");
+                assert!(passed, "{id} checkpoint {}: {feedback}", index + 1);
+                let (empty_passed, _) = validate_project_step_for(project, index, "", "", "");
+                assert!(!empty_passed, "{id} checkpoint {} accepted empty code", index + 1);
+            }
+            // The workspace keeps one program and extends it: checkpoints are
+            // bounded by this project's own step count, not Module 1's seven.
+            let mut progress = ProjectProgress {
+                version: 1,
+                active_step: 0,
+                draft: project.initial_code.to_string(),
+                completed_code: Vec::new(),
+            };
+            for index in 0..project.steps.len() {
+                progress.completed_code.push(source.clone());
+                progress.active_step = index;
+                progress.draft = source.clone();
+                assert!(
+                    valid_project_progress_for(&progress, project.steps.len()),
+                    "{id} checkpoint {index} must be valid"
+                );
+                assert_eq!(
+                    is_project_complete_for(&progress, project.steps.len()),
+                    index + 1 == project.steps.len(),
+                    "{id} completes exactly at its last checkpoint"
+                );
+                let local_json = project_progress_to_json_for(&progress, project.steps.len())
+                    .expect("checkpoint json");
+                let restored = parse_project_progress_for(&local_json, project.steps.len())
+                    .expect("checkpoint restore");
+                assert_eq!(restored.completed_code.len(), index + 1);
+                assert_eq!(restored.draft, source);
+            }
+            assert!(
+                is_project_complete_for(&progress, project.steps.len()),
+                "{id} must complete after its last checkpoint"
+            );
+            progress.completed_code.push(source.clone());
+            progress.active_step = project.steps.len();
+            assert!(
+                !valid_project_progress_for(&progress, project.steps.len()),
+                "{id} must reject a checkpoint beyond its step count"
+            );
+        }
+    }
+
+    #[test]
+    fn server_progress_restores_only_when_local_has_nothing_newer() {
+        let initial = "# Personal Introduction Generator\n";
+        let local_empty = ProjectProgress { version: 1, active_step: 0, draft: initial.to_string(), completed_code: Vec::new() };
+        let server_draft = ProjectProgress { version: 1, active_step: 0, draft: "print(1)".to_string(), completed_code: Vec::new() };
+        assert!(should_restore_project_progress(&local_empty, &server_draft, initial));
+        let local_ahead = ProjectProgress { version: 1, active_step: 1, draft: "x".to_string(), completed_code: vec!["x".to_string()] };
+        let server_behind = ProjectProgress { version: 1, active_step: 0, draft: initial.to_string(), completed_code: Vec::new() };
+        assert!(!should_restore_project_progress(&local_ahead, &server_behind, initial));
+        let server_ahead = ProjectProgress { version: 1, active_step: 2, draft: "y".to_string(), completed_code: vec!["x".to_string(), "y".to_string()] };
+        assert!(should_restore_project_progress(&local_ahead, &server_ahead, initial));
+        let local_same = ProjectProgress { version: 1, active_step: 1, draft: "local".to_string(), completed_code: vec!["x".to_string()] };
+        let server_same = ProjectProgress { version: 1, active_step: 1, draft: "server".to_string(), completed_code: vec!["x".to_string()] };
+        assert!(!should_restore_project_progress(&local_same, &server_same, initial));
+    }
+
     #[test]
     fn project_progress_rules() {
         let good = ProjectProgress {
@@ -7864,31 +13377,189 @@ Great work, keep learning!",
         complete.active_step = 6;
         assert!(is_project_complete(&complete));
         assert!(!is_project_complete(&good));
-        assert_eq!(project_storage_key("u1", "l1"), "edunexa:python-project:v1:u1:l1");
-        assert_eq!(guided_storage_key("u1", "l1"), "edunexa:python-guided:v1:u1:l1");
-    }}
-fn progress_widget(completed: usize, total: usize, label: &str, class_name: &str) -> AnyView {
-    let percent = progress_percent((completed, total));
-    let value_text = if total > 0 {
-        format!("{completed} of {total} · {percent}%")
-    } else {
-        "No published lessons".to_string()
-    };
+        assert_eq!(project_storage_key(Some("u1"), "l1").as_deref(), Some("edunexa:python-project:v1:u1:l1"));
+        assert_eq!(guided_storage_key(Some("u1"), "l1").as_deref(), Some("edunexa:python-guided:v1:u1:l1"));
+        // An empty or missing id must never produce a shared namespace.
+        assert_eq!(project_storage_key(None, "l1"), None);
+        assert_eq!(project_storage_key(Some(""), "l1"), None);
+        assert_eq!(project_storage_key(Some("   "), "l1"), None);
+        assert_eq!(guided_storage_key(None, "l1"), None);
+        assert_eq!(guided_storage_key(Some(""), "l1"), None);
+        assert_ne!(
+            guided_storage_key(Some("student-a"), "l1"),
+            guided_storage_key(Some("student-b"), "l1")
+        );
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn server_verified_rewards_never_award_on_failed_or_client_only_checks() {
+        use crate::app::reward_policy::{award_route, AwardRoute, ServerVerifiedEvent};
+
+        let mut guided_code_checked = false;
+        let mut guided_debug_checked = false;
+        for lesson in all_guided_lessons() {
+            for step in lesson.steps {
+                if !guided_code_checked
+                    && step.kind == GuidedKind::Code
+                    && !step.solution_code.is_empty()
+                    && step.check.is_some()
+                {
+                    let solved = run_sandbox_blocking(step.solution_code);
+                    let (passed, _) = validate_guided_activity(
+                        lesson.sort_order,
+                        step,
+                        "",
+                        step.solution_code,
+                        &solved,
+                    );
+                    assert!(passed, "{}:{} guided solution must pass", lesson.sort_order, step.id);
+                    assert_eq!(
+                        award_route(ServerVerifiedEvent::GuidedCodeCheck { passed }),
+                        AwardRoute::DeferredNoSecureServerWritePath,
+                        "passing guided validation has no secure server-to-DB write path yet"
+                    );
+
+                    let failed_run = RunResult {
+                        ok: false,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        error: "NameError: name 'Print' is not defined".to_string(),
+                    };
+                    let (failed, _) = validate_guided_activity(
+                        lesson.sort_order,
+                        step,
+                        "",
+                        step.starter_code,
+                        &failed_run,
+                    );
+                    assert!(!failed, "{}:{} failing guided check must not pass", lesson.sort_order, step.id);
+                    assert_eq!(
+                        award_route(ServerVerifiedEvent::GuidedCodeCheck { passed: failed }),
+                        AwardRoute::NotEligible
+                    );
+                    guided_code_checked = true;
+                }
+
+                if !guided_debug_checked
+                    && step.kind == GuidedKind::Debug
+                    && !step.starter_code.is_empty()
+                {
+                    let starter = run_sandbox_blocking(step.starter_code);
+                    let (failed, _) = validate_guided_code(
+                        lesson.sort_order,
+                        step,
+                        step.starter_code,
+                        &starter,
+                    );
+                    assert!(!failed, "{}:{} debug starter must fail", lesson.sort_order, step.id);
+                    assert_eq!(
+                        award_route(ServerVerifiedEvent::GuidedDebugCheck { passed: failed }),
+                        AwardRoute::NotEligible
+                    );
+
+                    if !step.solution_code.is_empty() {
+                        let solved = run_sandbox_blocking(step.solution_code);
+                        let (passed, _) = validate_guided_code(
+                            lesson.sort_order,
+                            step,
+                            step.solution_code,
+                            &solved,
+                        );
+                        assert!(passed, "{}:{} debug solution must pass", lesson.sort_order, step.id);
+                        assert_eq!(
+                            award_route(ServerVerifiedEvent::GuidedDebugCheck { passed }),
+                            AwardRoute::DeferredNoSecureServerWritePath
+                        );
+                    }
+                    guided_debug_checked = true;
+                }
+            }
+        }
+        assert!(guided_code_checked, "expected a guided code check case");
+        assert!(guided_debug_checked, "expected a guided debug check case");
+
+        let module2 = project_def_by_module_lesson(2, 5).expect("module 2 project def");
+        let module2_source = module2_project_source();
+        let module2_output = "====================\nSTUDY SESSION TRACKER\n--------------------\nSessions completed: 4\nBest score: 82\nResult: Pass\nSession 1 complete\nSession 2 complete\nSession 3 complete\nSession 4 complete\nCountdown: 3\nCountdown: 2\nCountdown: 1\nEven total: 30\nKeep going!\n";
+        let (project_passed, feedback) =
+            validate_project_step_for(module2, 5, module2_source, module2_output, "");
+        assert!(project_passed, "module 2 project must validate: {feedback}");
+        assert_eq!(
+            award_route(ServerVerifiedEvent::ProjectValidation {
+                passed: project_passed,
+            }),
+            AwardRoute::DeferredNoSecureServerWritePath,
+            "passing project validation has no secure server-to-DB write path yet"
+        );
+
+        let (project_failed, _) = validate_project_step_for(module2, 5, "", "", "");
+        assert!(!project_failed, "empty project code must fail validation");
+        assert_eq!(
+            award_route(ServerVerifiedEvent::ProjectValidation {
+                passed: project_failed,
+            }),
+            AwardRoute::NotEligible
+        );
+    }
+}
+
+/// Shared, reactive source of truth for completed lesson ids inside the
+/// course player. Every progress counter and outline badge reads it, and the
+/// guided player only updates it after a completion POST succeeds.
+#[derive(Clone, Copy)]
+struct CourseCompletion(RwSignal<std::collections::BTreeSet<String>>);
+
+impl CourseCompletion {
+    fn contains(self, lesson_id: &str) -> bool {
+        self.0.get().contains(lesson_id)
+    }
+
+    fn mark_completed(self, lesson_id: &str) {
+        self.0.update(|set| {
+            set.insert(lesson_id.to_string());
+        });
+    }
+
+    fn count(self, lesson_ids: &[String]) -> usize {
+        let set = self.0.get();
+        lesson_ids.iter().filter(|id| set.contains(*id)).count()
+    }
+}
+
+fn progress_widget_reactive<F>(completed: F, total: usize, label: &str, class_name: &str) -> AnyView
+where
+    F: Fn() -> usize + Clone + Send + 'static,
+{
+    let label = label.to_string();
+    let class_name = class_name.to_string();
+    let label_text = label.clone();
+    let label_aria = label.clone();
+    let completed_value = completed.clone();
+    let completed_aria = completed.clone();
+    let completed_bar = completed.clone();
     view! {
-        <div class=class_name.to_string()>
+        <div class=class_name>
             <div class="course-learning-progress-copy">
-                <span>{label.to_string()}</span>
-                <span class="course-learning-progress-value">{value_text}</span>
+                <span>{label_text}</span>
+                <span class="course-learning-progress-value">{move || {
+                    let count = completed_value();
+                    if total > 0 {
+                        format!("{} of {} · {}%", count, total, progress_percent((count, total)))
+                    } else {
+                        "No published lessons".to_string()
+                    }
+                }}</span>
             </div>
             <div
                 class="course-learning-progress-track"
                 role="progressbar"
-                aria-label=format!("{label} completion")
+                aria-label=format!("{label_aria} completion")
                 aria-valuemin="0"
                 aria-valuemax="100"
-                aria-valuenow=format!("{percent}")
+                aria-valuenow=move || progress_percent((completed_aria(), total)).to_string()
             >
-                <span class="course-learning-progress-bar" style=format!("width: {percent}%;")></span>
+                <span class="course-learning-progress-bar" style=move || format!("width: {}%;", progress_percent((completed_bar(), total)))></span>
             </div>
         </div>
     }.into_any()
@@ -7991,7 +13662,7 @@ fn practice_widget(
                                 view! {
                                     <label class="python-practice-option">
                                         <input type="radio" name="answer" value=option.value checked=checked />
-                                        <span>{option.label}</span>
+                                        <span style="white-space: pre-wrap;">{option.label}</span>
                                     </label>
                                 }.into_any()
                             }).collect::<Vec<_>>()}
@@ -8107,8 +13778,7 @@ fn project_workspace(
                     <p class="python-project-course-title">{course.title.clone().unwrap_or_else(|| "Python Beginner".to_string())}</p>
                 </header>
                 <h1 class="python-project-heading" tabindex="-1">{project.title}</h1>
-                <p class="python-project-brief-copy">{brief.objective}</p>
-                <p class="python-project-brief-copy">{brief.scenario}</p>
+
                 <p class="python-project-step-count">{format!("{} of {} steps complete · saved for this session", completed_count, steps_len)}</p>
                 <div class="python-project-progress-track" role="progressbar" aria-label="Project steps completed" aria-valuemin="0" aria-valuemax=steps_len.to_string() aria-valuenow=format!("{completed_count}")>
                     <span class="python-project-progress-bar" style=format!("width: {}%;", if steps_len == 0 { 0 } else { completed_count * 100 / steps_len })></span>
@@ -8116,17 +13786,19 @@ fn project_workspace(
                 <div class="python-project-step-content">
                     <p class="python-project-step-eyebrow">{format!("STEP {} OF {}", active + 1, steps_len)}</p>
                     <h2 class="python-project-step-title">{format!("Step {}: {}", active + 1, step.title)}</h2>
-                    <h3 class="python-project-section-title">"Learn"</h3>
-                    <p class="python-project-objective">{step.objective}</p>
+                    {(active == 0).then(|| view! {
+                        <div class="python-project-intro">
+                            <h3 class="python-project-section-title">"About this project"</h3>
+                            <p class="python-project-brief-copy">{brief.objective}</p>
+                            <p class="python-project-brief-copy">{brief.scenario}</p>
+                        </div>
+                    }).into_any()}
                     <h3 class="python-project-section-title">"Your task"</h3>
                     <ol class="python-project-instructions-list">
                         {step.instructions.iter().map(|ins| view! { <li>{*ins}</li> }.into_any()).collect::<Vec<_>>()}
                     </ol>
-                    <h3 class="python-project-section-title">"Exact requirements"</h3>
-                    <ol class="python-project-brief-list">
-                        {brief.requirements.iter().map(|r| view! { <li>{*r}</li> }.into_any()).collect::<Vec<_>>()}
-                    </ol>
-                    <p class="python-project-expected">{format!("Expected behaviour: {}", step.expected)}</p>
+                    <h3 class="python-project-section-title">"Expected output"</h3>
+                    <p class="python-project-expected">{step.expected}</p>
                 </div>
                 <details class="python-project-hints">
                     <summary class="python-project-hint-button">"Show hints"</summary>
@@ -8134,17 +13806,7 @@ fn project_workspace(
                         {step.hints.iter().map(|hint| view! { <li>{*hint}</li> }.into_any()).collect::<Vec<_>>()}
                     </ol>
                 </details>
-                <section class="python-project-examples">
-                    <h3 class="python-project-section-title">"Example output (not code to copy)"</h3>
-                    <pre class="python-project-sample-output">{brief.sample_output}</pre>
-                </section>
-                <details class="python-project-brief">
-                    <summary>"Self-review checklist (not automatically graded)"</summary>
-                    <ul class="python-project-brief-list">
-                        {brief.self_review.iter().map(|item| view! { <li>{*item}</li> }.into_any()).collect::<Vec<_>>()}
-                    </ul>
-                    <p class="python-project-brief-note">{brief.no_solution_note}</p>
-                </details>
+
                 <p class=format!("python-project-feedback{}", if effective_kind.is_empty() { "".to_string() } else { format!(" {effective_kind}") }) role="status" aria-live="polite">{effective_feedback}</p>
                 <p class="python-project-storage-notice" role="status" hidden=true>{""}</p>
                 <div class="python-project-step-navigation">
@@ -8258,25 +13920,51 @@ async fn guided_post_json(url: &str, payload: &serde_json::Value) -> Option<serd
 
 
 #[cfg(feature = "hydrate")]
-async fn guided_post_complete(url: &str) -> bool {
-    use wasm_bindgen::JsCast;
-    let Some(window) = web_sys::window() else {
-        return false;
-    };
-    let init = web_sys::RequestInit::new();
-    init.set_method("POST");
-    let promise = window.fetch_with_str_and_init(url, &init);
-    let Ok(resp_value) = wasm_bindgen_futures::JsFuture::from(promise).await else {
-        return false;
-    };
-    let Ok(response) = resp_value.dyn_into::<web_sys::Response>() else {
-        return false;
-    };
-    if !response.ok() {
-        return false;
+async fn learning_state_load(url: &str, kind: &str) -> Option<serde_json::Value> {
+    let response = guided_post_json(
+        url,
+        &serde_json::json!({ "kind": kind, "action": "load" }),
+    )
+    .await?;
+    if response.get("ok").and_then(|value| value.as_bool()) == Some(true) {
+        response
+            .get("state")
+            .cloned()
+            .filter(|state| !state.is_null())
+    } else {
+        None
     }
-    let final_url = response.url();
-    !final_url.contains("complete_error=1")
+}
+
+#[cfg(not(feature = "hydrate"))]
+async fn learning_state_load(_url: &str, _kind: &str) -> Option<serde_json::Value> {
+    None
+}
+
+#[cfg(feature = "hydrate")]
+async fn learning_state_save(url: &str, kind: &str, state: serde_json::Value) -> bool {
+    guided_post_json(
+        url,
+        &serde_json::json!({ "kind": kind, "action": "save", "state": state }),
+    )
+    .await
+    .map(|response| response.get("ok").and_then(|value| value.as_bool()).unwrap_or(false))
+    .unwrap_or(false)
+}
+
+#[cfg(not(feature = "hydrate"))]
+async fn learning_state_save(_url: &str, _kind: &str, _state: serde_json::Value) -> bool {
+    false
+}
+
+#[cfg(feature = "hydrate")]
+async fn guided_post_complete(url: &str) -> bool {
+    // The handler answers JSON when the request is JSON, so success is the
+    // server's explicit { "ok": true } rather than an inferred redirect URL.
+    guided_post_json(url, &serde_json::json!({}))
+        .await
+        .map(|value| value.get("ok").and_then(|ok| ok.as_bool()).unwrap_or(false))
+        .unwrap_or(false)
 }
 
 
@@ -8329,22 +14017,6 @@ fn guided_sync_editor_scroll(textarea_id: &str, highlight_id: &str) {
 
 #[cfg(not(feature = "hydrate"))]
 fn guided_sync_editor_scroll(_textarea_id: &str, _highlight_id: &str) {}
-
-#[cfg(feature = "hydrate")]
-fn guided_focus_completion() {
-    use wasm_bindgen::JsCast;
-    let Some(window) = web_sys::window() else { return };
-    let Some(document) = window.document() else { return };
-    if let Some(el) = document.get_element_by_id("guidedCompletionTitle") {
-        if let Ok(el) = el.dyn_into::<web_sys::HtmlElement>() {
-            let _ = el.focus();
-            el.scroll_into_view();
-        }
-    }
-}
-
-#[cfg(not(feature = "hydrate"))]
-fn guided_focus_completion() {}
 
 pub fn highlight_python_spans(source: &str) -> Vec<(String, String)> {
     // Port of appendPythonCode token classes from lesson-markdown.js.
@@ -8526,942 +14198,1566 @@ fn guided_mark_step_complete(
     });
 }
 
-#[component]
-#[allow(unused_variables)]
-fn GuidedLessonView(
-    module_sort: u32,
-    lesson_sort: u32,
-    lesson_id: String,
-    student_id: String,
-    module_title: String,
-    server_completed: bool,
-    complete_url: String,
-    endpoint_url: String,
-) -> impl IntoView {
-    let lesson: &'static GuidedLesson =
-        guided_lesson_in_module(module_sort, lesson_sort).expect("guided lesson must exist for GuidedLessonView");
-    let storage_key = guided_storage_key(&student_id, &lesson_id);
-    let storage_key_val = StoredValue::new(storage_key.clone());
-    let endpoint_val = StoredValue::new(endpoint_url.clone());
-    let complete_val = StoredValue::new(complete_url.clone());
-    let lesson_id_val = StoredValue::new(lesson_id.clone());
-    let total_steps = lesson.steps.len();
+// ---- Stage-based course journey + visual learning ----
+// Stages are course modules (no stage entity in the schema): the ordered
+// modules of a course, with lesson counts and progress derived from the
+// published lessons and lesson_progress rows already loaded for the player.
 
-    let initial_progress = GuidedProgress {
-        active_step_id: lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default(),
-        ..GuidedProgress::default()
-    };
-    let progress = RwSignal::new(initial_progress);
-    let active_index = RwSignal::new(0usize);
-    let loaded = RwSignal::new(false);
-    let storage_message = RwSignal::new(String::new());
-    let needs_reset = RwSignal::new(false);
-    let feedback = RwSignal::new((String::new(), String::new(), String::new()));
-    let busy = RwSignal::new(false);
-    let outputs = RwSignal::new(std::collections::BTreeMap::<String, (String, String)>::new());
-    let failed_attempts = RwSignal::new(std::collections::BTreeMap::<String, usize>::new());
-    let server_completed_sig = RwSignal::new(server_completed);
-    let completion_busy = RwSignal::new(false);
-    let completion_error = RwSignal::new(String::new());
-
-    // Load saved progress once after hydration (SSR keeps defaults so first\n    // client render matches the server HTML).
-    {
-        let storage_key = storage_key.clone();
-        Effect::new(move |_| {
-            if loaded.get_untracked() {
-                return;
-            }
-            #[cfg(feature = "hydrate")]
-            {
-                let mut rng = Mulberry32::new(guided_random_seed());
-                match guided_storage_get(&storage_key) {
-                    Some(Some(raw)) => {
-                        match parse_guided_progress(lesson, &raw, &mut rng) {
-                            Ok(saved) => {
-                                if let Some(idx) =
-                                    lesson.steps.iter().position(|s| s.id == saved.active_step_id)
-                                {
-                                    active_index.set(idx);
-                                }
-                                progress.set(saved);
-                            }
-                            Err(msg) => {
-                                storage_message.set(msg);
-                                needs_reset.set(true);
-                                progress.set(create_guided_progress(lesson, &mut rng));
-                            }
-                        }
-                    }
-                    Some(None) => {
-                        progress.set(create_guided_progress(lesson, &mut rng));
-                    }
-                    None => {
-                        storage_message.set(
-                            "Lesson progress could not be read from this browser.".to_string(),
-                        );
-                        needs_reset.set(false);
-                        progress.set(create_guided_progress(lesson, &mut rng));
-                    }
-                }
-            }
-            #[cfg(not(feature = "hydrate"))]
-            {
-                let _ = &storage_key;
-            }
-            loaded.set(true);
-        });
+/// Parses the `/courses/{*rest}` wildcard into course slug, lesson slug and
+/// optional stage (module sort order). Lesson URLs stay exactly as before;
+/// only the new `/courses/{course}/stage/{sort_order}` shape is claimed here,
+/// so a stage segment can never collide with a lesson-title slug.
+pub fn parse_course_route(rest: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    match segments.as_slice() {
+        [] => (None, None, None),
+        [course] => (Some(course.to_string()), None, None),
+        [course, _, _] if segments[1] == "stage" => {
+            (Some(course.to_string()), None, Some(segments[2].to_string()))
+        }
+        [course, ..] => (
+            Some(course.to_string()),
+            Some(segments[1..].join("/")),
+            None,
+        ),
     }
+}
 
-    let current_step = move || -> &'static GuidedStep {
-        let idx = active_index.get().min(total_steps - 1);
-        &lesson.steps[idx]
-    };
+pub fn stage_href(course_slug: &str, module_sort_order: i64) -> String {
+    format!("/courses/{}/stage/{}", course_slug, module_sort_order)
+}
 
-    let persist_now = move || {
-        progress.update(|p| {
-            p.active_step_id = lesson
-                .steps
-                .get(active_index.get_untracked())
-                .map(|s| s.id.to_string())
-                .unwrap_or_default();
-        });
-        storage_key_val.with_value(|k| guided_persist(lesson, k, &progress.get_untracked(), storage_message));
-    };
+/// Lessons of one module exactly as the course outline counts them: published
+/// rows (already filtered by `student_visible_lessons`) minus project-only
+/// host rows. Reusing this keeps stage counts identical to the player.
+pub fn module_student_lessons<'a>(course: &Course, module: &'a ModuleData) -> Vec<&'a LessonData> {
+    module
+        .lessons
+        .iter()
+        .filter(|lesson| {
+            !is_python_project_lesson(course.slug.as_deref(), module.sort_order, lesson.sort_order)
+        })
+        .collect()
+}
 
-    let go_to_step = move |index: usize| {
-        if busy.get_untracked() || index >= total_steps {
-            return;
-        }
-        let completed = progress.get_untracked().completed_step_ids;
-        let step_id = lesson.steps[index].id;
-        if !completed.iter().any(|id| id == step_id)
-            && !guided_step_unlocked(lesson, index, &completed)
-        {
-            return;
-        }
-        active_index.set(index);
-        feedback.set((step_id.to_string(), String::new(), String::new()));
-        persist_now();
-    };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageStatus {
+    Locked,
+    NotStarted,
+    InProgress,
+    Completed,
+}
 
-    let advance = move || {
-        if busy.get_untracked() {
-            return;
-        }
-        let idx = active_index.get_untracked();
-        let step = &lesson.steps[idx];
-        let is_complete = progress
-            .get_untracked()
-            .completed_step_ids
-            .iter()
-            .any(|id| id == step.id);
-        if !is_complete {
-            if step.kind != GuidedKind::Read && step.kind != GuidedKind::Summary {
-                return;
-            }
-            guided_mark_step_complete(lesson, progress, step.id);
-            persist_now();
-        }
-        if guided_lesson_is_complete(lesson, &progress.get_untracked()) {
-            guided_focus_completion();
-            return;
-        }
-        let next_incomplete = lesson
-            .steps
-            .iter()
-            .enumerate()
-            .find(|(i, s)| *i > idx && !progress.get_untracked().completed_step_ids.iter().any(|id| id == s.id))
-            .map(|(i, _)| i);
-        if let Some(next) = next_incomplete {
-            go_to_step(next);
-            return;
-        }
-        if idx + 1 < total_steps {
-            go_to_step(idx + 1);
-            return;
-        }
-        guided_focus_completion();
-    };
+/// Stage state follows the existing progression rules: enrolment gates
+/// access, and completion is derived from lesson_progress. There is no
+/// per-stage or per-lesson lock in the current player, so none is invented.
+pub fn stage_status(enrolled: bool, completed: usize, total: usize) -> StageStatus {
+    if !enrolled {
+        StageStatus::Locked
+    } else if total > 0 && completed >= total {
+        StageStatus::Completed
+    } else if completed > 0 {
+        StageStatus::InProgress
+    } else {
+        StageStatus::NotStarted
+    }
+}
 
-    let fail_step = move |step: &'static GuidedStep, message: String| {
-        let attempts = {
-            let mut map = failed_attempts.get_untracked();
-            let entry = map.entry(step.id.to_string()).or_insert(0);
-            *entry += 1;
-            *entry
+fn stage_description(course: &Course, module: &ModuleData) -> String {
+    if let Some(desc) = module.description.as_deref() {
+        if !desc.trim().is_empty() {
+            return desc.to_string();
+        }
+    }
+    if course.slug.as_deref() == Some(PYTHON_COURSE_SLUG) {
+        return match module.sort_order {
+            1 => "Get started with programming and Python.".to_string(),
+            2 => "Make decisions and repeat tasks.".to_string(),
+            3 => "Build reusable code and work with data.".to_string(),
+            _ => "Lessons in this stage.".to_string(),
         };
-        failed_attempts.set({
-            let mut map = failed_attempts.get_untracked();
-            map.insert(step.id.to_string(), attempts);
-            map
-        });
-        let has_solution = !step.solution_code.is_empty()
-            || !step.solution_answer.is_empty()
-            || !step.solution_explanation.is_empty();
-        let mut message = message;
-        let revealed = progress.get_untracked().solution_revealed.get(step.id).copied().unwrap_or(false);
-        if attempts >= 3 && has_solution && !revealed {
-            progress.update(|p| {
-                p.solution_revealed.insert(step.id.to_string(), true);
-            });
-            message.push_str(" A worked solution is now available below the hints.");
-        }
-        feedback.set((step.id.to_string(), message, "error".to_string()));
-    };
+    }
+    "Lessons in this stage.".to_string()
+}
 
-    let check_choice_text = move |step: &'static GuidedStep| {
-        let answer = progress
-            .get_untracked()
-            .answers
-            .get(step.id)
-            .cloned()
-            .unwrap_or_default();
-        if step.kind == GuidedKind::Choice && answer.is_empty() {
-            feedback.set((
-                step.id.to_string(),
-                "Choose one option before checking your answer.".to_string(),
-                "error".to_string(),
-            ));
-            return;
+fn stage_illustration(position: usize) -> AnyView {
+    match position {
+        0 => view! {
+            <svg width="200" height="96" viewBox="0 0 200 96" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+                <rect x="24" y="14" width="152" height="68" rx="10" />
+                <path d="M24 30h152" />
+                <circle cx="36" cy="22" r="2.5" fill="currentColor" stroke="none" />
+                <circle cx="48" cy="22" r="2.5" fill="currentColor" stroke="none" />
+                <path d="M38 44l10 8-10 8" />
+                <path d="M56 60h22" />
+                <path d="M54 42h72M54 58h44" stroke-dasharray="1 6" />
+            </svg>
         }
-        if step.kind == GuidedKind::Text && answer.trim().is_empty() {
-            feedback.set((
-                step.id.to_string(),
-                "Write an answer before checking it.".to_string(),
-                "error".to_string(),
-            ));
-            return;
+        .into_any(),
+        1 => view! {
+            <svg width="200" height="96" viewBox="0 0 200 96" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+                <path d="M100 12l20 22-20 22-20-22z" />
+                <path d="M92 66v10h-34V54" />
+                <path d="M108 66v10h34V54" />
+                <path d="M52 44h-8M156 44h-8" />
+                <rect x="18" y="34" width="34" height="20" rx="6" />
+                <rect x="148" y="34" width="34" height="20" rx="6" />
+                <path d="M100 56v18" />
+                <path d="M94 68l6 7 6-7" />
+            </svg>
         }
-        let (passed, message) = validate_guided_activity(lesson_sort, step, &answer, "", &RunResult::default());
-        if passed {
-            guided_mark_step_complete(lesson, progress, step.id);
-            persist_now();
-            feedback.set((step.id.to_string(), message, "success".to_string()));
-            if guided_lesson_is_complete(lesson, &progress.get_untracked()) {
-                guided_focus_completion();
+        .into_any(),
+        _ => view! {
+            <svg width="200" height="96" viewBox="0 0 200 96" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+                <rect x="14" y="32" width="52" height="32" rx="8" />
+                <path d="M66 48h26" />
+                <path d="M86 42l8 6-8 6" />
+                <rect x="98" y="28" width="88" height="40" rx="8" />
+                <path d="M112 42v14M126 42v14M140 42v14M154 42v14" />
+                <path d="M112 72h60" stroke-dasharray="1 6" />
+            </svg>
+        }
+        .into_any(),
+    }
+}
+
+// ---- Visual learning: topic mapping, static diagrams, code trace, explorers ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisualKind {
+    Variable,
+    DataType,
+    Condition,
+    Loop,
+    Function,
+    List,
+    Dict,
+    NestedData,
+}
+
+impl VisualKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VisualKind::Variable => "variable",
+            VisualKind::DataType => "datatype",
+            VisualKind::Condition => "condition",
+            VisualKind::Loop => "loop",
+            VisualKind::Function => "function",
+            VisualKind::List => "list",
+            VisualKind::Dict => "dict",
+            VisualKind::NestedData => "nested",
+        }
+    }
+}
+
+fn visual_kind_from_text(text: &str) -> Option<VisualKind> {
+    if text.contains("nested") {
+        Some(VisualKind::NestedData)
+    } else if text.contains("dictionary") || text.contains("dictionaries") || text.contains("key-value") {
+        Some(VisualKind::Dict)
+    } else if text.contains("function") || text.contains(" def ") {
+        Some(VisualKind::Function)
+    } else if text.contains("list") {
+        Some(VisualKind::List)
+    } else if text.contains("while") || text.contains("for loop") || text.contains("loop") {
+        Some(VisualKind::Loop)
+    } else if text.contains("elif") || text.contains("branch") || text.contains("condition") {
+        Some(VisualKind::Condition)
+    } else if text.contains("variable") {
+        Some(VisualKind::Variable)
+    } else if text.contains("data type") {
+        Some(VisualKind::DataType)
+    } else {
+        None
+    }
+}
+
+/// Picks the visual that matches a step: the step title wins, then the lesson
+/// title/prompt/opening body text. Pure and unit-tested; never changes content.
+pub fn visual_kind_for(title: &str, rest: &str) -> Option<VisualKind> {
+    visual_kind_from_text(&title.to_lowercase())
+        .or_else(|| visual_kind_from_text(&rest.to_lowercase()))
+}
+
+fn explorer_kind(kind: VisualKind) -> Option<&'static str> {
+    match kind {
+        VisualKind::Variable | VisualKind::DataType => Some("variable"),
+        VisualKind::Condition => Some("condition"),
+        VisualKind::Loop => Some("loop"),
+        VisualKind::Function => Some("function"),
+        VisualKind::List => Some("list"),
+        VisualKind::Dict | VisualKind::NestedData => Some("dict"),
+    }
+}
+
+/// First python code fence in a step body (falling back to an untagged fence
+/// that looks like code), so the trace never picks up an output block.
+pub fn extract_python_block(body: &str) -> Option<String> {
+    let mut python_block: Option<String> = None;
+    let mut fallback: Option<String> = None;
+    let mut in_fence = false;
+    let mut tag = "";
+    let mut current: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            if in_fence {
+                let text = current.join("\n");
+                if tag == "python" {
+                    if python_block.is_none() {
+                        python_block = Some(text);
+                    }
+                } else if tag.is_empty()
+                    && fallback.is_none()
+                    && (text.contains('(') || text.contains('='))
+                {
+                    fallback = Some(text);
+                }
+                in_fence = false;
+                current.clear();
+            } else {
+                in_fence = true;
+                tag = rest.trim();
+                current.clear();
+            }
+        } else if in_fence {
+            current.push(line);
+        }
+    }
+    python_block.or(fallback)
+}
+
+fn valid_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => (first.is_alphabetic() || first == '_') && chars.all(|c| c.is_alphanumeric() || c == '_'),
+        None => false,
+    }
+}
+
+fn literal_display(value: &str) -> Option<String> {
+    let v = value.trim();
+    if v.is_empty() {
+        return None;
+    }
+    if v.parse::<i64>().is_ok() || v.parse::<f64>().is_ok() || v == "True" || v == "False" {
+        return Some(v.to_string());
+    }
+    let quoted = v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')));
+    if quoted || (v.starts_with('[') && v.ends_with(']')) {
+        return Some(v.to_string());
+    }
+    None
+}
+
+fn unquote(value: &str) -> String {
+    let v = value.trim();
+    if v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
+    {
+        v[1..v.len() - 1].to_string()
+    } else {
+        v.to_string()
+    }
+}
+
+fn format_trace_number(value: f64) -> String {
+    if value == value.trunc() && value.abs() < 1_000_000_000_000.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{}", value)
+    }
+}
+
+/// Variable watch for the trace: only top-level simple assignments and `+=`
+/// with literal numbers are evaluated. Indented lines (loop/branch bodies)
+/// and expressions are never guessed at — a variable whose value cannot be
+/// known simply leaves the watch instead of showing a made-up value.
+pub fn trace_assignments(lines: &[String], upto: usize) -> Vec<(String, String)> {
+    let mut vars: Vec<(String, String)> = Vec::new();
+    let end = (upto + 1).min(lines.len());
+    for line in &lines[..end] {
+        let first = line.chars().next();
+        if first.map(|c| c.is_whitespace()).unwrap_or(false) {
+            continue;
+        }
+        let text = line.trim();
+        if text.is_empty() || text.starts_with('#') {
+            continue;
+        }
+        let (name, rhs, is_add) = if let Some((lhs, rhs)) = text.split_once("+=") {
+            (lhs.trim().to_string(), rhs, true)
+        } else if let Some((lhs, rhs)) = text.split_once('=') {
+            if rhs.starts_with('=') {
+                continue;
+            }
+            (lhs.trim().to_string(), rhs, false)
+        } else {
+            continue;
+        };
+        if !valid_ident(&name) {
+            continue;
+        }
+        let position = vars.iter().position(|(n, _)| n == &name);
+        let new_value = if is_add {
+            match (
+                position.and_then(|p| vars[p].1.parse::<f64>().ok()),
+                rhs.trim().parse::<f64>().ok(),
+            ) {
+                (Some(current), Some(add)) => Some(format_trace_number(current + add)),
+                _ => None,
             }
         } else {
-            fail_step(step, message);
-            persist_now();
+            literal_display(rhs)
+        };
+        match (position, new_value) {
+            (Some(p), Some(v)) => vars[p].1 = v,
+            (Some(p), None) => {
+                vars.remove(p);
+            }
+            (None, Some(v)) => vars.push((name, v)),
+            (None, None) => {}
         }
-    };
+    }
+    vars
+}
 
-    let run_code = move |check_solution: bool| {
-        if busy.get_untracked() {
+/// Output preview for the trace, covering only top-level `print()` of a
+/// literal or a watched variable. Anything else is skipped, not invented.
+pub fn trace_outputs(lines: &[String], upto: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let end = (upto + 1).min(lines.len());
+    for index in 0..end {
+        let line = &lines[index];
+        if line.chars().next().map(|c| c.is_whitespace()).unwrap_or(false) {
+            continue;
+        }
+        let text = line.trim();
+        let Some(inner) = text.strip_prefix("print(").and_then(|s| s.strip_suffix(')')) else {
+            continue;
+        };
+        let arg = inner.trim();
+        if arg.starts_with("f\"") || arg.starts_with("f'") {
+            continue;
+        }
+        if let Some(literal) = literal_display(arg) {
+            out.push(unquote(&literal));
+        } else if valid_ident(arg) {
+            let vars = trace_assignments(lines, index);
+            if let Some((_, v)) = vars.iter().find(|(n, _)| n == arg) {
+                out.push(unquote(v));
+            }
+        }
+    }
+    out
+}
+
+pub fn python_type_label(value: &str) -> &'static str {
+    let v = value.trim();
+    if v == "True" || v == "False" {
+        "boolean"
+    } else if v.parse::<i64>().is_ok() {
+        "integer"
+    } else if v.parse::<f64>().is_ok() {
+        "float"
+    } else if (v.starts_with('"') && v.ends_with('"') && v.len() >= 2)
+        || (v.starts_with('\'') && v.ends_with('\'') && v.len() >= 2)
+    {
+        "string"
+    } else if v.starts_with('[') {
+        "list"
+    } else if v.starts_with('{') {
+        "dictionary"
+    } else {
+        "text"
+    }
+}
+
+#[cfg(feature = "hydrate")]
+thread_local! {
+    static TRACE_PLAYBACK: std::cell::RefCell<Option<(wasm_bindgen::closure::Closure<dyn FnMut()>, i32)>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(feature = "hydrate")]
+fn trace_playback_stop() {
+    let taken = TRACE_PLAYBACK.with(|slot| slot.borrow_mut().take());
+    if let Some((callback, id)) = taken {
+        if let Some(window) = web_sys::window() {
+            window.clear_interval_with_handle(id);
+        }
+        drop(callback);
+    }
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn trace_playback_stop() {}
+
+#[cfg(feature = "hydrate")]
+fn trace_playback_start(current: RwSignal<usize>, playing: RwSignal<bool>, total: usize) {
+    use wasm_bindgen::JsCast;
+    trace_playback_stop();
+    let Some(window) = web_sys::window() else { return; };
+    let callback = wasm_bindgen::closure::Closure::wrap(Box::new(move || {
+        if !playing.get_untracked() {
             return;
         }
-        let step: &'static GuidedStep = current_step();
-        let source = progress
-            .get_untracked()
-            .drafts
-            .get(step.id)
-            .cloned()
-            .unwrap_or_else(|| step.starter_code.to_string());
-        if source.trim().is_empty() {
-            feedback.set((
-                step.id.to_string(),
-                "Write some code before running it.".to_string(),
-                "error".to_string(),
-            ));
+        let idx = current.get_untracked();
+        if idx + 1 >= total {
+            playing.set(false);
             return;
         }
-        busy.set(true);
-        feedback.set((
-            step.id.to_string(),
-            if check_solution {
-                "Running your code and checking the requirements…".to_string()
-            } else {
-                "Running your code…".to_string()
-            },
-            String::new(),
-        ));
-        #[cfg(feature = "hydrate")]
-        {
-            let endpoint = endpoint_val.with_value(|e| e.clone());
-            let step_id = step.id.to_string();
-            let source_async = source.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let payload = serde_json::json!({
-                    "action": if check_solution { "check" } else { "run" },
-                    "lesson_sort_order": lesson_sort,
-                    "step_id": step_id.clone(),
-                    "answer": "",
-                    "source": source_async,
-                });
-                let resp = guided_post_json(&endpoint, &payload).await;
-                busy.set(false);
-                let Some(resp) = resp else {
-                    let run = RunResult {
-                        ok: false,
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        error: "Python could not run.".to_string(),
-                    };
-                    let (_p, fb) = validate_guided_code(lesson_sort, step, &source_async, &run);
-                    fail_step(step, fb);
-                    persist_now();
-                    return;
-                };
-                let stdout = resp.get("stdout").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                let stderr = resp.get("stderr").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                let error = resp.get("error").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                let ok = resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                let combined_error = [stderr.clone(), error.clone()]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<String>>()
-                    .join("\n");
-                outputs.update(|m| {
-                    m.insert(step_id.clone(), (stdout.clone(), combined_error));
-                });
-                if !ok {
-                    let run = RunResult { ok: false, stdout: stdout.clone(), stderr, error: error.clone() };
-                    let (_p, fb) = validate_guided_code(lesson_sort, step, &source_async, &run);
-                    fail_step(step, fb);
-                    persist_now();
-                    return;
-                }
-                if !check_solution {
-                    feedback.set((
-                        step_id,
-                        "Code ran. Compare your output with the expected output, then check your solution when you are ready.".to_string(),
-                        String::new(),
-                    ));
-                    persist_now();
-                    return;
-                }
-                let passed = resp.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
-                let fb = resp.get("feedback").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                if passed {
-                    guided_mark_step_complete(lesson, progress, step.id);
-                    persist_now();
-                    feedback.set((step_id, fb, "success".to_string()));
-                    if guided_lesson_is_complete(lesson, &progress.get_untracked()) {
-                        guided_focus_completion();
-                    }
-                } else {
-                    fail_step(step, fb);
-                    persist_now();
-                }
-            });
-        }
-        #[cfg(not(feature = "hydrate"))]
-        {
-            busy.set(false);
-        }
+        current.set(idx + 1);
+    }) as Box<dyn FnMut()>);
+    let id = match window.set_interval_with_callback_and_timeout_and_arguments_0(
+        callback.as_ref().unchecked_ref(),
+        1100,
+    ) {
+        Ok(id) => id,
+        Err(_) => return,
     };
+    TRACE_PLAYBACK.with(|slot| {
+        *slot.borrow_mut() = Some((callback, id));
+    });
+}
 
-    let finish_lesson = move |_| {
-        if completion_busy.get_untracked() {
-            return;
-        }
-        if !guided_lesson_is_complete(lesson, &progress.get_untracked()) {
-            return;
-        }
-        completion_busy.set(true);
-        completion_error.set(String::new());
-        #[cfg(feature = "hydrate")]
-        {
-            let url = complete_val.with_value(|u| u.clone());
-            wasm_bindgen_futures::spawn_local(async move {
-                let ok = guided_post_complete(&url).await;
-                completion_busy.set(false);
-                if ok {
-                    server_completed_sig.set(true);
-                } else {
-                    completion_error.set("Lesson completion could not be saved. Try again.".to_string());
-                }
-            });
-        }
-        #[cfg(not(feature = "hydrate"))]
-        {
-            completion_busy.set(false);
-        }
+#[cfg(not(feature = "hydrate"))]
+fn trace_playback_start(_current: RwSignal<usize>, _playing: RwSignal<bool>, _total: usize) {}
+
+#[component]
+fn StaticVisualView(kind: &'static str) -> impl IntoView {
+    let (svg, caption): (AnyView, &'static str) = match kind {
+        "datatype" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="16" y="34" width="84" height="42" rx="8" /><text x="58" y="60" text-anchor="middle">42</text>
+                    <rect x="118" y="34" width="84" height="42" rx="8" /><text x="160" y="60" text-anchor="middle">"hi"</text>
+                    <rect x="220" y="34" width="84" height="42" rx="8" /><text x="262" y="60" text-anchor="middle">True</text>
+                    <text x="58" y="26" text-anchor="middle">integer</text>
+                    <text x="160" y="26" text-anchor="middle">string</text>
+                    <text x="262" y="26" text-anchor="middle">boolean</text>
+                </svg>
+            }
+            .into_any(),
+            "Values come in types: whole numbers, text and True/False are different kinds of data, and Python keeps track of each one.",
+        ),
+        "condition" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <path d="M120 30l28 25-28 25-28-25z" />
+                    <text x="120" y="59" text-anchor="middle">score?</text>
+                    <path d="M148 55h54M202 55v-14" />
+                    <path d="M196 35l8 6-8 6" />
+                    <path d="M120 80v14M120 94h82" />
+                    <rect x="202" y="18" width="92" height="30" rx="8" /><text x="248" y="38" text-anchor="middle">Pass</text>
+                    <rect x="202" y="72" width="92" height="30" rx="8" /><text x="248" y="92" text-anchor="middle">Retry</text>
+                </svg>
+            }
+            .into_any(),
+            "A condition asks a yes/no question. Python follows the branch whose answer is True and skips the other one.",
+        ),
+        "loop" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="28" y="36" width="56" height="38" rx="8" /><text x="56" y="60" text-anchor="middle">n=1</text>
+                    <rect x="104" y="36" width="56" height="38" rx="8" /><text x="132" y="60" text-anchor="middle">n=2</text>
+                    <rect x="180" y="36" width="56" height="38" rx="8" /><text x="208" y="60" text-anchor="middle">n=3</text>
+                    <path d="M236 55h30M260 47l8 8-8 8" />
+                    <path d="M266 78H62" stroke-dasharray="1 6" />
+                    <path d="M62 78l-8-6M62 78l8-6" />
+                    <text x="160" y="24" text-anchor="middle">repeat for each value</text>
+                </svg>
+            }
+            .into_any(),
+            "A loop repeats the same lines once for each value in a sequence, then moves on when the values run out.",
+        ),
+        "function" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="14" y="36" width="64" height="38" rx="8" /><text x="46" y="60" text-anchor="middle">input</text>
+                    <path d="M78 55h30M102 48l8 7-8 7" />
+                    <rect x="116" y="30" width="88" height="50" rx="8" /><text x="160" y="60" text-anchor="middle">function</text>
+                    <path d="M204 55h30M228 48l8 7-8 7" />
+                    <rect x="242" y="36" width="64" height="38" rx="8" /><text x="274" y="60" text-anchor="middle">output</text>
+                </svg>
+            }
+            .into_any(),
+            "A function takes an input, does its work, and hands back an output. Calling it with a different input gives a matching output.",
+        ),
+        "list" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="28" y="36" width="62" height="38" rx="8" /><text x="59" y="60" text-anchor="middle">Asha</text>
+                    <rect x="98" y="36" width="62" height="38" rx="8" /><text x="129" y="60" text-anchor="middle">Rahul</text>
+                    <rect x="168" y="36" width="62" height="38" rx="8" /><text x="199" y="60" text-anchor="middle">Meera</text>
+                    <rect x="238" y="36" width="62" height="38" rx="8" /><text x="269" y="60" text-anchor="middle">Sara</text>
+                    <text x="59" y="94" text-anchor="middle">0</text>
+                    <text x="129" y="94" text-anchor="middle">1</text>
+                    <text x="199" y="94" text-anchor="middle">2</text>
+                    <text x="269" y="94" text-anchor="middle">3</text>
+                </svg>
+            }
+            .into_any(),
+            "A list keeps items in order. Each item has an index number starting at 0, which is how the program finds it again.",
+        ),
+        "dict" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="28" y="22" width="104" height="28" rx="8" /><text x="80" y="41" text-anchor="middle">"name"</text>
+                    <path d="M132 36h34M160 30l8 6-8 6" />
+                    <rect x="174" y="22" width="118" height="28" rx="8" /><text x="233" y="41" text-anchor="middle">"Asha"</text>
+                    <rect x="28" y="62" width="104" height="28" rx="8" /><text x="80" y="81" text-anchor="middle">"level"</text>
+                    <path d="M132 76h34M160 70l8 6-8 6" />
+                    <rect x="174" y="62" width="118" height="28" rx="8" /><text x="233" y="81" text-anchor="middle">"beginner"</text>
+                </svg>
+            }
+            .into_any(),
+            "A dictionary pairs each key with a value. Give Python the key, and it finds the matching value straight away.",
+        ),
+        "nested" => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="64" y="18" width="192" height="74" rx="10" />
+                    <text x="160" y="38" text-anchor="middle">student</text>
+                    <rect x="92" y="48" width="136" height="32" rx="8" />
+                    <text x="160" y="69" text-anchor="middle">"scores": [72, 85]</text>
+                </svg>
+            }
+            .into_any(),
+            "Data can nest: a dictionary can hold a list inside it. You reach the inner items by following keys, then indexes.",
+        ),
+        _ => (
+            view! {
+                <svg width="320" height="110" viewBox="0 0 320 110" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="visual-svg" aria-hidden="true" focusable="false">
+                    <rect x="110" y="32" width="100" height="46" rx="8" />
+                    <text x="160" y="60" text-anchor="middle">score = 72</text>
+                    <path d="M48 55h40M94 48l8 7-8 7" />
+                    <text x="68" y="42" text-anchor="middle">name</text>
+                    <path d="M232 55h40M266 48l8 7-8 7" />
+                    <text x="252" y="42" text-anchor="middle">value</text>
+                </svg>
+            }
+            .into_any(),
+            "A variable is a named box in memory. The name stays the same while the value inside can change as the program runs.",
+        ),
     };
-
-    let reset_storage = move |_| {
-        storage_key_val.with_value(|k| guided_storage_remove(k));
-        let mut rng = Mulberry32::new(guided_random_seed());
-        progress.set(create_guided_progress(lesson, &mut rng));
-        active_index.set(0);
-        storage_message.set(String::new());
-        needs_reset.set(false);
-        let first_id = lesson.steps.first().map(|s| s.id.to_string()).unwrap_or_default();
-        feedback.set((first_id, String::new(), String::new()));
-        persist_now();
-    };
-
     view! {
-        <div class="python-guided" aria-label=format!("Guided lesson: {}", lesson.title)>
-            <header class="python-guided-header">
-                <div class="python-guided-header-copy">
-                    <p class="course-learning-eyebrow">{format!("GUIDED LESSON · {}", module_title.to_uppercase())}</p>
-                    <h1 class="course-learning-lesson-heading python-guided-heading">{lesson.title}</h1>
-                    <p class="python-guided-subtitle">"One idea at a time. Read the explanation, complete the task, and unlock the next step. Your answers and code drafts stay in this browser."</p>
-                </div>
-                <div class="python-guided-header-progress">
-                    <p class="python-guided-step-count">{move || {
-                        let p = progress.get();
-                        format!("{} of {} steps complete · Step {} of {}", p.completed_step_ids.len(), total_steps, active_index.get() + 1, total_steps)
-                    }}</p>
-                    <div
-                        class="python-guided-progress-track"
-                        role="progressbar"
-                        aria-label="Guided lesson steps completed"
-                        aria-valuemin="0"
-                        aria-valuemax=total_steps.to_string()
-                        aria-valuenow=move || progress.get().completed_step_ids.len().to_string()
-                    >
-                        <span class="python-guided-progress-bar" style=move || {
-                            let p = progress.get();
-                            format!("width: {}%", if total_steps == 0 { 0.0 } else { (p.completed_step_ids.len() as f64) * 100.0 / (total_steps as f64) })
-                        }></span>
-                    </div>
-                    <p class=move || if storage_message.get().is_empty() { "python-guided-save-state" } else { "python-guided-save-state error" }>
-                        {move || {
-                            let m = storage_message.get();
-                            if m.is_empty() { "Saved in this browser".to_string() } else { m }
-                        }}
-                    </p>
-                </div>
-            </header>
-            <div class=move || {
-                            let step = current_step();
-                            let interactive = matches!(step.kind, GuidedKind::Choice | GuidedKind::Text | GuidedKind::Code | GuidedKind::Debug);
-                            let all_complete = guided_lesson_is_complete(lesson, &progress.get());
-                            if interactive || all_complete {
-                                "python-guided-layout"
-                            } else {
-                                "python-guided-layout workspace-hidden"
+        <figure class="visual-figure">
+            <figcaption>{caption}</figcaption>
+            {svg}
+        </figure>
+    }
+}
+
+#[component]
+fn CodeTraceView(code: String) -> impl IntoView {
+    let lines_store = StoredValue::new(code.lines().map(|l| l.to_string()).collect::<Vec<String>>());
+    let total = lines_store.with_value(|lines| lines.len());
+    let current = RwSignal::new(0usize);
+    let playing = RwSignal::new(false);
+    on_cleanup(move || {
+        trace_playback_stop();
+        playing.set(false);
+    });
+    view! {
+        <section class="visual-trace" aria-label="Code walkthrough">
+            <h3 class="visual-title">"Watch the code run, line by line"</h3>
+            <ol class="trace-lines">
+                {lines_store.with_value(|lines| {
+                    lines
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, line)| {
+                            let line_text = line.clone();
+                            view! {
+                                <li
+                                    class=move || if current.get() == idx { "trace-line current" } else { "trace-line" }
+                                    aria-current=move || if current.get() == idx { Some("true") } else { None }
+                                >
+                                    <code>{highlight_python(&line_text)}</code>
+                                </li>
                             }
-                        }>
-                <section class="python-guided-instructions" aria-label="Lesson explanation and hints">
-                    <details class="python-guided-step-map">
-                        <summary class="python-guided-step-map-summary">
-                            {move || format!("Lesson steps · {} of {} complete", progress.get().completed_step_ids.len(), total_steps)}
-                        </summary>
-                        <nav class="python-guided-step-list" aria-label="Guided lesson steps">
-                            {lesson.steps.iter().enumerate().map(|(idx, step)| {
-                                let step_title = step.title;
-                                let step_id_static = step.id;
+                            .into_any()
+                        })
+                        .collect::<Vec<_>>()
+                })}
+            </ol>
+            <div class="trace-controls">
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    disabled=move || current.get() == 0
+                    on:click=move |_| {
+                        trace_playback_stop();
+                        playing.set(false);
+                        if current.get_untracked() > 0 {
+                            current.update(|c| *c -= 1);
+                        }
+                    }
+                >
+                    "Previous line"
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    on:click=move |_| {
+                        if playing.get_untracked() {
+                            playing.set(false);
+                            trace_playback_stop();
+                        } else {
+                            if current.get_untracked() + 1 >= total {
+                                current.set(0);
+                            }
+                            playing.set(true);
+                            trace_playback_start(current, playing, total);
+                        }
+                    }
+                >
+                    {move || if playing.get() { "Pause" } else { "Play" }}
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    disabled=move || current.get() + 1 >= total
+                    on:click=move |_| {
+                        trace_playback_stop();
+                        playing.set(false);
+                        if current.get_untracked() + 1 < total {
+                            current.update(|c| *c += 1);
+                        }
+                    }
+                >
+                    "Next line"
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    disabled=move || current.get() == 0
+                    on:click=move |_| {
+                        trace_playback_stop();
+                        playing.set(false);
+                        current.set(0);
+                    }
+                >
+                    "Reset"
+                </button>
+            </div>
+            <div class="trace-watch">
+                <h4>"Variables so far"</h4>
+                {move || {
+                    let vars = lines_store.with_value(|lines| trace_assignments(lines, current.get()));
+                    if vars.is_empty() {
+                        view! { <p class="caption">"No top-level assignments yet."</p> }.into_any()
+                    } else {
+                        let rows = vars
+                            .iter()
+                            .map(|(name, value)| {
                                 view! {
+                                    <p class="trace-var">
+                                        <code>{name.clone()}</code>
+                                        " = "
+                                        <code>{value.clone()}</code>
+                                    </p>
+                                }
+                                .into_any()
+                            })
+                            .collect::<Vec<_>>();
+                        view! { <>{rows}</> }.into_any()
+                    }
+                }}
+            </div>
+            <div class="trace-watch">
+                <h4>"Output so far"</h4>
+                {move || {
+                    let outputs = lines_store.with_value(|lines| trace_outputs(lines, current.get()));
+                    if outputs.is_empty() {
+                        view! { <p class="caption">"Nothing printed yet."</p> }.into_any()
+                    } else {
+                        let rows = outputs
+                            .iter()
+                            .map(|line| view! { <p class="trace-output-line"><code>{line.clone()}</code></p> }.into_any())
+                            .collect::<Vec<_>>();
+                        view! { <>{rows}</> }.into_any()
+                    }
+                }}
+            </div>
+            <p class="caption">"This walkthrough highlights lines in order and watches top-level assignments. Lines inside loops or branches are not executed here — use Run Code in the guided tasks for real output. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn VariableExplorer() -> impl IntoView {
+    let name = RwSignal::new("score".to_string());
+    let value = RwSignal::new("72".to_string());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive variable explorer">
+            <h3 class="visual-title">"Try it: change the variable"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"Variable name"</span>
+                    <span class="control">
+                        <input type="text" value="score" aria-label="Variable name" on:input=move |ev| name.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <label class="viz-field">
+                    <span class="caption">"Value"</span>
+                    <span class="control">
+                        <input type="text" value="72" aria-label="Variable value" on:input=move |ev| value.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+            </div>
+            <p class="viz-varbox">
+                <code>
+                    {move || {
+                        let shown = name.get();
+                        let shown = shown.trim();
+                        format!("{} = {}", if shown.is_empty() { "variable" } else { shown }, value.get())
+                    }}
+                </code>
+                <span class="badge">{move || python_type_label(&value.get()).to_string()}</span>
+            </p>
+            <p class="caption">"Same name, new value — the box holds whatever you type. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn ListExplorer() -> impl IntoView {
+    let items = RwSignal::new(vec!["Asha".to_string(), "Rahul".to_string(), "Meera".to_string()]);
+    let new_item = RwSignal::new(String::new());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive list explorer">
+            <h3 class="visual-title">"Try it: add and remove list items"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"New item"</span>
+                    <span class="control">
+                        <input type="text" prop:value=move || new_item.get() aria-label="New list item" on:input=move |ev| new_item.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    on:click=move |_| {
+                        let item = new_item.get_untracked();
+                        let item = item.trim().to_string();
+                        if !item.is_empty() {
+                            items.update(|xs| xs.push(item));
+                            new_item.set(String::new());
+                        }
+                    }
+                >
+                    "Add item"
+                </button>
+            </div>
+            <div class="viz-cells">
+                {move || {
+                    items
+                        .get()
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, item)| {
+                            let item_label = item.clone();
+                            view! {
+                                <span class="viz-cell">
+                                    <span class="viz-cell-index">{idx}</span>
+                                    <span>{item.clone()}</span>
                                     <button
                                         type="button"
-                                        class=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            let mut cls = "python-guided-step-button".to_string();
-                                            if complete { cls.push_str(" completed"); }
-                                            if idx == active_index.get() { cls.push_str(" current"); }
-                                            cls
+                                        class="icon-btn viz-remove"
+                                        aria-label=format!("Remove {}", item_label)
+                                        on:click=move |_| {
+                                            items.update(|xs| {
+                                                if idx < xs.len() {
+                                                    xs.remove(idx);
+                                                }
+                                            });
                                         }
-                                        disabled=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            (!complete && !guided_step_unlocked(lesson, idx, &p.completed_step_ids)) || busy.get()
-                                        }
-                                        aria-label=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            let unlocked = complete || guided_step_unlocked(lesson, idx, &p.completed_step_ids);
-                                            format!("Step{}: {}{}{}{}", idx + 1, step_title,
-                                                if complete { ", completed" } else { "" },
-                                                if !unlocked { ", locked" } else { "" },
-                                                if idx == active_index.get() { ", current step" } else { "" })
-                                        }
-                                        aria-current=move || if idx == active_index.get() { Some("step") } else { None }
-                                        on:click=move |_| go_to_step(idx)
                                     >
-                                        <span class=move || {
-                                            let p = progress.get();
-                                            let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                            if complete { "python-guided-step-indicator completed" } else { "python-guided-step-indicator" }
-                                        }>
-                                            {move || {
-                                                let p = progress.get();
-                                                let complete = p.completed_step_ids.iter().any(|id| id == step_id_static);
-                                                let unlocked = complete || guided_step_unlocked(lesson, idx, &p.completed_step_ids);
-                                                if complete { "✓".to_string() } else if unlocked { (idx + 1).to_string() } else { "·".to_string() }
-                                            }}
-                                        </span>
-                                        <span class="python-guided-step-title">{step_title}</span>
+                                        "×"
                                     </button>
+                                </span>
+                            }
+                            .into_any()
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </div>
+            {move || {
+                if items.get().is_empty() {
+                    view! { <p class="caption">"The list is empty. Add an item to see it appear at index 0."</p> }.into_any()
+                } else {
+                    view! { <span></span> }.into_any()
+                }
+            }}
+            <p class="caption">"Indexes always start at 0 and shift when an item leaves. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn DictExplorer() -> impl IntoView {
+    let pairs = RwSignal::new(vec![
+        ("name".to_string(), "Asha".to_string()),
+        ("level".to_string(), "beginner".to_string()),
+    ]);
+    let key = RwSignal::new(String::new());
+    let pair_value = RwSignal::new(String::new());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive dictionary explorer">
+            <h3 class="visual-title">"Try it: add key-value pairs"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"Key"</span>
+                    <span class="control">
+                        <input type="text" prop:value=move || key.get() aria-label="Dictionary key" on:input=move |ev| key.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <label class="viz-field">
+                    <span class="caption">"Value"</span>
+                    <span class="control">
+                        <input type="text" prop:value=move || pair_value.get() aria-label="Dictionary value" on:input=move |ev| pair_value.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    on:click=move |_| {
+                        let k = key.get_untracked();
+                        let k = k.trim().to_string();
+                        let v = pair_value.get_untracked();
+                        if !k.is_empty() {
+                            pairs.update(|xs| {
+                                if let Some(existing) = xs.iter_mut().find(|(name, _)| *name == k) {
+                                    existing.1 = v.clone();
+                                } else {
+                                    xs.push((k.clone(), v.clone()));
                                 }
-                            }).collect::<Vec<_>>()}
-                        </nav>
-                    </details>
-                    <div class="python-guided-step-content">
-                        {move || {
-                            let step = current_step();
-                            let idx = active_index.get();
-                            let mut views: Vec<AnyView> = vec![
-                                view! { <p class="python-guided-step-eyebrow">{format!("STEP {} OF {}", idx + 1, total_steps)}</p> }.into_any(),
-                                view! { <h2 class="python-guided-step-heading" tabindex="-1">{step.title}</h2> }.into_any(),
-                            ];
-                            if !step.body.is_empty() {
-                                views.push(view! { <div class="lesson-markdown">{render_lesson_markdown(step.body)}</div> }.into_any());
-                            }
-                            if !step.prompt.is_empty() && step.kind != GuidedKind::Read && step.kind != GuidedKind::Summary {
-                                let instructions: Vec<AnyView> = step.instructions.iter().map(|ins| view! { <li>{*ins}</li> }.into_any()).collect();
-                                views.push(view! {
-                                    <div class="python-guided-task">
-                                        <p class="python-guided-task-label">"YOUR TASK"</p>
-                                        <p class="python-guided-task-prompt" style="white-space: pre-wrap;">{step.prompt}</p>
-                                        {(!instructions.is_empty()).then(|| view! { <ol class="python-guided-task-list">{instructions}</ol> }).into_any()}
-                                    </div>
-                                }.into_any());
-                            }
-                            if step.kind == GuidedKind::Summary {
-                                let mistakes: Vec<AnyView> = lesson.common_mistakes.iter().map(|m| {
-                                    view! { <li><strong>{m.mistake}</strong>" "{m.fix}</li> }.into_any()
-                                }).collect();
-                                let points: Vec<AnyView> = lesson.summary.iter().map(|p| view! { <li>{*p}</li> }.into_any()).collect();
-                                views.push(view! {
-                                    <div class="python-guided-recap">
-                                        <h3>"Common mistakes and how to fix them"</h3>
-                                        <ul>{mistakes}</ul>
-                                        <h3>"Lesson summary"</h3>
-                                        <ul>{points}</ul>
-                                    </div>
-                                }.into_any());
-                            }
-                            if step.kind == GuidedKind::Read && idx == 0 && !guided_lesson_is_complete(lesson, &progress.get()) {
-                                if !lesson.prerequisites.is_empty() {
-                                    let prerequisites: Vec<AnyView> = lesson.prerequisites.iter().map(|p| view! { <li>{*p}</li> }.into_any()).collect();
-                                    views.push(view! {
-                                        <div class="python-guided-objectives">
-                                            <p class="python-guided-panel-label">"BEFORE YOU START"</p>
-                                            <ul>{prerequisites}</ul>
-                                        </div>
-                                    }.into_any());
-                                }
-                                let objectives: Vec<AnyView> = lesson.objectives.iter().map(|o| view! { <li>{*o}</li> }.into_any()).collect();
-                                views.push(view! {
-                                    <div class="python-guided-objectives">
-                                        <p class="python-guided-panel-label">"BY THE END OF THIS LESSON"</p>
-                                        <ul>{objectives}</ul>
-                                    </div>
-                                }.into_any());
-                            }
-                            views
-                        }}
-                    </div>
-                    {move || {
-                        let step = current_step();
-                        if step.hints.is_empty() {
-                            view! { <div class="python-guided-hints" hidden=true></div> }.into_any()
-                        } else {
-                            let revealed = progress.get().hint_index.get(step.id).copied().unwrap_or(0).clamp(0, step.hints.len() as i64) as usize;
-                            let step_id = step.id;
-                            let hint_items: Vec<AnyView> = step.hints.iter().take(revealed).map(|h| view! { <li>{*h}</li> }.into_any()).collect();
-                            view! {
-                                <div class="python-guided-hints">
-                                    <h3 class="python-guided-panel-title">"Hints"</h3>
-                                    {if revealed == 0 {
-                                        view! { <p class="python-guided-hint-copy">"Try the task first. Open one hint at a time when you need a nudge."</p> }.into_any()
-                                    } else {
-                                        view! { <ol class="python-guided-hint-list">{hint_items}</ol> }.into_any()
-                                    }}
-                                    {if revealed < step.hints.len() {
-                                        view! {
-                                            <button type="button" class="python-guided-hint-button" on:click=move |_| {
-                                                progress.update(|p| {
-                                                    let next = p.hint_index.get(step_id).copied().unwrap_or(0) + 1;
-                                                    p.hint_index.insert(step_id.to_string(), next);
-                                                });
-                                                persist_now();
-                                            }>
-                                                {format!("Show hint {} of {}", revealed + 1, step.hints.len())}
-                                            </button>
-                                        }.into_any()
-                                    } else {
-                                        view! { <p class="python-guided-hint-copy">"All hints for this step are visible."</p> }.into_any()
-                                    }}
-                                </div>
-                            }.into_any()
+                            });
+                            key.set(String::new());
+                            pair_value.set(String::new());
                         }
-                    }}
-                    {move || {
-                        let step = current_step();
-                        let has_solution = !step.solution_code.is_empty() || !step.solution_answer.is_empty() || !step.solution_explanation.is_empty();
-                        if !has_solution {
-                            view! { <div class="python-guided-solution-panel" hidden=true></div> }.into_any()
-                        } else {
-                            let revealed = progress.get().solution_revealed.get(step.id).copied().unwrap_or(false);
-                            let step_id = step.id;
-                            if !revealed {
-                                view! {
-                                    <div class="python-guided-solution-panel">
-                                        <h3 class="python-guided-panel-title">"Stuck?"</h3>
-                                        <p class="python-guided-solution-copy">"A worked solution is available, but try the hints first. You will learn more by attempting the step before reading the answer."</p>
-                                        <button type="button" class="python-guided-solution-button" on:click=move |_| {
-                                            progress.update(|p| { p.solution_revealed.insert(step_id.to_string(), true); });
-                                            persist_now();
-                                        }>"Reveal worked solution"</button>
-                                    </div>
-                                }.into_any()
-                            } else {
-                                view! {
-                                    <div class="python-guided-solution-panel">
-                                        <h3 class="python-guided-panel-title">"Worked solution"</h3>
-                                        {(!step.solution_code.is_empty()).then(|| view! { <pre class="python-guided-solution-code"><code class="language-python">{highlight_python_view(step.solution_code)}</code></pre> }).into_any()}
-                                        {(!step.solution_answer.is_empty()).then(|| view! { <p class="python-guided-solution-answer">{step.solution_answer}</p> }).into_any()}
-                                        {(!step.solution_explanation.is_empty()).then(|| view! { <p class="python-guided-solution-answer">{step.solution_explanation}</p> }).into_any()}
-                                    </div>
-                                }.into_any()
-                            }
-                        }
-                    }}
-                    <p class="python-guided-storage-notice" hidden=move || storage_message.get().is_empty()>{move || storage_message.get()}</p>
-                    <button
-                        type="button"
-                        class="python-guided-reset"
-                        hidden=move || !needs_reset.get()
-                        on:click=reset_storage
-                    >"Reset saved answers for this lesson"</button>
-                    <nav class="python-guided-navigation" aria-label="Step navigation">
-                        <button
-                            type="button"
-                            class="btn btn-outline btn-sm"
-                            disabled=move || active_index.get() == 0 || busy.get()
-                            on:click=move |_| {
-                                let idx = active_index.get_untracked();
-                                if idx > 0 {
-                                    go_to_step(idx - 1);
-                                }
-                            }
-                        >"Previous step"</button>
-                        <button
-                            type="button"
-                            class="btn btn-primary btn-sm"
-                            disabled=move || {
-                                if busy.get() {
-                                    return true;
-                                }
-                                let step = current_step();
-                                let complete = progress.get().completed_step_ids.iter().any(|id| id == step.id);
-                                match step.kind {
-                                    GuidedKind::Read | GuidedKind::Summary => false,
-                                    _ => !complete,
-                                }
-                            }
-                            on:click=move |_| advance()
-                        >
-                            {move || {
-                                let step = current_step();
-                                let p = progress.get();
-                                let complete = p.completed_step_ids.iter().any(|id| id == step.id);
-                                let all_complete = guided_lesson_is_complete(lesson, &p);
-                                match step.kind {
-                                    GuidedKind::Read | GuidedKind::Summary => {
-                                        if complete && all_complete { "Review completion" } else { "Continue" }
-                                    }
-                                    _ => {
-                                        if complete {
-                                            if all_complete { "Review completion" } else { "Continue" }
-                                        } else {
-                                            "Pass this step to continue"
-                                        }
-                                    }
-                                }
-                            }}
-                        </button>
-                    </nav>
-                </section>
+                    }
+                >
+                    "Add pair"
+                </button>
+            </div>
+            <div class="viz-pairs">
                 {move || {
-                            let step = current_step();
-                            let interactive = matches!(step.kind, GuidedKind::Choice | GuidedKind::Text | GuidedKind::Code | GuidedKind::Debug);
-                            let all_complete = guided_lesson_is_complete(lesson, &progress.get());
-                            if interactive || all_complete {
-                                view! {
-                                    <section class="python-guided-work" aria-label="Activity workspace">
-                    <header class="python-guided-work-header">
-                        <h2 class="python-guided-work-title">"Your workspace"</h2>
-                        <span class="python-guided-work-label">
-                            {move || {
-                                let step = current_step();
-                                match step.kind {
-                                    GuidedKind::Code | GuidedKind::Debug => "CODE",
-                                    GuidedKind::Choice => "KNOWLEDGE CHECK",
-                                    GuidedKind::Text => "WRITTEN ANSWER",
-                                    _ => "READING",
-                                }
-                            }}
-                        </span>
-                    </header>
-                    <div class="python-guided-activity">
-                        {move || {
-                            let step = current_step();
-                            match step.kind {
-                                GuidedKind::Code | GuidedKind::Debug => view! {
-                                    <div class="python-guided-code-activity">
-                                        <div class="python-guided-editor-actions">
-                                            <div class="python-guided-editor-header">
-                                                <p class="python-guided-editor-label">{format!("lesson_{}_step_{}.py", lesson_sort, active_index.get() + 1)}</p>
-                                                <span class="python-guided-runtime">"Python · EduNexa sandbox"</span>
-                                            </div>
-                                            <button type="button" class="btn btn-outline btn-sm" disabled=move || busy.get() on:click=move |_| run_code(false)>"Run Code"</button>
-                                            <button type="button" class="btn btn-primary btn-sm" disabled=move || busy.get() on:click=move |_| run_code(true)>"Check Solution"</button>
-                                        </div>
-                                        <div class="python-editor-shell python-guided-editor">
-                                            <pre class="python-editor-highlight" id=format!("guided-highlight-{}", step.id) aria-hidden="true">
-                                                <code class="language-python">
-                                                    {move || {
-                                                        let s = current_step();
-                                                        let src = progress.get().drafts.get(s.id).cloned().unwrap_or_else(|| s.starter_code.to_string());
-                                                        highlight_python_view(&src)
-                                                    }}
-                                                </code>
-                                            </pre>
-                                            <textarea
-                                                id=format!("guided-editor-{}", step.id)
-                                                class="python-editor-input"
-                                                aria-label="Python code editor"
-                                                spellcheck="false"
-                                                autocapitalize="off"
-                                                autocomplete="off"
-                                                wrap="off"
-                                                prop:value=move || {
-                                                    let s = current_step();
-                                                    progress.get().drafts.get(s.id).cloned().unwrap_or_else(|| s.starter_code.to_string())
-                                                }
-                                                on:input=move |ev| {
-                                                    let value = event_target_value(&ev);
-                                                    let s = current_step();
-                                                    let sid = s.id.to_string();
-                                                    progress.update(|p| {
-                                                        p.drafts.insert(sid, value.chars().take(MAX_GUIDED_DRAFT_LENGTH).collect());
-                                                    });
-                                                    persist_now();
-                                                }
-                                                on:keydown=move |ev| {
-                                                    if ev.key() == "Tab" {
-                                                        ev.prevent_default();
-                                                        if let Some(value) = guided_insert_tab() {
-                                                            let s = current_step();
-                                                            let sid = s.id.to_string();
-                                                            progress.update(|p| { p.drafts.insert(sid, value); });
-                                                            persist_now();
-                                                        }
-                                                    }
-                                                }
-                                                on:scroll=move |_| {
-                                                    let s = current_step();
-                                                    guided_sync_editor_scroll(
-                                                        &format!("guided-editor-{}", s.id),
-                                                        &format!("guided-highlight-{}", s.id),
-                                                    );
-                                                }
-                                            ></textarea>
-                                        </div>
-                                        <div class="python-guided-expected">
-                                            <p class="python-guided-panel-label">"EXPECTED"</p>
-                                            {match step.expected_output {
-                                                Some(out) => view! { <pre class="python-guided-expected-output">{out}</pre> }.into_any(),
-                                                None => {
-                                                    if step.expected_behaviour.is_empty() {
-                                                        view! { <span></span> }.into_any()
-                                                    } else {
-                                                        view! { <p class="python-guided-expected-copy">{step.expected_behaviour}</p> }.into_any()
-                                                    }
-                                                }
-                                            }}
-                                        </div>
-                                        <div class="python-guided-console">
-                                            <div class="python-guided-console-header">
-                                                <p class="python-guided-panel-label">"YOUR OUTPUT"</p>
-                                                <span class="python-guided-console-state">
-                                                    {move || if outputs.get().contains_key(current_step().id) { "Last run" } else { "Not run yet" }}
-                                                </span>
-                                            </div>
-                                            <pre class="python-guided-console-output">
-                                                {move || {
-                                                    let s = current_step();
-                                                    match outputs.get().get(s.id) {
-                                                        Some((out, _)) => if out.is_empty() { "(No output)".to_string() } else { out.clone() },
-                                                        None => "Run your code to see output.".to_string(),
-                                                    }
-                                                }}
-                                            </pre>
-                                            <pre class="python-guided-console-error">
-                                                {move || outputs.get().get(current_step().id).map(|(_, e)| e.clone()).unwrap_or_default()}
-                                            </pre>
-                                        </div>
-                                    </div>
-                                }.into_any(),
-                                GuidedKind::Choice => {
-                                    let selected = progress.get().answers.get(step.id).cloned().unwrap_or_default();
-                                    let order = progress.get().option_orders.get(step.id).cloned().unwrap_or_default();
-                                    let ordered = ordered_options(step, &order);
-                                    let feedback_state = feedback.get();
-                                    let fieldset_name = lesson_id_val.with_value(|id| format!("guided-{id}-{}", step.id));
-                                    let step_id_static = step.id;
-                                    let options: Vec<AnyView> = ordered.iter().map(|option| {
-                                        let value = option.value;
-                                        let label = option.label;
-                                        let is_selected = selected == value;
-                                        let mut cls = "python-guided-choice".to_string();
-                                        if feedback_state.0 == step_id_static && feedback_state.2 == "error" && selected == value {
-                                            cls.push_str(" incorrect");
-                                        }
-                                        if feedback_state.0 == step_id_static && feedback_state.2 == "success" && selected == value {
-                                            cls.push_str(" correct");
-                                        }
-                                        view! {
-                                            <label class=cls>
-                                                <input
-                                                    type="radio"
-                                                    name=fieldset_name.clone()
-                                                    value=value
-                                                    checked=is_selected
-                                                    on:change=move |ev| {
-                                                        let v = event_target_value(&ev);
-                                                        progress.update(|p| { p.answers.insert(step_id_static.to_string(), v); });
-                                                        feedback.set((step_id_static.to_string(), String::new(), String::new()));
-                                                        persist_now();
-                                                    }
-                                                />
-                                                <span class="python-guided-choice-copy">{label}</span>
-                                            </label>
-                                        }.into_any()
-                                    }).collect();
-                                    view! {
-                                        <fieldset class="python-guided-choices">
-                                            <legend>"Choose one answer"</legend>
-                                            {options}
-                                            <button type="button" class="btn btn-primary btn-sm" on:click=move |_| check_choice_text(step)>"Check answer"</button>
-                                        </fieldset>
-                                    }.into_any()
-                                }
-                                GuidedKind::Text => {
-                                    let sid = step.id;
-                                    let answer_value = progress.get().answers.get(sid).cloned().unwrap_or_default();
-                                    let counter = format!("{} characters", answer_value.trim().chars().count());
-                                    view! {
-                                        <div class="python-guided-text-activity">
-                                            {if step.multiline {
-                                                view! {
-                                                    <textarea
-                                                        class="python-guided-text-input"
-                                                        rows="6"
-                                                        placeholder=step.placeholder
-                                                        aria-label="Your answer"
-                                                        prop:value=move || progress.get().answers.get(sid).cloned().unwrap_or_default()
-                                                        on:input=move |ev| {
-                                                            let v = event_target_value(&ev);
-                                                            progress.update(|p| { p.answers.insert(sid.to_string(), v.chars().take(MAX_GUIDED_ANSWER_LENGTH).collect()); });
-                                                            feedback.set((sid.to_string(), String::new(), String::new()));
-                                                            persist_now();
-                                                        }
-                                                    ></textarea>
-                                                }.into_any()
-                                            } else {
-                                                view! {
-                                                    <input
-                                                        type="text"
-                                                        class="python-guided-text-input"
-                                                        placeholder=step.placeholder
-                                                        aria-label="Your answer"
-                                                        autocomplete="off"
-                                                        prop:value=move || progress.get().answers.get(sid).cloned().unwrap_or_default()
-                                                        on:input=move |ev| {
-                                                            let v = event_target_value(&ev);
-                                                            progress.update(|p| { p.answers.insert(sid.to_string(), v.chars().take(MAX_GUIDED_ANSWER_LENGTH).collect()); });
-                                                            feedback.set((sid.to_string(), String::new(), String::new()));
-                                                            persist_now();
-                                                        }
-                                                    />
-                                                }.into_any()
-                                            }}
-                                            <div class="python-guided-text-meta">
-                                                <span>{counter}</span>
-                                                {(step.min_length > 0).then(|| view! { <span>{format!("Minimum: {}", step.min_length)}</span> }).into_any()}
-                                            </div>
-                                            <button type="button" class="btn btn-primary btn-sm" on:click=move |_| check_choice_text(step)>"Check answer"</button>
-                                        </div>
-                                    }.into_any()
-                                }
-                                _ => {
-                                    let show_objectives = active_index.get() == 0 && !lesson.objectives.is_empty();
-                                    let objectives: Vec<AnyView> = lesson.objectives.iter().map(|o| view! { <li>{*o}</li> }.into_any()).collect();
-                                    view! {
-                                        <div class="python-guided-reading-card">
-                                            <p class="python-guided-activity-eyebrow">{if step.kind == GuidedKind::Summary { "REVIEW" } else { "READ & NOTICE" }}</p>
-                                            <h3 class="python-guided-activity-heading">{if step.kind == GuidedKind::Summary { "Check the recap, then finish" } else { "Take the idea in" }}</h3>
-                                            <p class="python-guided-activity-copy">
-                                                {if step.kind == GuidedKind::Summary {
-                                                    "Make sure the common mistakes and summary points make sense. If one is unclear, use the course outline to revisit that step."
-                                                } else {
-                                                    "Read the explanation on the left. When it makes sense, continue. If something is unclear, reveal a hint before moving on."
-                                                }}
-                                            </p>
-                                            {show_objectives.then(|| view! {
-                                                <div class="python-guided-objectives">
-                                                    <p class="python-guided-panel-label">"BY THE END OF THIS LESSON"</p>
-                                                    <ul>{objectives}</ul>
-                                                </div>
-                                            }).into_any()}
-                                            <button type="button" class="btn btn-primary btn-sm" on:click=move |_| advance()>"Continue"</button>
-                                        </div>
-                                    }.into_any()
-                                }
-                            }
-                        }}
-                    </div>
-                    {move || {
-                        let step = current_step();
-                        let (fid, msg, kind) = feedback.get();
-                        let p = progress.get();
-                        if fid == step.id && !msg.is_empty() {
-                            let cls = if kind.is_empty() {
-                                "python-guided-feedback".to_string()
-                            } else {
-                                format!("python-guided-feedback {kind}")
-                            };
-                            view! { <p class=cls role="status">{msg}</p> }.into_any()
-                        } else if p.completed_step_ids.iter().any(|id| id == step.id) {
-                            view! { <p class="python-guided-feedback success" role="status">"You already passed this step. Continue when you are ready, or review it again."</p> }.into_any()
-                        } else {
-                            view! { <p class="python-guided-feedback" role="status" hidden=true></p> }.into_any()
-                        }
-                    }}
-                    {move || {
-                        let p = progress.get();
-                        if !guided_lesson_is_complete(lesson, &p) {
-                            view! { <section class="python-guided-completion" hidden=true></section> }.into_any()
-                        } else if server_completed_sig.get() {
+                    pairs
+                        .get()
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, (k, v))| {
+                            let key_label = k.clone();
                             view! {
-                                <section class="python-guided-completion">
-                                    <p class="python-guided-activity-eyebrow">"LESSON MILESTONE"</p>
-                                    <h2 class="python-guided-completion-title" id="guidedCompletionTitle" tabindex="-1">"Every guided step is complete"</h2>
-                                    <p class="python-guided-completion-copy">"Your lesson completion is saved to your EduNexa account. You can still review any step or reset your local answers."</p>
-                                    <p class="python-guided-completion-status success">"Lesson completed and saved."</p>
-                                </section>
-                            }.into_any()
-                        } else {
-                            let busy_now = completion_busy.get();
-                            let err = completion_error.get();
-                            view! {
-                                <section class="python-guided-completion">
-                                    <p class="python-guided-activity-eyebrow">"LESSON MILESTONE"</p>
-                                    <h2 class="python-guided-completion-title" id="guidedCompletionTitle" tabindex="-1">"Every guided step is complete"</h2>
-                                    <p class="python-guided-completion-copy">"Your answers and code drafts are saved in this browser. Mark the lesson complete to save your progress to your EduNexa account."</p>
-                                    {(!err.is_empty()).then(|| view! { <p class="python-guided-completion-status error">{err.clone()}</p> }).into_any()}
-                                    <button type="button" class="btn btn-primary" disabled=busy_now on:click=finish_lesson>
-                                        {if busy_now { "Saving completion…" } else { "Mark lesson as complete" }}
+                                <span class="viz-pair">
+                                    <span class="viz-cell viz-key">{k.clone()}</span>
+                                    <span aria-hidden="true">"→"</span>
+                                    <span class="viz-cell">{v.clone()}</span>
+                                    <button
+                                        type="button"
+                                        class="icon-btn viz-remove"
+                                        aria-label=format!("Remove pair {}", key_label)
+                                        on:click=move |_| {
+                                            pairs.update(|xs| {
+                                                if idx < xs.len() {
+                                                    xs.remove(idx);
+                                                }
+                                            });
+                                        }
+                                    >
+                                        "×"
                                     </button>
-                                </section>
-                            }.into_any()
-                        }
-                    }}
-                                    </section>
-                                }.into_any()
-                            } else {
-                                view! { <span></span> }.into_any()
+                                </span>
                             }
-                        }}
+                            .into_any()
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </div>
+            <p class="caption">"Each key points at one value. Using an existing key replaces its value. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn LoopExplorer() -> impl IntoView {
+    let bound = RwSignal::new(5i32);
+    view! {
+        <section class="visual-explorer" aria-label="Interactive loop explorer">
+            <h3 class="visual-title">"Try it: change the loop range"</h3>
+            <p class="viz-code">
+                <code>{move || format!("for n in range(1, {}):", bound.get() + 1)}</code>
+            </p>
+            <div class="viz-fields">
+                <button type="button" class="btn btn-outline btn-sm" disabled=move || bound.get() <= 0 on:click=move |_| bound.update(|b| *b = (*b - 1).max(0))>"Fewer values"</button>
+                <label class="viz-field viz-field-range">
+                    <span class="caption">"Visited values"</span>
+                    <input
+                        type="range"
+                        min="0"
+                        max="10"
+                        step="1"
+                        prop:value=move || bound.get().to_string()
+                        aria-label="Number of values the loop visits"
+                        on:input=move |ev| {
+                            if let Ok(n) = event_target_value(&ev).parse::<i32>() {
+                                bound.set(n.clamp(0, 10));
+                            }
+                        }
+                    />
+                </label>
+                <button type="button" class="btn btn-outline btn-sm" disabled=move || bound.get() >= 10 on:click=move |_| bound.update(|b| *b = (*b + 1).min(10))>"More values"</button>
+            </div>
+            <div class="viz-cells">
+                {move || (1..=bound.get()).map(|n| view! { <span class="viz-cell active">{n}</span> }.into_any()).collect::<Vec<_>>()}
+            </div>
+            <p class="caption">
+                {move || {
+                    let b = bound.get();
+                    format!(
+                        "range excludes its stop, so the loop visits 1 to {}. The values add up to {}.",
+                        b,
+                        b * (b + 1) / 2
+                    )
+                }}
+            </p>
+            <p class="caption">"Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn ConditionExplorer() -> impl IntoView {
+    let score = RwSignal::new(72i32);
+    view! {
+        <section class="visual-explorer" aria-label="Interactive condition explorer">
+            <h3 class="visual-title">"Try it: change the score"</h3>
+            <p class="viz-code">
+                <code>{"if score >= 60: print(\"Pass\")  else: print(\"Retry\")"}</code>
+            </p>
+            <div class="viz-fields">
+                <label class="viz-field viz-field-range">
+                    <span class="caption">"Score"</span>
+                    <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        prop:value=move || score.get().to_string()
+                        aria-label="Score value"
+                        on:input=move |ev| {
+                            if let Ok(n) = event_target_value(&ev).parse::<i32>() {
+                                score.set(n.clamp(0, 100));
+                            }
+                        }
+                    />
+                </label>
+                <span class="viz-score">{move || score.get()}</span>
+            </div>
+            <div class="viz-branches">
+                <div class=move || { if score.get() >= 60 { "viz-branch active" } else { "viz-branch" } }>
+                    <strong>"Pass"</strong>
+                    <span class="caption">"score >= 60 is True"</span>
+                </div>
+                <div class=move || { if score.get() >= 60 { "viz-branch" } else { "viz-branch active" } }>
+                    <strong>"Retry"</strong>
+                    <span class="caption">"score >= 60 is False"</span>
+                </div>
+            </div>
+            <p class="caption">
+                {move || format!("score = {} → the condition is {}. Only one branch runs.", score.get(), if score.get() >= 60 { "True" } else { "False" })}
+            </p>
+            <p class="caption">"Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn FunctionExplorer() -> impl IntoView {
+    let input = RwSignal::new("4".to_string());
+    view! {
+        <section class="visual-explorer" aria-label="Interactive function explorer">
+            <h3 class="visual-title">"Try it: change the function input"</h3>
+            <div class="viz-fields">
+                <label class="viz-field">
+                    <span class="caption">"Input x"</span>
+                    <span class="control">
+                        <input type="text" value="4" aria-label="Function input" on:input=move |ev| input.set(event_target_value(&ev)) />
+                    </span>
+                </label>
+            </div>
+            <div class="viz-flow">
+                <span class="viz-cell active">
+                    {move || format!("x = {}", if input.get().trim().is_empty() { "?".to_string() } else { input.get().trim().to_string() })}
+                </span>
+                <span aria-hidden="true">"→"</span>
+                <span class="viz-cell">"double(x) = x × 2"</span>
+                <span aria-hidden="true">"→"</span>
+                <span class="viz-cell active">
+                    {move || format!("returns {}", input.get().trim().parse::<i64>().unwrap_or(0) * 2)}
+                </span>
+            </div>
+            <p class="caption">"The function receives the input, does its one job, and returns a matching output. Exploring here is practice only and does not change your lesson progress."</p>
+        </section>
+    }
+}
+
+#[component]
+fn VisualExplorerView(kind: &'static str) -> impl IntoView {
+    match kind {
+        "list" => view! { <ListExplorer /> }.into_any(),
+        "dict" => view! { <DictExplorer /> }.into_any(),
+        "loop" => view! { <LoopExplorer /> }.into_any(),
+        "condition" => view! { <ConditionExplorer /> }.into_any(),
+        "function" => view! { <FunctionExplorer /> }.into_any(),
+        _ => view! { <VariableExplorer /> }.into_any(),
+    }
+}
+
+fn build_progress_bar(completed: usize, total: usize, label: &str) -> AnyView {
+    let percent = progress_percent((completed, total));
+    view! {
+        <div>
+            <p class="caption">{format!("{} of {} · {}%", completed, total, percent)}</p>
+            <div
+                class="progress"
+                role="progressbar"
+                aria-label=format!("{} completion", label)
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow=percent.to_string()
+            >
+                <span class="progress-bar" style=format!("width: {}%;", percent)></span>
             </div>
         </div>
+    }
+    .into_any()
+}
+
+/// Screen one: the course overview with exactly the course's stages (three
+/// published modules for Python Beginner) and no lesson list.
+fn build_course_overview_view(src: &LessonSource) -> Option<AnyView> {
+    let course = src.course.as_ref()?;
+    let detail = src.detail.as_ref()?;
+    let enrolled = src.catalogue.enrollments.iter().any(|e| e.course_id == course.id);
+    let course_slug = course_slug_of(course);
+    let course_title = course.title.clone().unwrap_or_else(|| "Course".to_string());
+    let mut modules: Vec<&ModuleData> = detail.modules.iter().collect();
+    modules.sort_by_key(|m| m.sort_order);
+    let mut stage_rows: Vec<(usize, &ModuleData, usize, usize, StageStatus)> = Vec::new();
+    let mut total_lessons = 0usize;
+    let mut total_completed = 0usize;
+    for (position, module) in modules.iter().enumerate() {
+        let lessons = module_student_lessons(course, module);
+        let completed = lessons.iter().filter(|l| detail.completed_ids.contains(&l.id)).count();
+        total_lessons += lessons.len();
+        total_completed += completed;
+        stage_rows.push((
+            position,
+            module,
+            completed,
+            lessons.len(),
+            stage_status(enrolled, completed, lessons.len()),
+        ));
+    }
+    let current_position = stage_rows
+        .iter()
+        .find(|(_, _, done, total, status)| {
+            *status == StageStatus::InProgress || (*status == StageStatus::NotStarted && *done == 0 && *total > 0)
+        })
+        .map(|(pos, _, _, _, _)| *pos);
+    let stage_cards: Vec<AnyView> = stage_rows
+        .iter()
+        .map(|(position, module, completed, total, status)| {
+            let description = stage_description(course, module);
+            let href = stage_href(&course_slug, module.sort_order);
+            let stage_number = position + 1;
+            let (status_text, meta_text) = match status {
+                StageStatus::Locked => (
+                    "Locked".to_string(),
+                    "Enroll to access lessons in this stage.".to_string(),
+                ),
+                StageStatus::Completed => (
+                    "Completed".to_string(),
+                    format!("{} of {} lessons complete", completed, total),
+                ),
+                StageStatus::InProgress => (
+                    "In progress".to_string(),
+                    format!("{} of {} lessons complete", completed, total),
+                ),
+                StageStatus::NotStarted => (
+                    "Not started".to_string(),
+                    format!("{} {}", total, if *total == 1 { "lesson" } else { "lessons" }),
+                ),
+            };
+            let is_current = enrolled && current_position == Some(*position);
+            let cta: AnyView = match status {
+                StageStatus::Locked => view! {
+                    <button type="button" class="btn btn-outline btn-sm" disabled=true aria-disabled="true">"Locked"</button>
+                }
+                .into_any(),
+                StageStatus::Completed => view! {
+                    <a class="btn btn-outline btn-sm" href=href.clone()>"Review stage"</a>
+                }
+                .into_any(),
+                StageStatus::InProgress => view! {
+                    <a class="btn btn-primary btn-sm" href=href.clone()>"Continue stage"</a>
+                }
+                .into_any(),
+                StageStatus::NotStarted => {
+                    if is_current {
+                        view! { <a class="btn btn-primary btn-sm" href=href.clone()>"Start stage"</a> }.into_any()
+                    } else {
+                        view! { <a class="btn btn-outline btn-sm" href=href.clone()>"Start stage"</a> }.into_any()
+                    }
+                }
+            };
+            let media_class = if *status == StageStatus::Locked {
+                "stage-media locked"
+            } else {
+                "stage-media"
+            };
+            view! {
+                <article class="course-card stage-card">
+                    <div class=media_class aria-hidden="true">{stage_illustration(*position)}</div>
+                    <div class="course-body">
+                        <div class="course-row">
+                            <span class="stat-label">{format!("STAGE {}", stage_number)}</span>
+                            <span class="badge">{status_text}</span>
+                        </div>
+                        <h3 class="course-title">{module.title.clone()}</h3>
+                        <p class="course-desc">{description}</p>
+                        <p class="course-meta">{meta_text}</p>
+                        {build_progress_bar(*completed, *total, &format!("Stage {}", stage_number))}
+                        <div class="course-foot">{cta}</div>
+                    </div>
+                </article>
+            }
+            .into_any()
+        })
+        .collect();
+    Some(view! {
+        <section class="stage-overview">
+            <nav class="stage-breadcrumb" aria-label="Course breadcrumb">
+                <a href="/courses">"Courses"</a>
+                <span aria-hidden="true">"›"</span>
+                <span aria-current="page">{course_title.clone()}</span>
+            </nav>
+            <p class="stat-label">"YOUR COURSE"</p>
+            <h2 class="heading-md stage-title">{course_title.clone()}</h2>
+            <p class="body-sm stage-description">
+                {course.description.clone().unwrap_or_else(|| "Choose a stage to see its lessons.".to_string())}
+            </p>
+            {build_progress_bar(total_completed, total_lessons, "Course")}
+            {if modules.is_empty() {
+                view! { <p class="empty-state">"No stages are available for this course yet."</p> }.into_any()
+            } else {
+                view! { <div class="stage-grid">{stage_cards}</div> }.into_any()
+            }}
+            {if !enrolled {
+                view! {
+                    <div class="panel stage-enroll">
+                        <h3 class="heading-sm">"Enroll to start learning"</h3>
+                        <p class="body-sm">"Enroll in this course to unlock every stage and lesson."</p>
+                        <form method="post" action="/courses/enroll">
+                            <input type="hidden" name="course_id" value=course.id.clone() />
+                            <button class="btn btn-primary btn-sm" type="submit">"Enroll in this course"</button>
+                        </form>
+                    </div>
+                }
+                .into_any()
+            } else {
+                view! { <span></span> }.into_any()
+            }}
+        </section>
+    }
+    .into_any())
+}
+
+/// Screen two: one stage's published lessons, derived from the same module
+/// data and completion records as the course outline.
+fn build_stage_lessons_view(src: &LessonSource, stage_param: &str) -> Option<AnyView> {
+    let course = src.course.as_ref()?;
+    let detail = src.detail.as_ref()?;
+    let wanted_sort: i64 = stage_param.parse().ok()?;
+    let enrolled = src.catalogue.enrollments.iter().any(|e| e.course_id == course.id);
+    let course_slug = course_slug_of(course);
+    let course_title = course.title.clone().unwrap_or_else(|| "Course".to_string());
+    let mut sorted_modules: Vec<&ModuleData> = detail.modules.iter().collect();
+    sorted_modules.sort_by_key(|m| m.sort_order);
+    let position = sorted_modules.iter().position(|m| m.sort_order == wanted_sort)?;
+    let module = sorted_modules[position];
+    let stage_number = position + 1;
+    let lessons = module_student_lessons(course, module);
+    let completed = lessons.iter().filter(|l| detail.completed_ids.contains(&l.id)).count();
+    let total = lessons.len();
+    let description = stage_description(course, module);
+    let current_lesson_id = if enrolled {
+        lessons
+            .iter()
+            .find(|l| !detail.completed_ids.contains(&l.id))
+            .map(|l| l.id.clone())
+    } else {
+        None
+    };
+    let lesson_rows: Vec<AnyView> = lessons
+        .iter()
+        .enumerate()
+        .map(|(idx, lesson)| {
+            let done = detail.completed_ids.contains(&lesson.id);
+            let is_current = current_lesson_id.as_deref() == Some(lesson.id.as_str());
+            let (state_text, cta_text, cta_class) = if done {
+                ("Completed", "Review", "btn btn-outline btn-sm")
+            } else if is_current {
+                ("Current lesson", "Continue", "btn btn-primary btn-sm")
+            } else {
+                ("Not started", "Start", "btn btn-outline btn-sm")
+            };
+            view! {
+                <div class="stage-lesson-row">
+                    <span class=if done { "stage-lesson-indicator completed" } else { "stage-lesson-indicator" } aria-hidden="true">
+                        {if done { "✓".to_string() } else { (idx + 1).to_string() }}
+                    </span>
+                    <div class="stage-lesson-copy">
+                        <p class="stage-lesson-title">{lesson.title.clone()}</p>
+                        <p class="caption">{state_text}</p>
+                    </div>
+                    <a class=cta_class href=lesson_url(&course_slug, lesson) aria-label=format!("{}: {}", cta_text, lesson.title)>{cta_text}</a>
+                </div>
+            }
+            .into_any()
+        })
+        .collect();
+    let project_panels: Vec<AnyView> = PROJECT_DEFS
+        .iter()
+        .filter(|def| def.module_sort_order as i64 == module.sort_order)
+        .filter_map(|def| {
+            let host = module.lessons.iter().find(|l| {
+                l.sort_order as u32 == def.lesson_sort_order
+                    && project_def_for_lesson(course.slug.as_deref(), module.sort_order, l.sort_order, &l.content)
+                        .map(|found| found.id)
+                        == Some(def.id)
+            })?;
+            Some(view! {
+                <div class="panel stage-project">
+                    <p class="stat-label">{def.sidebar_label}</p>
+                    <h3 class="heading-sm">{def.title}</h3>
+                    <p class="caption">{format!("{} coding steps", def.steps.len())}</p>
+                    <a class="btn btn-primary btn-sm" href=format!("{}?project={}", lesson_url(&course_slug, host), def.id)>"Open project"</a>
+                </div>
+            }
+            .into_any())
+        })
+        .collect();
+    let back_href = format!("/courses/{}", course_slug);
+    Some(view! {
+        <section class="stage-page">
+            <nav class="stage-breadcrumb" aria-label="Stage breadcrumb">
+                <a href="/courses">"Courses"</a>
+                <span aria-hidden="true">"›"</span>
+                <a href=back_href.clone()>{course_title.clone()}</a>
+                <span aria-hidden="true">"›"</span>
+                <span aria-current="page">{format!("Stage {}", stage_number)}</span>
+            </nav>
+            <a class="btn btn-outline btn-sm stage-back" href=back_href>"Back to course overview"</a>
+            <p class="stat-label">{format!("STAGE {}", stage_number)}</p>
+            <h2 class="heading-md stage-title">{module.title.clone()}</h2>
+            <p class="body-sm stage-description">{description}</p>
+            {build_progress_bar(completed, total, &format!("Stage {}", stage_number))}
+            <p class="caption">{format!("{} {}", total, if total == 1 { "lesson" } else { "lessons" })}</p>
+            {if !enrolled {
+                view! {
+                    <div class="panel stage-enroll">
+                        <h3 class="heading-sm">"Lessons are locked"</h3>
+                        <p class="body-sm">"Enroll in this course to access the lessons in this stage."</p>
+                        <form method="post" action="/courses/enroll">
+                            <input type="hidden" name="course_id" value=course.id.clone() />
+                            <button class="btn btn-primary btn-sm" type="submit">"Enroll in this course"</button>
+                        </form>
+                    </div>
+                }
+                .into_any()
+            } else if lessons.is_empty() {
+                view! { <p class="empty-state">"No published lessons in this stage yet."</p> }.into_any()
+            } else {
+                view! {
+                    <>
+                        <div class="panel stage-lesson-panel">{lesson_rows}</div>
+                        {project_panels}
+                    </>
+                }
+                .into_any()
+            }}
+        </section>
+    }
+    .into_any())
+}
+
+#[cfg(test)]
+mod stage_visual_tests {
+    use super::*;
+
+    fn lesson(sort_order: i64) -> LessonData {
+        LessonData {
+            id: format!("lesson-{}", sort_order),
+            title: format!("Lesson {}", sort_order),
+            content: String::new(),
+            sort_order,
+            is_published: true,
+        }
+    }
+
+    #[test]
+    fn course_route_parsing_keeps_lesson_urls_and_claims_only_stage_shape() {
+        assert_eq!(parse_course_route(""), (None, None, None));
+        assert_eq!(
+            parse_course_route("python-programming-basic"),
+            (Some("python-programming-basic".to_string()), None, None)
+        );
+        assert_eq!(
+            parse_course_route("python-programming-basic/variables-values-and-comparisons"),
+            (
+                Some("python-programming-basic".to_string()),
+                Some("variables-values-and-comparisons".to_string()),
+                None
+            )
+        );
+        assert_eq!(
+            parse_course_route("python-programming-basic/stage/2"),
+            (
+                Some("python-programming-basic".to_string()),
+                None,
+                Some("2".to_string())
+            )
+        );
+        assert_eq!(
+            parse_course_route("python-programming-basic/stage-2"),
+            (
+                Some("python-programming-basic".to_string()),
+                Some("stage-2".to_string()),
+                None
+            )
+        );
+    }
+
+    #[test]
+    fn stage_href_uses_module_sort_order() {
+        assert_eq!(
+            stage_href("python-programming-basic", 2),
+            "/courses/python-programming-basic/stage/2"
+        );
+    }
+
+    #[test]
+    fn stage_status_follows_existing_enrollment_and_completion_rules() {
+        assert_eq!(stage_status(false, 0, 7), StageStatus::Locked);
+        assert_eq!(stage_status(true, 0, 7), StageStatus::NotStarted);
+        assert_eq!(stage_status(true, 3, 7), StageStatus::InProgress);
+        assert_eq!(stage_status(true, 7, 7), StageStatus::Completed);
+        assert_eq!(stage_status(true, 0, 0), StageStatus::NotStarted);
+    }
+
+    #[test]
+    fn module_lesson_counts_exclude_only_project_only_hosts() {
+        let course = Course {
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            ..Course::default()
+        };
+        let module1 = ModuleData {
+            sort_order: 1,
+            lessons: (1..=7).map(lesson).chain(std::iter::once(lesson(10))).collect(),
+            ..ModuleData::default()
+        };
+        assert_eq!(module_student_lessons(&course, &module1).len(), 7);
+        let module2 = ModuleData {
+            sort_order: 2,
+            lessons: (1..=5).map(lesson).collect(),
+            ..ModuleData::default()
+        };
+        assert_eq!(module_student_lessons(&course, &module2).len(), 5);
+        let module3 = ModuleData {
+            sort_order: 3,
+            lessons: (1..=8).map(lesson).collect(),
+            ..ModuleData::default()
+        };
+        assert_eq!(module_student_lessons(&course, &module3).len(), 8);
+    }
+
+    #[test]
+    fn visual_kind_prefers_step_title_then_body() {
+        assert_eq!(
+            visual_kind_for("Lists and Dictionaries", ""),
+            Some(VisualKind::Dict)
+        );
+        assert_eq!(
+            visual_kind_for("Variables, Values and Comparisons", "for loop examples"),
+            Some(VisualKind::Variable)
+        );
+        assert_eq!(
+            visual_kind_for("Getting started", "A for loop repeats the work"),
+            Some(VisualKind::Loop)
+        );
+        assert_eq!(visual_kind_for("Welcome", "general words"), None);
+    }
+
+    #[test]
+    fn python_block_extraction_skips_output_fences() {
+        let body = "Text\n\n```output\nPass\n```\n\n```python\nscore = 72\nprint(score)\n```\n";
+        assert_eq!(
+            extract_python_block(body).as_deref(),
+            Some("score = 72\nprint(score)")
+        );
+        assert_eq!(extract_python_block("no fences here"), None);
+    }
+
+    #[test]
+    fn trace_watches_only_top_level_literal_assignments() {
+        let lines: Vec<String> = vec![
+            "score = 72".to_string(),
+            "name = \"Asha\"".to_string(),
+            "score += 8".to_string(),
+            "print(score)".to_string(),
+            "    hidden = 1".to_string(),
+        ];
+        assert_eq!(
+            trace_assignments(&lines, 0),
+            vec![("score".to_string(), "72".to_string())]
+        );
+        assert_eq!(
+            trace_assignments(&lines, 4),
+            vec![
+                ("score".to_string(), "80".to_string()),
+                ("name".to_string(), "\"Asha\"".to_string()),
+            ]
+        );
+        assert_eq!(trace_outputs(&lines, 3), vec!["80".to_string()]);
+    }
+
+    #[test]
+    fn overview_and_stage_pages_render_from_course_data() {
+        fn titled_lesson(id: &str, title: &str, sort_order: i64) -> LessonData {
+            LessonData {
+                id: id.to_string(),
+                title: title.to_string(),
+                content: String::new(),
+                sort_order,
+                is_published: true,
+            }
+        }
+        fn titled_module(sort_order: i64, title: &str, lessons: Vec<LessonData>) -> ModuleData {
+            ModuleData {
+                id: format!("module-{}", sort_order),
+                title: title.to_string(),
+                description: None,
+                sort_order,
+                lessons,
+            }
+        }
+        let course = Course {
+            id: "c1".to_string(),
+            title: Some("Python Beginner".to_string()),
+            slug: Some(PYTHON_COURSE_SLUG.to_string()),
+            description: Some("Learn Python step by step.".to_string()),
+            programming_language: Some("Python".to_string()),
+            level: Some("Basic".to_string()),
+            price_inr: None,
+            created_at: None,
+        };
+        let mut m1_lessons: Vec<LessonData> = (1..=7)
+            .map(|n| {
+                let title = if n == 1 {
+                    "Alpha Lesson One".to_string()
+                } else {
+                    format!("Foundations Lesson {}", n)
+                };
+                titled_lesson(&format!("m1-l{}", n), &title, n)
+            })
+            .collect();
+        m1_lessons.push(titled_lesson("m1-host", "Project Host Title", 10));
+        let modules = vec![
+            titled_module(1, "Introduction to Python and Programming", m1_lessons),
+            titled_module(
+                2,
+                "Conditions and Loops",
+                (1..=5)
+                    .map(|n| titled_lesson(&format!("m2-l{}", n), &format!("Control Lesson {}", n), n))
+                    .collect(),
+            ),
+            titled_module(
+                3,
+                "Functions and Collections",
+                (1..=8)
+                    .map(|n| titled_lesson(&format!("m3-l{}", n), &format!("Collection Lesson {}", n), n))
+                    .collect(),
+            ),
+        ];
+        let mut completed_ids = std::collections::HashSet::new();
+        completed_ids.insert("m1-l1".to_string());
+        let src = LessonSource {
+            catalogue: CatalogueData {
+                courses: vec![course.clone()],
+                enrollments: vec![Enrollment { course_id: "c1".to_string() }],
+                progress: Default::default(),
+                learner_counts: Default::default(),
+            },
+            course: Some(course),
+            detail: Some(CourseDetail { modules, completed_ids }),
+        };
+        let overview = leptos::tachys::view::RenderHtml::to_html(build_course_overview_view(&src).expect("overview"));
+        assert!(overview.contains("STAGE 1"), "overview missing stage 1: {}", overview);
+        assert!(overview.contains("STAGE 2"), "overview missing stage 2");
+        assert!(overview.contains("STAGE 3"), "overview missing stage 3");
+        assert!(overview.contains("Introduction to Python and Programming"));
+        assert!(overview.contains("Conditions and Loops"));
+        assert!(overview.contains("Functions and Collections"));
+        assert!(overview.contains("1 of 7 lessons complete"), "stage 1 progress missing: {}", overview);
+        assert!(overview.contains("5 lessons"), "stage 2 count missing");
+        assert!(overview.contains("8 lessons"), "stage 3 count missing");
+        assert!(overview.contains("of 20"), "course total must exclude the project host: {}", overview);
+        assert!(overview.contains("/courses/python-programming-basic/stage/1"));
+        assert!(overview.contains("/courses/python-programming-basic/stage/2"));
+        assert!(overview.contains("/courses/python-programming-basic/stage/3"));
+        assert!(!overview.contains("Alpha Lesson One"), "overview must not list lessons");
+        assert!(!overview.contains("Project Host Title"), "project host must not be a lesson card");
+        let stage = leptos::tachys::view::RenderHtml::to_html(build_stage_lessons_view(&src, "1").expect("stage page"));
+        assert!(stage.contains("Alpha Lesson One"), "stage page missing lesson: {}", stage);
+        assert!(stage.contains("/courses/python-programming-basic/alpha-lesson-one"));
+        assert!(stage.contains("1 of 7"), "stage progress missing: {}", stage);
+        assert!(stage.contains("Continue"), "first incomplete lesson should be the Continue target");
+        assert!(!stage.contains("Project Host Title"));
+        assert!(build_stage_lessons_view(&src, "99").is_none());
+        let unenrolled = LessonSource {
+            catalogue: CatalogueData {
+                courses: vec![],
+                enrollments: vec![],
+                progress: Default::default(),
+                learner_counts: Default::default(),
+            },
+            ..src.clone()
+        };
+        let locked = leptos::tachys::view::RenderHtml::to_html(build_course_overview_view(&unenrolled).expect("locked overview"));
+        assert!(locked.contains("Locked"), "unenrolled overview must show locked stages: {}", locked);
+        assert!(locked.contains("Enroll in this course"));
+    }
+    #[test]
+    fn trace_outputs_unquotes_printed_strings_and_skips_unknowns() {
+        let lines: Vec<String> = vec![
+            "name = \"Asha\"".to_string(),
+            "print(name)".to_string(),
+            "print(f\"Hi {name}\")".to_string(),
+            "print(\"Done\")".to_string(),
+        ];
+        assert_eq!(
+            trace_outputs(&lines, 3),
+            vec!["Asha".to_string(), "Done".to_string()]
+        );
+        assert_eq!(python_type_label("72"), "integer");
+        assert_eq!(python_type_label("\"hi\""), "string");
+        assert_eq!(python_type_label("True"), "boolean");
     }
 }
 // === Final Project workspace (reactive, localStorage checkpoints) ===
@@ -9489,12 +15785,16 @@ impl Default for ProjectProgress {
     }
 }
 
+/// Step count of the Module 1 project (Personal Introduction Generator).
+/// Module 2 has 6 steps and Module 3 has 7, so progress rules take the owning
+/// project's step count instead of assuming this one.
 pub const PROJECT_STEPS_LEN: usize = 7;
 
-pub fn valid_project_progress(progress: &ProjectProgress) -> bool {
-    progress.version == 1
-        && progress.completed_code.len() <= PROJECT_STEPS_LEN
-        && progress.active_step < PROJECT_STEPS_LEN
+pub fn valid_project_progress_for(progress: &ProjectProgress, steps_len: usize) -> bool {
+    steps_len > 0
+        && progress.version == 1
+        && progress.completed_code.len() <= steps_len
+        && progress.active_step < steps_len
         && progress.active_step <= progress.completed_code.len()
         && progress.draft.chars().count() <= MAX_STUDENT_CODE_LENGTH
         && progress
@@ -9503,17 +15803,31 @@ pub fn valid_project_progress(progress: &ProjectProgress) -> bool {
             .all(|c| c.chars().count() <= MAX_STUDENT_CODE_LENGTH)
 }
 
-pub fn parse_project_progress(raw: &str) -> Result<ProjectProgress, String> {
+pub fn valid_project_progress(progress: &ProjectProgress) -> bool {
+    valid_project_progress_for(progress, PROJECT_STEPS_LEN)
+}
+
+pub fn parse_project_progress_for(
+    raw: &str,
+    steps_len: usize,
+) -> Result<ProjectProgress, String> {
     let saved: ProjectProgress = serde_json::from_str(raw)
         .map_err(|_| "Saved project progress is unreadable. Reset it to start again.".to_string())?;
-    if !valid_project_progress(&saved) {
+    if !valid_project_progress_for(&saved, steps_len) {
         return Err("Saved project progress is invalid. Reset it to start again.".to_string());
     }
     Ok(saved)
 }
 
-pub fn project_progress_to_json(progress: &ProjectProgress) -> Result<String, String> {
-    if !valid_project_progress(progress) {
+pub fn parse_project_progress(raw: &str) -> Result<ProjectProgress, String> {
+    parse_project_progress_for(raw, PROJECT_STEPS_LEN)
+}
+
+pub fn project_progress_to_json_for(
+    progress: &ProjectProgress,
+    steps_len: usize,
+) -> Result<String, String> {
+    if !valid_project_progress_for(progress, steps_len) {
         return Err(
             "Project progress cannot be saved because its data is invalid.".to_string(),
         );
@@ -9523,8 +15837,32 @@ pub fn project_progress_to_json(progress: &ProjectProgress) -> Result<String, St
     })
 }
 
+pub fn project_progress_to_json(progress: &ProjectProgress) -> Result<String, String> {
+    project_progress_to_json_for(progress, PROJECT_STEPS_LEN)
+}
+
+pub fn is_project_complete_for(progress: &ProjectProgress, steps_len: usize) -> bool {
+    steps_len > 0 && progress.completed_code.len() == steps_len
+}
+
 pub fn is_project_complete(progress: &ProjectProgress) -> bool {
-    progress.completed_code.len() == PROJECT_STEPS_LEN
+    is_project_complete_for(progress, PROJECT_STEPS_LEN)
+}
+
+/// The account copy fills a pristine local cache (for example a new device)
+/// or replaces a cache that is behind. It never overwrites a local draft at
+/// the same checkpoint count, because that draft may be newer unsaved work.
+pub fn should_restore_project_progress(
+    local: &ProjectProgress,
+    server: &ProjectProgress,
+    initial_code: &str,
+) -> bool {
+    if server.completed_code.len() != local.completed_code.len() {
+        return server.completed_code.len() > local.completed_code.len();
+    }
+    local.completed_code.is_empty()
+        && local.draft.trim() == initial_code.trim()
+        && server.draft.trim() != initial_code.trim()
 }
 
 #[cfg(feature = "hydrate")]
@@ -9579,13 +15917,20 @@ fn guided_confirm(_message: &str) -> bool {
 }
 
 fn project_persist(
-    key_val: StoredValue<String>,
+    key_val: StoredValue<Option<String>>,
     progress: &ProjectProgress,
+    steps_len: usize,
     storage_message: RwSignal<String>,
 ) -> bool {
-    match project_progress_to_json(progress) {
+    match project_progress_to_json_for(progress, steps_len) {
         Ok(json) => {
-            let ok = key_val.with_value(|k| guided_storage_set(k, &json));
+            let ok = key_val.with_value(|key| match key {
+                Some(key) => guided_storage_set(key, &json),
+                None => {
+                    storage_message.set("Sign in to save your project progress.".to_string());
+                    false
+                }
+            });
             if ok {
                 if !storage_message.get_untracked().is_empty() {
                     storage_message.set(String::new());
@@ -9607,18 +15952,20 @@ fn project_persist(
 fn ProjectWorkspaceView(
     course_title: String,
     lesson_id: String,
-    student_id: String,
+    student_id: Option<String>,
     back_href: String,
     endpoint_url: String,
+    state_url: String,
     project_id: String,
 ) -> impl IntoView {
     let project: &'static ProjectDef =
         project_def_by_id(&project_id).expect("project workspace requires a known project");
     let steps_len = project.steps.len();
     let brief = project.brief;
-    let storage_key = project_storage_key(&student_id, &lesson_id);
+    let storage_key = project_storage_key(student_id.as_deref(), &lesson_id);
     let storage_key_val = StoredValue::new(storage_key.clone());
     let endpoint_val = StoredValue::new(endpoint_url.clone());
+    let state_url_val = StoredValue::new(state_url.clone());
 
     let initial_progress = move || ProjectProgress {
         version: 1,
@@ -9638,21 +15985,30 @@ fn ProjectWorkspaceView(
 
     {
         let storage_key = storage_key.clone();
+        let state_url = state_url.clone();
         Effect::new(move |_| {
             if loaded.get_untracked() {
                 return;
             }
             #[cfg(feature = "hydrate")]
             {
-                match guided_storage_get(&storage_key) {
-                    Some(Some(raw)) => match parse_project_progress(&raw) {
+                match storage_key.as_deref() {
+                    None => {
+                        storage_message.set(
+                            "Sign in to save your project draft and progress.".to_string(),
+                        );
+                        needs_reset.set(false);
+                        progress.set(initial_progress());
+                    }
+                    Some(storage_key) => match guided_storage_get(storage_key) {
+                    Some(Some(raw)) => match parse_project_progress_for(&raw, steps_len) {
                         Ok(saved) => {
                             let complete = saved.completed_code.len() == steps_len;
                             progress.set(saved);
                             if complete {
                                 feedback.set((
                                     format!(
-                                        "All {} steps are complete. This project's completion and checkpoints are saved in this browser.",
+                                        "All {} steps are complete. This project's completion and checkpoints are saved to your EduNexa account.",
                                         steps_len
                                     ),
                                     "success".to_string(),
@@ -9675,11 +16031,34 @@ fn ProjectWorkspaceView(
                         needs_reset.set(false);
                         progress.set(initial_progress());
                     }
+                    },
                 }
+                // The account record wins when it has more completed steps
+                // than the offline cache (for example after switching device).
+                let storage_key = storage_key.clone();
+                let state_url = state_url.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Some(server_state) = learning_state_load(&state_url, "project").await {
+                        if let Ok(saved) = parse_project_progress_for(&server_state.to_string(), steps_len) {
+                            if should_restore_project_progress(
+                                &progress.get_untracked(),
+                                &saved,
+                                project.initial_code,
+                            ) {
+                                progress.set(saved);
+                                if let Some(key) = storage_key.as_deref() {
+                                    if let Ok(json) = project_progress_to_json_for(&progress.get_untracked(), steps_len) {
+                                        guided_storage_set(key, &json);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
             }
             #[cfg(not(feature = "hydrate"))]
             {
-                let _ = &storage_key;
+                let _ = (&storage_key, &state_url);
             }
             loaded.set(true);
         });
@@ -9690,8 +16069,36 @@ fn ProjectWorkspaceView(
         p.completed_code.get(p.active_step).map(|c| c == &p.draft).unwrap_or(false)
     };
 
+    // Keystrokes autosave to the offline cache immediately; the account copy
+    // is written on blur, checkpoint changes and run/check results, so typing
+    // does not send one request per character.
+    let persist_local = move || {
+        project_persist(
+            storage_key_val,
+            &progress.get_untracked(),
+            steps_len,
+            storage_message,
+        )
+    };
+    let persist_account = move || {
+        #[cfg(feature = "hydrate")]
+        {
+            if let Ok(json) = project_progress_to_json_for(&progress.get_untracked(), steps_len) {
+                if let Ok(state) = serde_json::from_str::<serde_json::Value>(&json) {
+                    let url = state_url_val.with_value(|url| url.clone());
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let _ = learning_state_save(&url, "project", state).await;
+                    });
+                }
+            }
+        }
+    };
     let persist_now = move || {
-        project_persist(storage_key_val, &progress.get_untracked(), storage_message);
+        let saved = persist_local();
+        if saved {
+            persist_account();
+        }
+        saved
     };
 
     let select_step = move |index: usize| {
@@ -9754,11 +16161,11 @@ fn ProjectWorkspaceView(
                 };
                 let passed = resp.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
                 if passed {
-                    let saved = project_persist(storage_key_val, &progress.get_untracked(), storage_message);
+                    let saved = persist_now();
                     if saved {
                         feedback.set((
                             format!(
-                                "All project steps passed. You completed the {}. Its checkpoints are saved in this browser only; this does not change your course progress.",
+                                "All project steps passed. You completed the {}. Its checkpoints are saved to your EduNexa account; this does not change your course progress.",
                                 project.title
                             ),
                             "success".to_string(),
@@ -9945,8 +16352,13 @@ fn ProjectWorkspaceView(
         if !guided_confirm("Clear this student's saved project draft and step checkpoints?") {
             return;
         }
-        guided_storage_remove(&storage_key_val.with_value(|k| k.clone()));
+        if let Some(key) = storage_key_val.with_value(|k| k.clone()) {
+            guided_storage_remove(&key);
+        }
         progress.set(initial_progress());
+        // Also overwrite the account copy; otherwise the next load restores
+        // the progress the student just cleared.
+        persist_now();
         output.set((String::new(), String::new()));
         storage_message.set(String::new());
         needs_reset.set(false);
@@ -10006,10 +16418,9 @@ fn ProjectWorkspaceView(
                     <p class="python-project-course-title">{course_title.clone()}</p>
                 </header>
                 <h1 class="python-project-heading" tabindex="-1">{project.title}</h1>
-                <p class="python-project-brief-copy">{brief.objective}</p>
-                <p class="python-project-brief-copy">{brief.scenario}</p>
+
                 <p class="python-project-step-count">
-                    {move || format!("{} of {} steps complete · saved in this browser", progress.get().completed_code.len(), steps_len)}
+                    {move || format!("{} of {} steps complete · saved to your account", progress.get().completed_code.len(), steps_len)}
                 </p>
                 <div
                     class="python-project-progress-track"
@@ -10028,17 +16439,19 @@ fn ProjectWorkspaceView(
                         <div class="python-project-step-content">
                             <p class="python-project-step-eyebrow">{format!("STEP {} OF {}", p.active_step + 1, steps_len)}</p>
                             <h2 class="python-project-step-title">{format!("Step {}: {}", p.active_step + 1, step.title)}</h2>
-                            <h3 class="python-project-section-title">"Learn"</h3>
-                            <p class="python-project-objective">{step.objective}</p>
+                            {(p.active_step == 0).then(|| view! {
+                                <div class="python-project-intro">
+                                    <h3 class="python-project-section-title">"About this project"</h3>
+                                    <p class="python-project-brief-copy">{brief.objective}</p>
+                                    <p class="python-project-brief-copy">{brief.scenario}</p>
+                                </div>
+                            }).into_any()}
                             <h3 class="python-project-section-title">"Your task"</h3>
                             <ol class="python-project-instructions-list">
                                 {step.instructions.iter().map(|ins| view! { <li>{*ins}</li> }.into_any()).collect::<Vec<_>>()}
                             </ol>
-                            <h3 class="python-project-section-title">"Exact requirements"</h3>
-                            <ol class="python-project-brief-list">
-                                {brief.requirements.iter().map(|r| view! { <li>{*r}</li> }.into_any()).collect::<Vec<_>>()}
-                            </ol>
-                            <p class="python-project-expected">{format!("Expected behaviour: {}", step.expected)}</p>
+                            <h3 class="python-project-section-title">"Expected output"</h3>
+                            <p class="python-project-expected">{step.expected}</p>
                         </div>
                     }.into_any()
                 }}
@@ -10083,17 +16496,7 @@ fn ProjectWorkspaceView(
                         }
                     }}
                 </div>
-                <section class="python-project-examples">
-                    <h3 class="python-project-section-title">"Example output (not code to copy)"</h3>
-                    <pre class="python-project-sample-output">{brief.sample_output}</pre>
-                </section>
-                <details class="python-project-brief">
-                    <summary>"Self-review checklist (not automatically graded)"</summary>
-                    <ul class="python-project-brief-list">
-                        {brief.self_review.iter().map(|item| view! { <li>{*item}</li> }.into_any()).collect::<Vec<_>>()}
-                    </ul>
-                    <p class="python-project-brief-note">{brief.no_solution_note}</p>
-                </details>
+
                 <p
                     class=move || {
                         let kind = feedback.get().1;
@@ -10114,7 +16517,14 @@ fn ProjectWorkspaceView(
                 <button
                     type="button"
                     class="btn btn-outline btn-sm reset-storage"
-                    hidden=move || !needs_reset.get()
+                    hidden=move || {
+                        // Reachable for valid saved work too, not only for
+                        // unreadable data, so a student can start over.
+                        let p = progress.get();
+                        !needs_reset.get()
+                            && p.completed_code.is_empty()
+                            && p.draft == project.initial_code
+                    }
                     on:click=reset_storage
                 >"Reset saved project data"</button>
                 <div class="python-project-step-navigation">
@@ -10179,6 +16589,9 @@ fn ProjectWorkspaceView(
                                 p.draft = value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
                             });
                             feedback.set((String::new(), String::new()));
+                            persist_local();
+                        }
+                        on:blur=move |_| {
                             persist_now();
                         }
                         on:keydown=move |ev| {
@@ -10274,11 +16687,12 @@ fn guided_default_sidebar_open(sig: RwSignal<bool>) {
 fn guided_default_sidebar_open(_sig: RwSignal<bool>) {}
 #[component]
 #[allow(unused_variables)]
-fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
-    let key = format!(
-        "edunexa:playground:v1:{}",
-        if student_id.is_empty() { "anonymous" } else { student_id.as_str() }
-    );
+fn PlaygroundPanel(student_id: Option<String>, open: RwSignal<bool>) -> impl IntoView {
+    let key = student_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("edunexa:playground:v1:{id}"));
     let key_val = StoredValue::new(key.clone());
     let source = RwSignal::new(String::new());
     let output = RwSignal::new((String::new(), String::new()));
@@ -10293,8 +16707,10 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
             }
             #[cfg(feature = "hydrate")]
             {
-                if let Some(Some(raw)) = guided_storage_get(&key) {
-                    source.set(raw);
+                if let Some(key) = key.as_deref() {
+                    if let Some(Some(raw)) = guided_storage_get(key) {
+                        source.set(raw);
+                    }
                 }
             }
             #[cfg(not(feature = "hydrate"))]
@@ -10354,7 +16770,9 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
         source.set(String::new());
         output.set((String::new(), String::new()));
         key_val.with_value(|k| {
-            guided_storage_set(k, "");
+            if let Some(k) = k {
+                guided_storage_set(k, "");
+            }
         });
     };
 
@@ -10409,7 +16827,9 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
                                 value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
                             source.set(truncated.clone());
                             key_val.with_value(|k| {
-                                guided_storage_set(k, &truncated);
+                                if let Some(k) = k {
+                                    guided_storage_set(k, &truncated);
+                                }
                             });
                         }
                         on:keydown=move |ev| {
@@ -10420,7 +16840,9 @@ fn PlaygroundPanel(student_id: String, open: RwSignal<bool>) -> impl IntoView {
                                         value.chars().take(MAX_STUDENT_CODE_LENGTH).collect();
                                     source.set(truncated.clone());
                                     key_val.with_value(|k| {
-                                        guided_storage_set(k, &truncated);
+                                        if let Some(k) = k {
+                                            guided_storage_set(k, &truncated);
+                                        }
                                     });
                                 }
                             }
@@ -10448,7 +16870,7 @@ fn build_lesson_dialog(
     enrolled: bool,
     selected_lesson_id: Option<String>,
     active_project: Option<(&'static ProjectDef, &ModuleData, &LessonData)>,
-    student_id: String,
+    student_id: Option<String>,
     pstate: Option<PracticeUiState>,
     complete_error: bool,
 ) -> AnyView {
@@ -10464,17 +16886,28 @@ fn build_lesson_dialog(
         }
     });
     let course_title = course.title.clone().unwrap_or_else(|| "Course learning".to_string());
+    // The lesson row that hosts a project is not an ordinary lesson: the
+    // project is rendered once through PROJECT_DEFS below. Excluding it here
+    // also keeps project completion out of the lesson percentage.
     let all_lessons: Vec<(&ModuleData, &LessonData)> = detail
         .modules
         .iter()
         .flat_map(|m| m.lessons.iter().map(move |l| (m, l)))
+        .filter(|(m, l)| {
+            !is_python_project_lesson(
+                course.slug.as_deref(),
+                m.sort_order,
+                l.sort_order,
+            )
+        })
         .collect();
-    let completed_count = all_lessons
-        .iter()
-        .filter(|(_, l)| detail.completed_ids.contains(&l.id))
-        .count();
+    let completion = CourseCompletion(RwSignal::new(detail.completed_ids.iter().cloned().collect()));
+    let lesson_ids = StoredValue::new(
+        all_lessons.iter().map(|(_, lesson)| lesson.id.clone()).collect::<Vec<String>>(),
+    );
+    let completed_count = move || lesson_ids.with_value(|ids| completion.count(ids));
     let total_lessons = all_lessons.len();
-    let overall = progress_widget(completed_count, total_lessons, "Course progress", "course-learning-overall-progress");
+    let overall = progress_widget_reactive(completed_count, total_lessons, "Course progress", "course-learning-overall-progress");
     let selected = selected_lesson_id
         .as_ref()
         .and_then(|id| all_lessons.iter().find(|(_, l)| &l.id == id).copied());
@@ -10489,8 +16922,19 @@ fn build_lesson_dialog(
                 Some((m, _)) => m.id == module.id,
                 None => first_with_lessons.map(|f| f.id == module.id).unwrap_or(false),
             };
+            let module_lessons: Vec<&LessonData> = module
+                .lessons
+                .iter()
+                .filter(|lesson| {
+                    !is_python_project_lesson(
+                        course.slug.as_deref(),
+                        module.sort_order,
+                        lesson.sort_order,
+                    )
+                })
+                .collect();
             let count_text = if enrolled {
-                format!("{} {}", module.lessons.len(), if module.lessons.len() == 1 { "lesson" } else { "lessons" })
+                format!("{} {}", module_lessons.len(), if module_lessons.len() == 1 { "lesson" } else { "lessons" })
             } else {
                 "Locked".to_string()
             };
@@ -10508,27 +16952,52 @@ fn build_lesson_dialog(
             }
             if !enrolled {
                 children.push(view! { <p class="course-learning-empty">"Enroll to access lesson content."</p> }.into_any());
-            } else if module.lessons.is_empty() {
+            } else if module_lessons.is_empty() {
                 children.push(view! { <p class="course-learning-empty">"No published lessons in this module yet."</p> }.into_any());
             } else {
-                let mod_completed = module.lessons.iter().filter(|l| detail.completed_ids.contains(&l.id)).count();
-                children.push(progress_widget(mod_completed, module.lessons.len(), "Module progress", "course-learning-module-progress"));
+                let module_ids = StoredValue::new(
+                    module_lessons.iter().map(|l| l.id.clone()).collect::<Vec<String>>(),
+                );
+                children.push(progress_widget_reactive(
+                    move || module_ids.with_value(|ids| completion.count(ids)),
+                    module_lessons.len(),
+                    "Module progress",
+                    "course-learning-module-progress",
+                ));
                 let mut lesson_views: Vec<AnyView> = Vec::new();
-                for lesson in &module.lessons {
-                    let is_completed = detail.completed_ids.contains(&lesson.id);
-                    let is_active = selected.map(|(_, l)| l.id == lesson.id).unwrap_or(false);
-                    let indicator_class = if is_completed {
-                        "course-learning-lesson-indicator completed".to_string()
-                    } else {
-                        "course-learning-lesson-indicator".to_string()
+                for lesson in module_lessons.iter().copied() {
+                    let is_completed = {
+                        let lesson_id = lesson.id.clone();
+                        move || completion.contains(&lesson_id)
                     };
-                    let indicator_text = if is_completed { "Done".to_string() } else { lesson.sort_order.to_string() };
-                    let aria = format!(
-                        "{}{}{}",
-                        lesson.title,
-                        if is_completed { ", completed" } else { "" },
-                        if is_active { ", current lesson" } else { "" }
-                    );
+                    let is_active = selected.map(|(_, l)| l.id == lesson.id).unwrap_or(false);
+                    let indicator_class = {
+                        let is_completed = is_completed.clone();
+                        move || if is_completed() {
+                            "course-learning-lesson-indicator completed"
+                        } else {
+                            "course-learning-lesson-indicator"
+                        }
+                    };
+                    let indicator_text = {
+                        let is_completed = is_completed.clone();
+                        let sort_order = lesson.sort_order;
+                        move || if is_completed() { "Done".to_string() } else { sort_order.to_string() }
+                    };
+                    let aria = {
+                        let is_completed = is_completed.clone();
+                        let title = lesson.title.clone();
+                        move || format!(
+                            "{}{}{}",
+                            title,
+                            if is_completed() { ", completed" } else { "" },
+                            if is_active { ", current lesson" } else { "" }
+                        )
+                    };
+                    let state_text = {
+                        let is_completed = is_completed.clone();
+                        move || if is_completed() { "Completed" } else { "" }
+                    };
                     lesson_views.push(view! {
                         <a
                             class=if is_active { "course-learning-lesson active" } else { "course-learning-lesson" }
@@ -10538,7 +17007,7 @@ fn build_lesson_dialog(
                         >
                             <span class=indicator_class>{indicator_text}</span>
                             <span class="course-learning-lesson-title">{lesson.title.clone()}</span>
-                            <span class="course-learning-lesson-state">{if is_completed { "Completed" } else { "" }}</span>
+                            <span class="course-learning-lesson-state">{state_text}</span>
                         </a>
                     }.into_any());
                 }
@@ -10573,7 +17042,7 @@ fn build_lesson_dialog(
                             >
                                 <span class="course-learning-project-icon">"✦"</span>
                                 <span class="course-learning-project-title">{def.title}</span>
-                                <span class="course-learning-project-state">{format!("Start {} · {} coding steps", if def.sidebar_label == "FINAL PROJECT" { "Final Project" } else { "Module Project" }, def.steps.len())}</span>
+                                <span class="course-learning-project-state">{format!("Start {} · {} coding steps", match def.id { "personal-introduction" => "Module 1 Project", "study-session-tracker" => "Module 2 Project", _ => "Final Project" }, def.steps.len())}</span>
                             </a>
                         </section>
                     }.into_any());
@@ -10592,8 +17061,8 @@ fn build_lesson_dialog(
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                     </button>
                 </div>
-                {progress_widget(completed_count, total_lessons, "Course progress", "course-learning-sidebar-progress")}
-                <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons">
+                {progress_widget_reactive(completed_count, total_lessons, "Course progress", "course-learning-sidebar-progress")}
+                <nav class="course-learning-modules branched-menu" aria-label="Course modules and lessons" data-hydration-gate="true">
                     {module_views}
                 </nav>
             </aside>
@@ -10601,7 +17070,7 @@ fn build_lesson_dialog(
     };
     let main_view: AnyView = if let Some((project_def, _project_module, project_lesson)) = active_project {
         let back = lesson_url(&course_slug, project_lesson);
-        let use_reactive = cfg!(feature = "hydrate") || !student_id.is_empty();
+        let use_reactive = cfg!(feature = "hydrate") || student_id.is_some();
         if use_reactive {
             view! { <main class="course-learning-main">
                 <ProjectWorkspaceView
@@ -10610,6 +17079,7 @@ fn build_lesson_dialog(
                     student_id=student_id.clone()
                     back_href=back.clone()
                     endpoint_url=format!("{back}/project-run")
+                    state_url=format!("{back}/learning-state")
                     project_id=project_def.id.to_string()
                 />
             </main> }.into_any()
@@ -10658,9 +17128,13 @@ fn build_lesson_dialog(
                                 lesson_id=lesson.id.clone()
                                 student_id=student_id.clone()
                                 module_title=module.title.clone()
+                                course_title=course_title.clone()
+                                course_slug=course_slug.clone()
                                 server_completed=is_completed
+                                completion=completion
                                 complete_url=format!("{guided_url}/complete")
                                 endpoint_url=format!("{guided_url}/guided-run")
+                                state_url=format!("{guided_url}/learning-state")
                             />
                         </main>
                     }.into_any()
@@ -10668,9 +17142,16 @@ fn build_lesson_dialog(
                 view! {
                     <main class="course-learning-main">
                         <div class="course-learning-reading">
-                            <p class="course-learning-breadcrumb">{format!("{} · Lesson {}", module.title, lesson.sort_order)}</p>
+                            <nav class="stage-breadcrumb stage-breadcrumb--lesson" aria-label="Lesson breadcrumb">
+                                <a href=format!("/courses/{}", course_slug)>{course_title.clone()}</a>
+                                <span aria-hidden="true">"›"</span>
+                                <a href=stage_href(&course_slug, module.sort_order)>{module.title.clone()}</a>
+                                <span aria-hidden="true">"›"</span>
+                                <span aria-current="page">{lesson.title.clone()}</span>
+                            </nav>
                             <h1 class="course-learning-lesson-heading" tabindex="-1" autofocus=true>{lesson.title.clone()}</h1>
                             <div class="lesson-markdown">{render_lesson_markdown(&content)}</div>
+                            {visual_kind_for(&lesson.title, "").map(|kind| view! { <StaticVisualView kind=kind.as_str() /> }.into_any()).into_any()}
                             {practice.map(|p| practice_widget(&p, &course_slug, &slugify_rust(&lesson.title), &pstate)).into_any()}
                             <nav class="course-learning-controls" aria-label="Lesson navigation">
                                 {if lesson_index > 0 {
@@ -10717,7 +17198,15 @@ fn build_lesson_dialog(
                                 };
                                 view! { <a class="btn btn-primary" href=lesson_url(&course_slug, target)>{label}</a> }.into_any()
                             } else if !enrolled {
-                                view! { <p class="course-learning-empty">"Enroll in this course to access lesson content."</p> }.into_any()
+                                view! {
+                                    <div class="course-learning-empty">
+                                        <p>"Enroll in this course to access lesson content."</p>
+                                        <form method="post" action="/courses/enroll" style="display:contents">
+                                            <input type="hidden" name="course_id" value=course.id.clone() />
+                                            <button class="btn btn-primary btn-sm" type="submit">"Enroll in this course"</button>
+                                        </form>
+                                    </div>
+                                }.into_any()
                             } else {
                                 view! { <p class="course-learning-empty">"No published lessons are available in this course yet."</p> }.into_any()
                             }}
@@ -10754,7 +17243,7 @@ fn build_lesson_dialog(
                     <button
                         type="button"
                         class="icon-btn course-learning-fullscreen-btn"
-                        id="guidedFullscreenBtn"
+                        id="courseLearningFullscreenBtn"
                         aria-label="Toggle fullscreen"
                         aria-pressed=move || if is_fullscreen.get() { "true" } else { "false" }
                         on:click=move |_| guided_toggle_fullscreen()
@@ -10835,7 +17324,7 @@ fn build_dialog_for(
     } else {
         None
     };
-    let active_project = project_param.as_deref().and_then(|requested| {
+    let mut active_project = project_param.as_deref().and_then(|requested| {
         let def = if requested == "1" {
             project_def_by_id("personal-introduction")
         } else {
@@ -10856,7 +17345,41 @@ fn build_dialog_for(
                 .map(|l| (def, m, l))
         })
     });
-    let student_id = ssr_session_user().map(|u| u.sub).unwrap_or_default();
+    // Opening a project-only host lesson directly (an old bookmark or the
+    // former in-list link) resolves to the project instead of a dead page.
+    // Guided host lessons are assessment lessons and must open as lessons.
+    if active_project.is_none() {
+        if let Some(selected_id) = selected_lesson_id.as_deref() {
+            active_project = PROJECT_DEFS.iter().find_map(|def| {
+                detail.modules.iter().find_map(|module| {
+                    if module.sort_order as u32 != def.module_sort_order {
+                        return None;
+                    }
+                    module
+                        .lessons
+                        .iter()
+                        .find(|lesson| {
+                            lesson.id == selected_id
+                                && !is_python_guided_lesson(
+                                    course.slug.as_deref(),
+                                    module.sort_order,
+                                    lesson.sort_order,
+                                )
+                                && project_def_for_lesson(
+                                    course.slug.as_deref(),
+                                    module.sort_order,
+                                    lesson.sort_order,
+                                    &lesson.content,
+                                )
+                                .map(|found| found.id)
+                                    == Some(def.id)
+                        })
+                        .map(|lesson| (def, module, lesson))
+                })
+            });
+        }
+    }
+    let student_id = current_student_id();
     let pstate = decode_pstate(pstate_raw);
     Some(build_lesson_dialog(
         course,
@@ -10892,7 +17415,56 @@ fn progress_percent(progress: (usize, usize)) -> usize {
     }
 }
 
-fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>) -> impl IntoView {
+// Language -> (gradient class, logo file) for the reference-style course card.
+fn course_lang_theme(language: &str) -> (&'static str, Option<&'static str>) {
+    match language.trim().to_lowercase().as_str() {
+        "python" => ("python", Some("python")),
+        "javascript" | "js" => ("javascript", Some("javascript")),
+        "typescript" | "ts" => ("typescript", Some("typescript")),
+        "java" => ("java", Some("java")),
+        "c++" | "cpp" => ("cplusplus", Some("cplusplus")),
+        "c#" | "csharp" => ("csharp", Some("csharp")),
+        "c" => ("c", Some("c")),
+        "rust" => ("rust", Some("rust")),
+        "go" | "golang" => ("go", Some("go")),
+        "php" => ("php", Some("php")),
+        "ruby" => ("ruby", Some("ruby")),
+        "swift" => ("swift", Some("swift")),
+        "kotlin" => ("kotlin", Some("kotlin")),
+        "html" | "html5" => ("html5", Some("html5")),
+        "css" | "css3" => ("css3", Some("css3")),
+        "dart" => ("dart", Some("dart")),
+        "r" => ("r", Some("r")),
+        _ => ("generic", None),
+    }
+}
+
+fn course_arrow_icon() -> impl IntoView {
+    view! {
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 12h14" />
+            <path d="m11 5 7 7-7 7" />
+        </svg>
+    }
+}
+
+/// "New" badge window: a course counts as new for 15 days after it was created.
+fn is_new_course(created_at: Option<&str>) -> bool {
+    const WINDOW_SECS: i64 = 15 * 24 * 60 * 60;
+    let Some(created) = created_at.map(comp_epoch) else {
+        return false;
+    };
+    if created == i64::MIN {
+        return false;
+    }
+    #[cfg(feature = "ssr")]
+    let now = epoch_of(&chrono::Local::now().to_rfc3339());
+    #[cfg(not(feature = "ssr"))]
+    let now = (js_sys::Date::now() / 1000.0) as i64;
+    now - created <= WINDOW_SECS
+}
+
+fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>, learners: Option<i64>) -> impl IntoView {
     let title = course.title.clone().unwrap_or_default();
     let language = course.programming_language.clone().unwrap_or_default();
     let level = course.level.clone().unwrap_or_default();
@@ -10901,92 +17473,94 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
     let slug = slugify_rust(&slug_source);
     let (completed, total) = progress.unwrap_or((0, 0));
     let percent = progress_percent((completed, total));
+    let (theme, logo) = course_lang_theme(&language);
+    let is_new = is_new_course(course.created_at.as_deref());
+    let glyph: String = language.chars().take(3).collect();
+    let people_text = match learners {
+        Some(n) if n > 1 => format!("{n} learners enrolled"),
+        Some(1) => "1 learner enrolled".to_string(),
+        Some(_) => "No learners yet".to_string(),
+        None => {
+            let mut parts: Vec<String> = Vec::new();
+            if !level.is_empty() {
+                parts.push(level.clone());
+            }
+            if !language.is_empty() {
+                parts.push(language.clone());
+            }
+            if parts.is_empty() {
+                "Explore the curriculum".to_string()
+            } else {
+                parts.join(" · ")
+            }
+        }
+    };
+    let people_text = if learners.is_some() && !level.is_empty() {
+        format!("{people_text} · {level}")
+    } else {
+        people_text
+    };
+    let action_label = if total > 0 && percent >= 100 {
+        format!("Review {title}")
+    } else {
+        format!("Continue {title}")
+    };
     view! {
-        <article class="course-card" data-course-id=course.id.clone() data-title=title.clone() data-level=level.clone() data-language=language.clone() data-price=format!("{price}")>
-            <div class=format!("course-media {}", language_class(&language)) aria-hidden="true">
-                <span class="media-glyph">{language.chars().take(3).collect::<String>()}</span>
-                <span class="media-code">{"</>"}</span>
+        <article class=format!("course-card lang-{theme}") data-course-id=course.id.clone() data-title=title.clone() data-level=level.clone() data-language=language.clone() data-price=format!("{price}")>
+            {match logo {
+                Some(logo_slug) => view! {
+                    <img class="course-logo-bg" src=format!("/assets/course-logos/{logo_slug}.svg") alt="" aria-hidden="true" loading="lazy" />
+                }.into_any(),
+                None => view! {
+                    <span class="course-logo-bg-fallback" aria-hidden="true">{"</>"}</span>
+                }.into_any(),
+            }}
+            <div class="course-tile" aria-hidden="true">
+                {match logo {
+                    Some(logo_slug) => view! {
+                        <img class="course-tile-img" src=format!("/assets/course-logos/{logo_slug}.svg") alt="" />
+                    }.into_any(),
+                    None => view! {
+                        <span class="course-tile-glyph">{glyph.clone()}</span>
+                    }.into_any(),
+                }}
             </div>
-            <div class="course-body">
-                <div class="course-row">
-                    <span class=format!("badge level-badge level-{}", level.to_lowercase())>{level.clone()}</span>
-                    <span class="course-hours">{language.clone()}</span>
-                </div>
+            {is_new.then(|| view! { <span class="course-new-badge" data-glass="badge">"New"</span> })}
+            <div class="course-card-main">
                 <h3 class="course-title">{title.clone()}</h3>
-                <p class="course-desc">{course.description.clone().unwrap_or_else(|| "Explore the course curriculum and lessons.".to_string())}</p>
+                <p class="course-people">{people_text}</p>
                 {if enrolled {
                     view! { <p class="course-meta">{format!("{completed} of {total} lessons completed")}</p> }.into_any()
                 } else {
-                    view! { <p class="course-meta">"Structured modules and lessons"</p> }.into_any()
+                    view! { <span></span> }.into_any()
                 }}
-                <div class="course-foot">
+                <div class="course-card-foot">
                     <span class="price">{format_price_inr(price)}</span>
-                    {if enrolled {
-                        view! {
-                            <a class="btn btn-primary btn-sm" href=format!("/courses/{slug}?resume=1")>
-                                {if total > 0 && percent >= 100 { "Review course" } else { "Continue" }}
-                            </a>
-                        }.into_any()
-                    } else if price == 0.0 {
-                        view! {
-                            <form method="post" action="/courses/enroll" style="display:contents">
-                                <input type="hidden" name="course_id" value=course.id.clone() />
-                                <button class="btn btn-primary btn-sm" type="submit">"Enroll"</button>
-                            </form>
-                        }.into_any()
-                    } else {
-                        view! {
-                            <button class="btn btn-outline btn-sm" type="button" disabled=true>"Paid enrollment unavailable"</button>
-                        }.into_any()
-                    }}
-                    <a class="btn btn-outline btn-sm" href=format!("/courses/{slug}")>"View curriculum"</a>
+                    <a class="course-curriculum-link" href=format!("/courses/{slug}")>"View curriculum"</a>
                 </div>
             </div>
-        </article>
-    }
-}
-
-fn my_course_card(course: &Course, progress: (usize, usize)) -> impl IntoView {
-    let title = course.title.clone().unwrap_or_default();
-    let language = course.programming_language.clone().unwrap_or_default();
-    let slug_source = course.slug.clone().unwrap_or_else(|| slugify_rust(&title));
-    let slug = slugify_rust(&slug_source);
-    let (completed, total) = progress;
-    let percent = progress_percent(progress);
-    let complete = total > 0 && percent == 100;
-    view! {
-        <article class="my-card" data-course-id=course.id.clone()>
-            <div class="my-head">
-                <div class=format!("my-media {}-sm", language_class(&language)) aria-hidden="true"></div>
-                <div class="my-copy">
-                    <h3 class="my-title">{title.clone()}</h3>
-                    <div class="my-status">
-                        <span class="status status-done-soft">{if complete { "Completed" } else { "In Progress" }}</span>
-                        <span class="body-sm">{format!("• {percent}% completed")}</span>
-                    </div>
-                </div>
-            </div>
-            <div class="progress" role="progressbar" aria-label=format!("{title} progress") aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{percent}")>
-                <span class="progress-bar" style=format!("width: {percent}%;")></span>
-            </div>
-            <p class="my-meta body-sm">
-                {if total > 0 {
-                    format!("{completed} of {total} lessons complete")
-                } else {
-                    "No published lessons yet".to_string()
-                }}
-            </p>
-            <div class="my-foot">
-                {if total == 0 {
-                    view! { <button class="btn btn-primary btn-sm" type="button" disabled=true>"Continue learning"</button> }.into_any()
-                } else {
-                    view! {
-                        <a class="btn btn-primary btn-sm" href=format!("/courses/{slug}?resume=1")>
-                            {if complete { "Review course" } else { "Continue learning" }}
-                        </a>
-                    }.into_any()
-                }}
-            </div>
+            {if enrolled {
+                view! {
+                    <a class="course-arrow" href=format!("/courses/{slug}") aria-label=action_label>
+                        {course_arrow_icon()}
+                    </a>
+                }.into_any()
+            } else if price == 0.0 {
+                view! {
+                    <form method="post" action="/courses/enroll" style="display:contents">
+                        <input type="hidden" name="course_id" value=course.id.clone() />
+                        <button class="course-arrow" type="submit" aria-label=format!("Enroll in {title}")>
+                            {course_arrow_icon()}
+                        </button>
+                    </form>
+                }.into_any()
+            } else {
+                view! {
+                    <button class="course-arrow" type="button" disabled=true aria-label="Paid enrollment unavailable">
+                        {course_arrow_icon()}
+                    </button>
+                }.into_any()
+            }}
         </article>
     }
 }
@@ -11006,13 +17580,13 @@ fn oauth_google_href() -> String {
                 .map(|s| s.to_string())
         })
         .unwrap_or_else(|| "http".to_string());
-    format!("{SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to={scheme}://{host}/login")
+    format!("{}/auth/v1/authorize?provider=google&redirect_to={scheme}://{host}/login", supabase_url())
 }
 
 #[cfg(not(feature = "ssr"))]
 fn oauth_google_href() -> String {
     let origin = oauth_origin();
-    format!("{SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to={origin}/login")
+    format!("{}/auth/v1/authorize?provider=google&redirect_to={origin}/login", supabase_url())
 }
 
 #[allow(dead_code)]
@@ -11046,8 +17620,8 @@ fn oauth_origin() -> String {
 #[cfg(feature = "ssr")]
 async fn sb_is_admin(user: &SessionUser) -> bool {
     let resp = http_client()
-        .post(format!("{SUPABASE_URL}/rest/v1/rpc/is_course_admin"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+        .post(format!("{}/rest/v1/rpc/is_course_admin", supabase_url()))
+        .header("apikey", supabase_publishable_key())
         .bearer_auth(&user.token)
         .json(&serde_json::json!({}))
         .send()
@@ -11069,6 +17643,8 @@ pub struct CompetitionLite {
     pub title: String,
     pub description: Option<String>,
     pub status: Option<String>,
+    pub start_at: Option<String>,
+    pub end_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -11080,12 +17656,25 @@ pub struct SearchData {
 #[cfg(feature = "ssr")]
 async fn load_search_data(user: &SessionUser) -> SearchData {
     let courses = load_courses_cached(&user.token).await;
-    let competitions: Vec<CompetitionLite> = sb_get(
+    let mut competitions: Vec<CompetitionLite> = sb_get(
         &user.token,
-        "/rest/v1/competitions?select=id,title,description,status&status=neq.cancelled&order=start_at.asc",
+        "/rest/v1/competitions?select=id,title,description,status,start_at,end_at&status=neq.cancelled&order=start_at.asc",
     )
     .await
     .unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    for comp in &mut competitions {
+        let effective = effective_competition_status(
+            comp.status.as_deref().unwrap_or(""),
+            comp.start_at.as_deref().unwrap_or(""),
+            comp.end_at.as_deref().unwrap_or(""),
+            now,
+        );
+        comp.status = Some(effective.to_string());
+    }
     SearchData { courses, competitions }
 }
 
@@ -11094,6 +17683,115 @@ async fn load_search_data(_user: &SessionUser) -> SearchData {
     SearchData::default()
 }
 
+#[cfg(feature = "ssr")]
+pub async fn search_api_handler(
+    req: axum::http::Request<axum::body::Body>,
+) -> axum::response::Response {
+    use base64::Engine;
+    fn json_response(status: axum::http::StatusCode, value: serde_json::Value) -> axum::response::Response {
+        axum::response::Response::builder()
+            .status(status)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(value.to_string()))
+            .expect("json response")
+    }
+    let user = (|| -> Option<SessionUser> {
+        let cookie = req.headers().get(axum::http::header::COOKIE)?.to_str().ok()?;
+        let (_name, raw) = session_json_from_cookie(cookie)?;
+        let session: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let token = session.get("access_token")?.as_str()?.to_string();
+        let segments: Vec<&str> = token.split('.').collect();
+        if segments.len() != 3 {
+            return None;
+        }
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(segments[1]).ok()?;
+        let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
+        let exp = claims.get("exp")?.as_i64()?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+        if exp <= now {
+            return None;
+        }
+        Some(SessionUser {
+            token,
+            sub: claims.get("sub")?.as_str()?.to_string(),
+            email: claims.get("email").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            name: claims.get("user_metadata").and_then(|m| m.get("full_name")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        })
+    })();
+    let Some(user) = user else {
+        return json_response(axum::http::StatusCode::UNAUTHORIZED, serde_json::json!({ "courses": [], "competitions": [] }));
+    };
+    let q = req.uri().query().unwrap_or_default()
+        .split('&')
+        .find_map(|pair| { let (k, v) = pair.split_once('=')?; if k == "q" { Some(percent_decode_str(v)) } else { None } })
+        .unwrap_or_default();
+    let tokens: Vec<String> = q.to_lowercase().split_whitespace().map(|t| t.to_string()).collect();
+    let matches = |fields: &[String]| -> bool {
+        if tokens.is_empty() { return false; }
+        let haystack = fields.join(" ").to_lowercase();
+        tokens.iter().all(|t| haystack.contains(t))
+    };
+    let rank_of = |title: &str| -> usize {
+        let t = title.to_lowercase();
+        let needle = q.trim().to_lowercase();
+        if !needle.is_empty() && t.starts_with(&needle) { 3 } else if !needle.is_empty() && t.contains(&needle) { 2 } else { 1 }
+    };
+    let data = load_search_data(&user).await;
+    // Empty query (a layer droplet was pressed): courses lists the student's
+    // enrolled courses, competitions lists current competitions.
+    let enrolled_ids: std::collections::HashSet<String> = if tokens.is_empty() {
+        load_catalogue_data(&user).await.enrollments.iter().map(|e| e.course_id.clone()).collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut courses: Vec<&Course> = data.courses.iter().filter(|c| {
+        if tokens.is_empty() {
+            enrolled_ids.contains(&c.id)
+        } else {
+            matches(&[
+                c.title.clone().unwrap_or_default(),
+                c.description.clone().unwrap_or_default(),
+                c.level.clone().unwrap_or_default(),
+                c.programming_language.clone().unwrap_or_default(),
+            ])
+        }
+    }).collect();
+    if !tokens.is_empty() {
+        courses.sort_by_key(|c| std::cmp::Reverse(rank_of(c.title.as_deref().unwrap_or(""))));
+    }
+    courses.truncate(6);
+    let mut comps: Vec<&CompetitionLite> = data.competitions.iter()
+        .filter(|c| tokens.is_empty() || matches(&[
+            c.title.clone(),
+            c.description.clone().unwrap_or_default(),
+            c.status.clone().unwrap_or_default(),
+        ]))
+        .collect();
+    if !tokens.is_empty() {
+        comps.sort_by_key(|c| std::cmp::Reverse(rank_of(&c.title)));
+    }
+    comps.truncate(6);
+    json_response(
+        axum::http::StatusCode::OK,
+        serde_json::json!({
+            "courses": courses.iter().map(|c| {
+                let title = c.title.clone().unwrap_or_default();
+                let meta = [c.level.clone().unwrap_or_default(), c.programming_language.clone().unwrap_or_default()]
+                    .into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{00B7} ");
+                serde_json::json!({
+                    "value": format!("/courses/{}", slugify_rust(&c.slug.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| title.clone()))),
+                    "label": title,
+                    "description": if meta.is_empty() { "Course".to_string() } else { meta },
+                })
+            }).collect::<Vec<_>>(),
+            "competitions": comps.iter().map(|c| serde_json::json!({
+                "value": format!("/competitions?q={}", pct_encode(&c.title)),
+                "label": c.title,
+                "description": match &c.status { Some(s) if !s.is_empty() => format!("Competition \u{00B7} {s}"), _ => "Competition".to_string() },
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
 #[component]
 fn SearchPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
@@ -11119,7 +17817,7 @@ fn SearchPage() -> impl IntoView {
         <div class="dash-layout">
             <Sidebar active="" />
             <div class="main">
-                <Topbar title="Search" subtitle="" search_action="/search" search_value=q.clone() />
+                <Topbar title="Search" subtitle="Find courses, competitions and pages " search_action="/search" search_value=q.clone() />
                 <main class="content">
                     <Suspense fallback=|| view! {
                         <section class="panel">
@@ -11292,8 +17990,8 @@ where
     T: serde::de::DeserializeOwned,
 {
     http_client()
-        .post(format!("{SUPABASE_URL}{path}"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+        .post(format!("{}{path}", supabase_url()))
+        .header("apikey", supabase_publishable_key())
         .bearer_auth(token)
         .json(&body)
         .send()
@@ -11322,6 +18020,119 @@ fn epoch_of(value: &str) -> i64 {
     }
     #[allow(unreachable_code)]
     i64::MIN
+}
+
+/// Effective competition status, mirroring
+/// public.competition_effective_status (see migration
+/// 20261215120000_dynamic_competition_status.sql): upcoming before start_at,
+/// live from start_at until end_at, completed from end_at on; a stored
+/// 'cancelled' always wins. Applied at the SSR loader boundary so every
+/// consumer sees clock-derived status even if a stored column went stale.
+#[allow(dead_code)]
+fn effective_competition_status(
+    stored_status: &str,
+    start_at: &str,
+    end_at: &str,
+    now: i64,
+) -> &'static str {
+    if stored_status == "cancelled" {
+        return "cancelled";
+    }
+    if now < epoch_of(start_at) {
+        "upcoming"
+    } else if now < epoch_of(end_at) {
+        "live"
+    } else {
+        "completed"
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod competition_status_tests {
+    use super::*;
+
+    const START: &str = "2026-12-15T10:00:00+00:00";
+    const END: &str = "2026-12-15T12:00:00+00:00";
+
+    #[test]
+    fn derives_status_from_the_clock_not_the_stored_value() {
+        let start = epoch_of(START);
+        let end = epoch_of(END);
+        // Stale stored values are ignored at every point in time.
+        assert_eq!(effective_competition_status("live", START, END, start - 1), "upcoming");
+        assert_eq!(effective_competition_status("completed", START, END, start - 1), "upcoming");
+        assert_eq!(effective_competition_status("upcoming", START, END, start), "live");
+        assert_eq!(effective_competition_status("live", START, END, end - 1), "live");
+        assert_eq!(effective_competition_status("upcoming", START, END, end), "completed");
+        assert_eq!(effective_competition_status("live", START, END, end + 3600), "completed");
+    }
+
+    #[test]
+    fn cancelled_is_a_permanent_override() {
+        let start = epoch_of(START);
+        let end = epoch_of(END);
+        assert_eq!(effective_competition_status("cancelled", START, END, start - 1), "cancelled");
+        assert_eq!(effective_competition_status("cancelled", START, END, start), "cancelled");
+        assert_eq!(effective_competition_status("cancelled", START, END, end + 3600), "cancelled");
+    }
+
+    #[test]
+    fn featured_prefers_live_then_next_upcoming() {
+        let row = |status: &str, start_at: &str| CompetitionRow {
+            status: status.to_string(),
+            start_at: start_at.to_string(),
+            ..Default::default()
+        };
+        let live = row("live", "2026-12-20T12:00:00+00:00");
+        let soon = row("upcoming", "2026-12-20T11:00:00+00:00");
+        let later = row("upcoming", "2026-12-21T11:00:00+00:00");
+        let done = row("completed", "2026-12-19T11:00:00+00:00");
+        let cancelled = row("cancelled", "2026-12-20T09:00:00+00:00");
+        assert_eq!(
+            featured_competition(&[&soon, &live, &later]).map(|c| c.start_at.as_str()),
+            Some("2026-12-20T12:00:00+00:00")
+        );
+        assert_eq!(
+            featured_competition(&[&later, &soon, &done]).map(|c| c.start_at.as_str()),
+            Some("2026-12-20T11:00:00+00:00")
+        );
+        assert!(featured_competition(&[&done, &cancelled]).is_none());
+        let empty: Vec<&CompetitionRow> = Vec::new();
+        assert!(featured_competition(&empty).is_none());
+    }
+
+    #[test]
+    fn leaderboard_row_defaults_participated_when_rpc_omits_it() {
+        let row: LeaderboardRow = serde_json::from_str(r#"{"rank":1,"is_you":false,"full_name":"A","total_points":10}"#).expect("deserialize");
+        assert_eq!(row.competitions_participated, 0);
+        let row: LeaderboardRow = serde_json::from_str(r#"{"rank":2,"is_you":true,"full_name":"B","total_points":5,"competitions_participated":3}"#).expect("deserialize");
+        assert_eq!(row.competitions_participated, 3);
+    }
+
+    #[test]
+    fn rank_row_defaults_when_rpc_omits_fields() {
+        let row: CompetitionRankRow = serde_json::from_str(r#"{}"#).expect("deserialize");
+        assert_eq!(row.competition_id, "");
+        assert_eq!(row.rank, 0);
+        assert_eq!(row.total_attempts, 0);
+        let row: CompetitionRankRow =
+            serde_json::from_str(r#"{"competition_id":"c1","rank":2,"total_attempts":37}"#)
+                .expect("deserialize");
+        assert_eq!(row.competition_id, "c1");
+        assert_eq!(row.rank, 2);
+        assert_eq!(row.total_attempts, 37);
+    }
+
+    #[test]
+    fn attempt_lookup_finds_own_attempt_only() {
+        let attempts = vec![AttemptRow {
+            competition_id: "c1".to_string(),
+            ..Default::default()
+        }];
+        assert!(competition_attempt(&attempts, "c1").is_some());
+        assert!(competition_attempt(&attempts, "c2").is_none());
+        assert!(competition_attempt(&[], "c1").is_none());
+    }
 }
 
 fn fmt_date_med(value: &str) -> String {
@@ -11400,6 +18211,12 @@ pub struct CompetitionRow {
     pub points_available: i64,
     pub registered_count: i64,
     pub is_registered: bool,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub prize_inr: i64,
+    #[serde(default)]
+    pub entry_fee_inr: i64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -11419,6 +18236,34 @@ pub struct LeaderboardRow {
     pub is_you: bool,
     pub full_name: Option<String>,
     pub total_points: f64,
+    #[serde(default)]
+    pub competitions_participated: i64,
+    #[serde(default)]
+    pub avatar_id: Option<String>,
+    #[serde(default)]
+    pub avatar_image_path: Option<String>,
+}
+
+impl LeaderboardRow {
+    fn avatar_choice(&self) -> AvatarChoice {
+        AvatarChoice {
+            avatar_id: self.avatar_id.clone(),
+            avatar_image_path: self.avatar_image_path.clone(),
+        }
+    }
+}
+
+/// One row of the caller's own get_my_competition_ranks result: the
+/// finishing rank in one effectively completed competition. No peer
+/// data is ever returned by that RPC.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct CompetitionRankRow {
+    #[serde(default)]
+    pub competition_id: String,
+    #[serde(default)]
+    pub rank: i64,
+    #[serde(default)]
+    pub total_attempts: i64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -11427,6 +18272,10 @@ pub struct ProfileFull {
     pub mobile: Option<String>,
     pub college: Option<String>,
     pub degree: Option<String>,
+    #[serde(default)]
+    pub avatar_id: Option<String>,
+    #[serde(default)]
+    pub avatar_image_path: Option<String>,
     pub created_at: Option<String>,
     pub courses_completed: Option<f64>,
     pub completed_courses: Option<f64>,
@@ -11441,6 +18290,8 @@ pub struct ProfileFull {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct SnapshotData {
+    /// Latest save per lesson, grouped by IST day. Earlier saves are overwritten.
+    pub recorded_days: Option<std::collections::BTreeMap<i64, usize>>,
     pub catalogue: CatalogueData,
     pub profile: Option<ProfileFull>,
     pub competitions: Vec<CompetitionRow>,
@@ -11452,7 +18303,12 @@ pub struct SnapshotData {
 pub struct CompetitionsData {
     pub competitions: Vec<CompetitionRow>,
     pub attempts: Vec<AttemptRow>,
+    #[serde(default)]
+    pub ranks: Vec<CompetitionRankRow>,
     pub leaderboard: Vec<LeaderboardRow>,
+    pub streak_days: Option<f64>,
+    pub own_rank: Option<f64>,
+    pub own_points: Option<f64>,
 }
 
 #[cfg(feature = "ssr")]
@@ -11485,23 +18341,49 @@ async fn load_competitions_data(user: &SessionUser) -> CompetitionsData {
         "/rest/v1/competition_attempts?select=id,competition_id,score,correct_answers,total_questions,points_awarded,submitted_at&student_id=eq.{}&order=submitted_at.desc",
         user.sub
     );
-    let (competitions, attempts, leaderboard): (
+    let (competitions, attempts, ranks, leaderboard, profile): (
         Option<Vec<CompetitionRow>>,
         Option<Vec<AttemptRow>>,
+        Option<Vec<CompetitionRankRow>>,
         Option<Vec<LeaderboardRow>>,
+        Option<ProfileFull>,
     ) = tokio::join!(
         sb_post(&user.token, "/rest/v1/rpc/list_competitions", serde_json::json!({})),
         sb_get(&user.token, &attempts_path),
         sb_post(
             &user.token,
+            "/rest/v1/rpc/get_my_competition_ranks",
+            serde_json::json!({})
+        ),
+        sb_post(
+            &user.token,
             "/rest/v1/rpc/get_leaderboard",
             serde_json::json!({ "p_limit": 10 })
-        )
+        ),
+        load_profile_full(user)
     );
+    let mut competitions = competitions.unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    for comp in &mut competitions {
+        comp.status = effective_competition_status(
+            &comp.status,
+            &comp.start_at,
+            comp.end_at.as_deref().unwrap_or(""),
+            now,
+        )
+        .to_string();
+    }
     let data = CompetitionsData {
-        competitions: competitions.unwrap_or_default(),
+        competitions,
         attempts: attempts.unwrap_or_default(),
+        ranks: ranks.unwrap_or_default(),
         leaderboard: leaderboard.unwrap_or_default(),
+        streak_days: profile.as_ref().and_then(|p| p.streak_days.or(p.streak)),
+        own_rank: profile.as_ref().and_then(|p| p.rank),
+        own_points: profile.as_ref().and_then(|p| p.total_points.or(p.points)),
     };
     user_cache_put("competitions", &user.sub, data.clone());
     data
@@ -11511,20 +18393,103 @@ async fn load_competitions_data(_user: &SessionUser) -> CompetitionsData {
     CompetitionsData::default()
 }
 
+#[cfg(any(feature = "ssr", test))]
+fn recorded_days(
+    rows: &[(String, String)],
+    today: i64,
+) -> Option<std::collections::BTreeMap<i64, usize>> {
+    let mut latest = std::collections::HashMap::new();
+    for (id, stamp) in rows {
+        let day = ist_day_of(stamp)?;
+        if id.trim().is_empty() || day > today {
+            return None;
+        }
+        let saved = latest.entry(id).or_insert(day);
+        *saved = (*saved).max(day);
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    for day in latest.into_values() {
+        *counts.entry(day).or_default() += 1;
+    }
+    Some(counts)
+}
+
+#[cfg(feature = "ssr")]
+async fn recorded_pages<F>(
+    mut fetch: impl FnMut(Option<String>) -> F,
+    today: i64,
+    expected: &std::collections::HashSet<String>,
+) -> Option<std::collections::BTreeMap<i64, usize>>
+where
+    F: std::future::Future<Output = Option<Vec<(String, String)>>>,
+{
+    let mut rows = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = fetch(cursor.clone()).await?;
+        if page.is_empty() {
+            break;
+        }
+        for (id, stamp) in page {
+            if cursor.as_ref().is_some_and(|last| id <= *last) {
+                return None;
+            }
+            cursor = Some(id.clone());
+            if expected.contains(&id) {
+                rows.push((id, stamp));
+            }
+        }
+    }
+    // Strict ordering guarantees each matched ID occurs at most once.
+    if rows.len() != expected.len() {
+        return None;
+    }
+    recorded_days(&rows, today)
+}
+
 #[cfg(feature = "ssr")]
 async fn load_snapshot(user: &SessionUser) -> SnapshotData {
-    let (catalogue, profile, comps) = tokio::join!(
-        load_catalogue_data(user),
+    let ((catalogue, history_ids), profile, comps) = tokio::join!(
+        load_catalogue_with_history_ids(user),
         load_profile_full(user),
         load_competitions_data(user)
     );
-    SnapshotData {
+    #[derive(serde::Deserialize)]
+    struct SavedLesson {
+        lesson_id: String,
+        completed_at: String,
+    }
+    let mut snapshot = SnapshotData {
+        recorded_days: None,
         catalogue,
         profile,
         competitions: comps.competitions,
         attempts: comps.attempts,
         leaderboard: comps.leaderboard,
+    };
+    let Some(expected) = history_ids else {
+        return snapshot;
+    };
+    if expected.len() != completed_lessons_count(&enrolled_course_rows(&snapshot)) {
+        return snapshot;
     }
+    snapshot.recorded_days = recorded_pages(
+        |cursor| async move {
+            let mut path = format!(
+                "/rest/v1/lesson_progress?select=lesson_id,completed_at&student_id=eq.{}&order=lesson_id.asc&limit=500",
+                user.sub
+            );
+            if let Some(id) = cursor {
+                path.push_str(&format!("&lesson_id=gt.{id}"));
+            }
+            let page = sb_get::<Vec<SavedLesson>>(&user.token, &path).await?;
+            Some(page.into_iter().map(|r| (r.lesson_id, r.completed_at)).collect())
+        },
+        current_ist_day(),
+        &expected,
+    )
+    .await;
+    snapshot
 }
 
 #[cfg(not(feature = "ssr"))]
@@ -11581,10 +18546,51 @@ struct AdminContentRow {
     lesson_is_published: Option<bool>,
 }
 
+/// Local-only draft preview switch. Never set in production: it lets the
+/// admin preview show the compiled Module 3 curriculum without production rows.
 #[cfg(feature = "ssr")]
-async fn load_admin_content(user: &SessionUser, course_id: &str) -> Vec<ModuleData> {
+pub fn local_draft_preview_enabled() -> bool {
+    std::env::var("EDUNEXA_LOCAL_DRAFT_PREVIEW")
+        .map(|value| value == "1")
+        .unwrap_or(false)
+}
+
+#[cfg(not(feature = "ssr"))]
+pub fn local_draft_preview_enabled() -> bool {
+    false
+}
+
+/// The compiled Module 3 lessons as read-only preview rows with local ids, so
+/// no production lesson row or student progress is touched.
+#[cfg(feature = "ssr")]
+fn local_module_three_lessons() -> Vec<LessonData> {
+    crate::python_curriculum::PYTHON_MODULE_THREE_LESSONS
+        .iter()
+        .map(|lesson| LessonData {
+            id: format!("local-module3-lesson-{}", lesson.sort_order),
+            title: lesson.title.to_string(),
+            content: if lesson.sort_order == 8 {
+                "# Final Project -- Study Progress Tracker\n".to_string()
+            } else {
+                String::new()
+            },
+            sort_order: lesson.sort_order as i64,
+            is_published: false,
+        })
+        .collect()
+}
+
+#[cfg(feature = "ssr")]
+fn merge_local_module_three(modules: &mut [ModuleData]) {
+    if let Some(module) = modules.iter_mut().find(|module| module.sort_order == 3) {
+        module.lessons = local_module_three_lessons();
+    }
+}
+
+#[cfg(feature = "ssr")]
+pub async fn load_admin_content(token: &str, course_id: &str) -> Vec<ModuleData> {
     let rows: Vec<AdminContentRow> = sb_post(
-        &user.token,
+        token,
         "/rest/v1/rpc/admin_get_course_content",
         serde_json::json!({ "p_course_id": course_id }),
     )
@@ -11615,11 +18621,14 @@ async fn load_admin_content(user: &SessionUser, course_id: &str) -> Vec<ModuleDa
             });
         }
     }
+    if local_draft_preview_enabled() {
+        merge_local_module_three(&mut modules);
+    }
     modules
 }
 
 #[cfg(not(feature = "ssr"))]
-async fn load_admin_content(_user: &SessionUser, _course_id: &str) -> Vec<ModuleData> {
+pub async fn load_admin_content(_token: &str, _course_id: &str) -> Vec<ModuleData> {
     Vec::new()
 }
 
@@ -11801,6 +18810,16 @@ fn install_client_effects() {
 
     // --- Glass pointer tracking (port of raycast/glass.js) ---
     if fine_pointer && !reduced_motion {
+        // Pointer coordinates and rects are in zoomed (visual) px, but --glass-x/y
+        // are consumed inside the zoomed element's own layout space: divide by
+        // the root zoom (base.css) so the highlight lands under the cursor.
+        let site_zoom = document
+            .document_element()
+            .and_then(|el| window.get_computed_style(&el).ok().flatten())
+            .and_then(|cs| cs.get_property_value("--site-zoom").ok())
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|z| *z > 0.0)
+            .unwrap_or(1.0);
         let current: Rc<RefCell<Option<web_sys::Element>>> = Rc::new(RefCell::new(None));
         let cur = current.clone();
         let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -11819,8 +18838,8 @@ fn install_client_effects() {
                         }
                     }
                     let rect = s.get_bounding_client_rect();
-                    let x = (pe.client_x() as f64 - rect.x()).round() as i64;
-                    let y = (pe.client_y() as f64 - rect.y()).round() as i64;
+                    let x = ((pe.client_x() as f64 - rect.x()) / site_zoom).round() as i64;
+                    let y = ((pe.client_y() as f64 - rect.y()) / site_zoom).round() as i64;
                     let html_el: web_sys::HtmlElement = s.clone().unchecked_into();
                     let style = html_el.style();
                     let _ = style.set_property("--glass-x", &format!("{x}px"));
@@ -11926,7 +18945,12 @@ fn install_client_effects() {
                 ke.prevent_default();
                 if let Some(input) = web_sys::window()
                     .and_then(|w| w.document())
-                    .and_then(|d| d.get_element_by_id("globalSearch"))
+                    .and_then(|d| {
+                        // Island GlassSearch has no id; fall back to its input.
+                        d.get_element_by_id("globalSearch").or_else(|| {
+                            d.query_selector(".global-search input").ok().flatten()
+                        })
+                    })
                 {
                     if let Ok(el) = input.dyn_into::<web_sys::HtmlElement>() {
                         let _ = el.focus();
@@ -11938,13 +18962,13 @@ fn install_client_effects() {
         cb.forget();
     }
 
-    // --- Select auto-submit (course/competition filters) ---
+    // --- Select auto-submit (course/competition filters and dashboard ranges) ---
     {
         let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
             let Some(target) = event.target() else { return };
             let Ok(el) = target.dyn_into::<web_sys::Element>() else { return };
             if !el
-                .matches("#filterDifficulty,#filterLanguage,#sortBy,#compSort")
+                .matches("#activityRange,#scheduleRange")
                 .unwrap_or(false)
             {
                 return;
@@ -11956,6 +18980,102 @@ fn install_client_effects() {
             }
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ = document.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // --- Profile photo preview before upload (delegated) ---
+    {
+        let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else { return };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else { return };
+            if input.id() != "avatarPhotoInput" {
+                return;
+            }
+            let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+            let Some(preview) = document.get_element_by_id("avatarUploadPreview") else { return };
+            let Some(preview_name) = document.get_element_by_id("avatarUploadPreviewName") else { return };
+            let Some(status) = document.get_element_by_id("avatarUploadStatus") else { return };
+            let Some(submit) = document
+                .query_selector("form.avatar-upload button[type='submit']")
+                .ok()
+                .flatten()
+                .and_then(|el| el.dyn_into::<web_sys::HtmlButtonElement>().ok())
+            else { return };
+            let Some(preview_img) = document
+                .get_element_by_id("avatarUploadPreviewImg")
+                .and_then(|el| el.dyn_into::<web_sys::HtmlImageElement>().ok())
+            else { return };
+            if let Some(old) = preview_img.get_attribute("src") {
+                if old.starts_with("blob:") {
+                    let _ = web_sys::Url::revoke_object_url(&old);
+                }
+            }
+            let Some(file) = input.files().and_then(|files| files.get(0)) else {
+                let _ = preview.set_attribute("hidden", "");
+                let _ = preview_img.remove_attribute("src");
+                preview_name.set_text_content(Some(""));
+                status.set_text_content(Some("PNG, JPG, WEBP or GIF, up to 2 MB. Pick a file to preview it before saving."));
+                let _ = status.class_list().remove_1("is-error");
+                submit.set_disabled(false);
+                return;
+            };
+            let kind = file.type_();
+            let kind_ok = matches!(kind.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif");
+            let size = file.size();
+            let size_ok = size > 0.0 && size <= 2_097_152.0;
+            if !kind_ok || !size_ok {
+                let _ = preview.set_attribute("hidden", "");
+                let _ = preview_img.remove_attribute("src");
+                preview_name.set_text_content(Some(""));
+                status.set_text_content(Some(if !kind_ok {
+                    "That file is not a PNG, JPG, WEBP or GIF image."
+                } else {
+                    "That photo is larger than 2 MB. Choose a smaller image."
+                }));
+                let _ = status.class_list().add_1("is-error");
+                submit.set_disabled(true);
+                return;
+            }
+            let Ok(url) = web_sys::Url::create_object_url_with_blob(&file) else { return };
+            let _ = preview_img.set_attribute("src", &url);
+            preview_name.set_text_content(Some(&file.name()));
+            status.set_text_content(Some("Preview ready. Nothing is saved until you click Upload photo."));
+            let _ = status.class_list().remove_1("is-error");
+            let _ = preview.remove_attribute("hidden");
+            submit.set_disabled(false);
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = document.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // --- Upload photo opens the file picker when no photo is chosen ---
+    {
+        let cb = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else { return };
+            let Ok(el) = target.dyn_into::<web_sys::Element>() else { return };
+            if !el
+                .matches("form.avatar-upload button[type='submit']")
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let Some(input) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id("avatarPhotoInput"))
+                .and_then(|el| el.dyn_into::<web_sys::HtmlInputElement>().ok())
+            else {
+                return;
+            };
+            if input.files().map(|files| files.length() > 0).unwrap_or(false) {
+                return;
+            }
+            event.prevent_default();
+            if let Some(window) = web_sys::window() {
+                let _ = window.focus();
+            }
+            input.click();
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = document.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
         cb.forget();
     }
 
@@ -12017,24 +19137,10 @@ fn install_client_effects() {
             if a.get_attribute("target").is_some() || a.get_attribute("download").is_some() {
                 return;
             }
-            // Lesson links inside the course dialog are swapped in place by
-            // course-lesson-nav.js; never force a reload for those, whichever
-            // capture listener happened to register first. Other dialog links
-            // (Return to dashboard, brand) keep the full-reload behaviour.
-            let in_dialog = a
-                .closest("dialog.course-learning-dialog")
-                .ok()
-                .flatten()
-                .is_some();
-            let path_part = href.split('?').next().unwrap_or("");
-            let seg_count = path_part.split('/').filter(|s| !s.is_empty()).count();
-            let is_lesson_link = path_part.starts_with("/courses/")
-                && (seg_count == 3
-                    || (seg_count == 2
-                        && (href.contains("project=") || href.contains("resume="))));
-            if in_dialog && is_lesson_link {
-                return;
-            }
+            // Course lesson links now load as full SSR pages. The legacy in-place
+            // swap (course-lesson-nav.js) is disabled on hydrated dialogs because it
+            // replaced the Leptos tree and left every button dead. If this click fell
+            // through, the Leptos router would render a client stub with no data.
             let _ = a.set_attribute("reload", "");
             event.prevent_default();
             event.stop_propagation();
@@ -12104,6 +19210,16 @@ fn install_client_effects() {
                 return;
             }
 
+            if let Ok(Some(dialog)) = el.closest("dialog.avatar-picker") {
+                // A click on the backdrop lands on the dialog itself.
+                if let Ok(dialog_el) = dialog.dyn_into::<web_sys::HtmlDialogElement>() {
+                    if dialog_el.is_same_node(Some(&el)) {
+                        dialog_el.close();
+                        return;
+                    }
+                }
+            }
+
             if let Ok(Some(_btn)) = el.closest("button[value=\"reset-storage\"]") {
                 if let Some(window) = web_sys::window() {
                     let allowed = js_sys::Reflect::get(window.as_ref(), &"confirm".into())
@@ -12155,21 +19271,15 @@ fn CoursesPage() -> impl IntoView {
     let sort = query.with(|p| p.get("sort").unwrap_or_else(|| "title".to_string()));
     let route_params = leptos_router::hooks::use_params_map();
     let rest_param = route_params.with(|p| p.get("rest").unwrap_or_default());
-    let (course_slug_param, lesson_slug_param): (Option<String>, Option<String>) =
-        match rest_param.split_once('/') {
-            Some((c, l)) => (Some(c.to_string()), Some(l.to_string())),
-            None => {
-                if rest_param.is_empty() {
-                    (None, None)
-                } else {
-                    (Some(rest_param.clone()), None)
-                }
-            }
-        };
+    let (course_slug_param, lesson_slug_param, stage_param) = parse_course_route(&rest_param);
     let project_param = query.with(|p| p.get("project"));
     let resume_flag = query.with(|p| p.get("resume").as_deref() == Some("1"));
     let pstate_raw = query.with(|p| p.get("pstate").unwrap_or_default());
     let complete_error_flag = query.with(|p| p.get("complete_error").as_deref() == Some("1"));
+    // Admin-only draft preview: ?preview=1 shows unpublished lessons in the
+    // real course UI. The flag is checked against the admin RPC on the server,
+    // so a non-admin visitor keeps the published catalogue.
+    let preview_flag = query.with(|p| p.get("preview").as_deref() == Some("1"));
     let course_slug_for_fetch = course_slug_param.clone();
     let data = Resource::new(
         || (),
@@ -12194,8 +19304,11 @@ fn CoursesPage() -> impl IntoView {
                         })
                         .cloned()
                 });
+                let preview = preview_flag && sb_is_admin(&user).await;
                 let detail = match &course {
-                    Some(c) => Some(load_course_detail(&user.token, &user.sub, &c.id).await),
+                    Some(c) => Some(
+                        load_course_detail_with(&user.token, &user.sub, &c.id, preview).await,
+                    ),
                     None => None,
                 };
                 LessonSource { catalogue, course, detail }
@@ -12203,12 +19316,17 @@ fn CoursesPage() -> impl IntoView {
         },
     );
     let lesson_slug_for_dialog_outer = lesson_slug_param.clone();
+    let stage_slug_for_page = stage_param.clone();
     let pstate_for_dialog_outer = pstate_raw.clone();
     let q_cmp = q.clone();
     let level_cmp = level.clone();
     let language_cmp = language.clone();
     let sort_cmp = sort.clone();
     let is_lesson_route = lesson_slug_param.is_some();
+    let is_course_route = course_slug_param.is_some() || stage_param.is_some();
+    let course_slug_for_guided = course_slug_param.clone();
+    let course_slug_for_fallback = course_slug_param.clone();
+    let lesson_slug_for_fallback = lesson_slug_param.clone();
     view! {
         <Title text="Courses - EduNexa" />
         <Stylesheet href="/assets/raycast/tokens.css" />
@@ -12222,40 +19340,135 @@ fn CoursesPage() -> impl IntoView {
         <Stylesheet href="/assets/motion/branched-menu.css" />
         <script src="/assets/motion/branched-menu.js" defer=true></script>
         <Stylesheet href="/edunexa-learning-ui.css" />
-        <div class="dash-layout">
-            <Sidebar active="courses" />
-            <div class="main">
-                <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
-                <main class="content">
-                    <Suspense fallback=move || {
-                        if is_lesson_route {
-                            view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading lesson..."</p></section> }.into_any()
-                        } else {
-                            view! {
-                                <section class="explore" id="courses">
-                                    <h2 class="heading-sm">"Explore Courses"</h2>
-                                    <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
-                                    <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
-                                </section>
-                                <section class="my-courses" id="myCourses">
-                                    <h2 class="heading-sm">"My Courses"</h2>
-                                    <p class="body-sm">"Continue where you left off."</p>
-                                    <p class="empty-state" id="myCourseLoading" role="status">"Loading your enrollments..."</p>
-                                </section>
-                            }.into_any()
-                        }
-                    }>
+        <Stylesheet href="/learn-v2.css" />
+        <Suspense fallback=move || {
+            if is_lesson_route
+                && guided_slides::guided_lesson_for_route(
+                    course_slug_for_fallback.as_deref(),
+                    lesson_slug_for_fallback.as_deref(),
+                )
+                .is_some()
+            {
+                // The guided lesson shell never flashes the dashboard chrome.
+                view! { <section class="lesson-slides lesson-slides--loading"><p class="lesson-slides-loading" role="status">"Loading lesson..."</p></section> }.into_any()
+            } else {
+                view! {
+                    <div class="dash-layout">
+                        <Sidebar active="courses" />
+                        <div class="main">
+                            <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
+                            <main class="content">
+                                {if is_lesson_route {
+                                    view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading lesson..."</p></section> }.into_any()
+                                } else if is_course_route {
+                                    view! { <section class="explore"><p class="course-learning-loading" role="status">"Loading course..."</p></section> }.into_any()
+                                } else {
+                                    view! {
+                                        <section class="explore" id="courses">
+                                            <h2 class="heading-sm">"Explore Courses"</h2>
+                                            <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
+                                            <p class="empty-state" id="courseLoading" role="status">"Loading published courses..."</p>
+                                        </section>
+                                    }.into_any()
+                                }}
+                            </main>
+                        </div>
+                    </div>
+                }.into_any()
+            }
+        }>
                         {move || {
                             data.get().map(|src| {
+                                // Guided Python lessons render as a standalone
+                                // slide experience, never inside the dashboard
+                                // dialog with its sidebar and topbar. Stage pages
+                                // keep priority over ?resume=1.
+                                if guided_lesson_owns_route(
+                                    stage_slug_for_page.as_deref(),
+                                    project_param.as_deref(),
+                                ) {
+                                if let (Some(course), Some(detail)) =
+                                    (src.course.as_ref(), src.detail.as_ref())
+                                {
+                                    if let Some((module, lesson_row, guided)) =
+                                        guided_slides::guided_lesson_for_selection(
+                                            course,
+                                            detail,
+                                            lesson_slug_for_dialog_outer.as_deref(),
+                                            resume_flag,
+                                        )
+                                    {
+                                        return guided_slides::build_guided_lesson_page(
+                                            course, detail, module, lesson_row, guided,
+                                        );
+                                    }
+                                }
+                                if guided_slides::guided_lesson_for_route(
+                                    course_slug_for_guided.as_deref(),
+                                    lesson_slug_for_dialog_outer.as_deref(),
+                                )
+                                .is_some()
+                                {
+                                    let back = course_slug_for_guided
+                                        .as_deref()
+                                        .map(|slug| format!("/courses/{slug}"))
+                                        .unwrap_or_else(|| "/courses".to_string());
+                                    return guided_slides::guided_lesson_unavailable_page(&back);
+                                }
+                                }
                                 let d = &src.catalogue;
-                                let dialog_view = build_dialog_for(
-                                    &src,
-                                    lesson_slug_for_dialog_outer.clone(),
-                                    resume_flag,
-                                    project_param.clone(),
-                                    &pstate_for_dialog_outer,
-                                    complete_error_flag,
-                                );
+                                // The Python course's learning home and stage pages
+                                // are the V2 experience; other courses keep the
+                                // existing overview and stage pages.
+                                let v2_home_view = if lesson_slug_for_dialog_outer.is_none()
+                                    && project_param.is_none()
+                                    && !resume_flag
+                                {
+                                    src.course
+                                        .as_ref()
+                                        .filter(|course| {
+                                            course_slug_of(course) == PYTHON_GUIDED_COURSE_SLUG
+                                        })
+                                        .and_then(|_| {
+                                            learn_v2::build_course_home(
+                                                &src,
+                                                stage_slug_for_page.as_deref(),
+                                            )
+                                        })
+                                } else {
+                                    None
+                                };
+                                let stage_page_view = stage_slug_for_page
+                                    .as_deref()
+                                    .and_then(|sp| build_stage_lessons_view(&src, sp));
+                                let overview_page_view = if stage_page_view.is_none()
+                                    && lesson_slug_for_dialog_outer.is_none()
+                                    && project_param.is_none()
+                                    && !resume_flag
+                                {
+                                    build_course_overview_view(&src)
+                                } else {
+                                    None
+                                };
+                                // The Python V2 course home is a full-page
+                                // experience with its own header; it never
+                                // renders inside the dashboard shell.
+                                if let Some(page) = v2_home_view {
+                                    return page;
+                                }
+                                let page_view = stage_page_view.or(overview_page_view);
+                                let dialog_view = if page_view.is_some() {
+                                    None
+                                } else {
+                                    build_dialog_for(
+                                        &src,
+                                        lesson_slug_for_dialog_outer.clone(),
+                                        resume_flag,
+                                        project_param.clone(),
+                                        &pstate_for_dialog_outer,
+                                        complete_error_flag,
+                                    )
+                                };
                                 let q = q_cmp.clone();
                                 let level = level_cmp.clone();
                                 let language = language_cmp.clone();
@@ -12316,52 +19529,10 @@ fn CoursesPage() -> impl IntoView {
                                             .cmp(&b.title.clone().unwrap_or_default().to_lowercase())
                                     }),
                                 }
-                                let my_courses: Vec<(&Course, (usize, usize))> = d
-                                    .enrollments
-                                    .iter()
-                                    .filter_map(|e| {
-                                        d.courses
-                                            .iter()
-                                            .find(|c| c.id == e.course_id)
-                                            .map(|c| {
-                                                (
-                                                    c,
-                                                    d.progress
-                                                        .get(&e.course_id)
-                                                        .copied()
-                                                        .unwrap_or((0, 0)),
-                                                )
-                                            })
-                                    })
-                                    .collect();
-                                view! {
+                                let catalogue_view = view! {
                                     <section class="explore" id="courses">
                                         <h2 class="heading-sm">"Explore Courses"</h2>
                                         <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
-                                        <form class="course-toolbar" method="get" action="/courses">
-                                            <div class="control course-search">
-                                                <input id="courseSearch" name="q" type="search" placeholder="Search courses by keyword, topic, or language..." aria-label="Search courses" value=q.clone() />
-                                            </div>
-                                            <select class="select" id="filterDifficulty" name="level" aria-label="Filter by difficulty">
-                                                <option value="all" selected=level == "all">"Difficulty: All"</option>
-                                                <option value="Basic" selected=level == "Basic">"Basic"</option>
-                                                <option value="Intermediate" selected=level == "Intermediate">"Intermediate"</option>
-                                                <option value="Advanced" selected=level == "Advanced">"Advanced"</option>
-                                            </select>
-                                            <select class="select" id="filterLanguage" name="language" aria-label="Filter by programming language">
-                                                <option value="all" selected=effective_language == "all">"Language: All"</option>
-                                                {languages.iter().map(|lang| {
-                                                    view! {
-                                                        <option value=lang.clone() selected=*lang == effective_language>{lang.clone()}</option>
-                                                    }
-                                                }).collect::<Vec<_>>()}
-                                            </select>
-                                            <select class="select" id="sortBy" name="sort" aria-label="Sort courses">
-                                                <option value="title" selected=sort == "title">"Sort by: Title"</option>
-                                                <option value="price" selected=sort == "price">"Price: Low to high"</option>
-                                                <option value="level" selected=sort == "level">"Difficulty"</option>
-                                            </select>
-                                        </form>
                                         
                                         <div class="chips" id="topicChips" role="group" aria-label="Topics">
                                             <a class=if effective_language == "all" { "chip active" } else { "chip" } href=courses_href(&q, &level, "all", &sort) aria-pressed=if effective_language == "all" { "true" } else { "false" }>"All Courses"</a>
@@ -12376,7 +19547,7 @@ fn CoursesPage() -> impl IntoView {
                                             {filtered.iter().map(|course| {
                                                 let enrolled = enrolled_ids.contains(&course.id);
                                                 let progress = d.progress.get(&course.id).copied();
-                                                course_card(course, enrolled, progress).into_any()
+                                                course_card(course, enrolled, progress, d.learner_counts.get(&course.id).copied()).into_any()
                                             }).collect::<Vec<_>>()}
                                         </div>
                                         {if filtered.is_empty() {
@@ -12385,41 +19556,33 @@ fn CoursesPage() -> impl IntoView {
                                             view! { <p class="empty-state" id="courseEmpty" hidden=true>"No courses match your filters."</p> }.into_any()
                                         }}
                                     </section>
-                                    <section class="my-courses" id="myCourses">
-                                        <h2 class="heading-sm">"My Courses"</h2>
-                                        <p class="body-sm">"Continue where you left off."</p>
-                                        {if my_courses.is_empty() {
-                                            view! {
-                                                <p class="empty-state" id="myCourseLoading" hidden=true>"Loading your enrollments..."</p>
-                                                <div class="my-grid" id="myCourseGrid"></div>
-                                                <p class="empty-state" id="myCourseEmpty">"You have not enrolled in any courses yet."</p>
-                                            }.into_any()
-                                        } else {
-                                            view! {
-                                                <p class="empty-state" id="myCourseLoading" hidden=true>"Loading your enrollments..."</p>
-                                                <div class="my-grid" id="myCourseGrid">
-                                                    {my_courses.iter().map(|(course, progress)| {
-                                                        my_course_card(course, *progress).into_any()
-                                                    }).collect::<Vec<_>>()}
-                                                </div>
-                                                <p class="empty-state" id="myCourseEmpty" hidden=true>"You have not enrolled in any courses yet."</p>
-                                            }.into_any()
-                                        }}
-                                    </section>
                                     {dialog_view}
-                                }
+                                };
+                                let inner: AnyView = match page_view {
+                                    Some(page) => page,
+                                    None => catalogue_view.into_any(),
+                                };
+                                view! {
+                                    <div class="dash-layout">
+                                        <Sidebar active="courses" />
+                                        <div class="main">
+                                            <Topbar title="Courses" subtitle="Explore & manage your learning journey " search_action="/courses" search_value=q.clone() />
+                                            <main class="content">{inner}</main>
+                                        </div>
+                                    </div>
+                                }.into_any()
                             })
                         }}
-                    </Suspense>
-                </main>
-            </div>
-        </div>
+        </Suspense>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
                 
         
     }
 }
 
+fn guided_lesson_owns_route(stage: Option<&str>, project: Option<&str>) -> bool {
+    stage.is_none() && project.is_none()
+}
 
 // ---- Ported pages (remaining static pages, markup converted to Leptos) ----
 #[component]
@@ -12474,7 +19637,6 @@ fn LandingPage() -> impl IntoView {
             </div>
         </header>
         <main id="main-content" tabindex="-1">
-            <script src="/assets/glass-island.js?v=2" defer=true></script>
             <section class="hero" aria-labelledby="hero-title">
                 <div class="hero-atmosphere" aria-hidden="true">
                     <span class="hero-glow hero-glow-blue">
@@ -12963,12 +20125,43 @@ fn LandingPage() -> impl IntoView {
     }
 }
 
+fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize, usize)>) -> AnyView {
+    let (all, live, upcoming, past, history) = counts.unwrap_or((0, 0, 0, 0, 0));
+    let items: [(&str, String); 5] = [
+        ("all", if counts.is_some() { format!("All ({})", all) } else { "All".to_string() }),
+        ("live", if counts.is_some() { format!("Live ({})", live) } else { "Live".to_string() }),
+        ("upcoming", if counts.is_some() { format!("Upcoming ({})", upcoming) } else { "Upcoming".to_string() }),
+        ("past", if counts.is_some() { format!("Past ({})", past) } else { "Past".to_string() }),
+        ("history", if counts.is_some() { format!("My History ({})", history) } else { "My History".to_string() }),
+    ];
+    view! {
+                                <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
+                                <span class="seg-thumb" aria-hidden="true"></span>
+            {items.iter().map(|(f, label)| {
+                let href = if q.is_empty() {
+                    format!("/competitions?tab={}", f)
+                } else {
+                    format!("/competitions?tab={}&q={}", f, pct_encode(q))
+                };
+                view! {
+                    <a
+                        class=if tab == *f { "seg-tab active" } else { "seg-tab" }
+                        href=href
+                        aria-pressed=if tab == *f { "true" } else { "false" }
+                    >
+                        {label.clone()}
+                    </a>
+                }.into_any()
+            }).collect::<Vec<_>>()}
+        </div>
+    }.into_any()
+}
+
 #[component]
 fn CompetitionsPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
     let tab = query.with(|p| p.get("tab").unwrap_or_else(|| "all".to_string()));
     let q = query.with(|p| p.get("q").unwrap_or_default());
-    let sort = query.with(|p| p.get("sort").unwrap_or_else(|| "default".to_string()));
     let notice = query.with(|p| p.get("notice").unwrap_or_default());
     let data = Resource::new(
         || (),
@@ -12981,8 +20174,9 @@ fn CompetitionsPage() -> impl IntoView {
     );
     let tab_for_view = tab.clone();
     let q_for_view = q.clone();
-    let sort_for_view = sort.clone();
     let notice_for_view = notice.clone();
+    let tab_fb = tab.clone();
+    let q_fb = q.clone();
     view! {
         <Title text="Competitions - EduNexa" />
         <Stylesheet href="/assets/raycast/tokens.css" />
@@ -12992,51 +20186,15 @@ fn CompetitionsPage() -> impl IntoView {
         <Stylesheet href="/assets/raycast/glass.css" />
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-competitions.css" />
+        <script src="/assets/competitions-countdown.js" defer=true></script>
+        <script src="/assets/competitions-tabs.js" defer=true></script>
         <div class="dash-layout">
             <Sidebar active="competitions" />
             <div class="main">
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/competitions" search_value=q.clone() />
                 <main class="content">
-                    <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
-                        {["all", "live", "upcoming", "past"].iter().map(|f| {
-                            let label = match *f {
-                                "all" => "All",
-                                "live" => "Live",
-                                "upcoming" => "Upcoming",
-                                _ => "Past",
-                            };
-                            let href = format!(
-                                "/competitions?tab={}&q={}&sort={}",
-                                f,
-                                pct_encode(&q_for_view),
-                                pct_encode(&sort_for_view)
-                            );
-                            view! {
-                                <a
-                                    class=if tab == *f { "seg-tab active" } else { "seg-tab" }
-                                    href=href
-                                    aria-pressed=if tab == *f { "true" } else { "false" }
-                                >
-                                    {label}
-                                </a>
-                            }.into_any()
-                        }).collect::<Vec<_>>()}
-                    </div>
-                    <form class="field" method="get" action="/competitions">
-                        <input type="hidden" name="tab" value=tab.clone() />
-                        <div class="topbar-tools">
-                            <div class="control comp-search">
-                                <input id="compSearch" name="q" type="search" placeholder="Search competitions..." aria-label="Search competitions" value=q.clone() />
-                            </div>
-                            <select id="compSort" class="select" name="sort" aria-label="Sort competitions">
-                                <option value="default" selected=sort == "default">"Sort: Recent"</option>
-                                <option value="points" selected=sort == "points">"Points available"</option>
-                                <option value="participants" selected=sort == "participants">"Participants"</option>
-                            </select>
-                        </div>
-                    </form>
-                    
-                    <Suspense fallback=|| view! {
+                    <Suspense fallback=move || view! {
+                        {comp_tabs(&tab_fb, &q_fb, None)}
                         <p class="empty-state" id="compLoading" role="status">"Loading competitions..."</p>
                         <h2 class="sr-only">"Competitions"</h2>
                         <div class="comp-grid" id="compGrid"></div>
@@ -13057,9 +20215,9 @@ fn CompetitionsPage() -> impl IntoView {
                             data.get().map(|data_opt| {
                                 let tab = tab_for_view.clone();
                                 let q = q_for_view.clone();
-                                let sort = sort_for_view.clone();
                                 match data_opt {
                                     None => view! {
+                                        {comp_tabs(&tab, &q, None)}
                                         <p class="empty-state" id="compLoading" role="status">"Competitions could not be loaded."</p>
                                         <h2 class="sr-only">"Competitions"</h2>
                                         <div class="comp-grid" id="compGrid"></div>
@@ -13080,24 +20238,41 @@ fn CompetitionsPage() -> impl IntoView {
                                         #[cfg(feature = "ssr")]
                                         let now = epoch_of(&chrono::Local::now().to_rfc3339());
                                         #[cfg(not(feature = "ssr"))]
-                                        let now = 0;
+                                        let now = (js_sys::Date::now() / 1000.0) as i64;
                                         let query_lower = q.trim().to_lowercase();
-                                        let mut visible: Vec<&CompetitionRow> = d
+                                        let visible: Vec<&CompetitionRow> = d
                                             .competitions
                                             .iter()
                                             .filter(|c| {
                                                 let status_match = tab == "all"
                                                     || (tab == "past" && c.status == "completed")
+                                                    || (tab == "history"
+                                                        && competition_attempt(&d.attempts, &c.id).is_some())
                                                     || c.status == tab;
                                                 let text = format!("{} {}", c.title, c.description.clone().unwrap_or_default()).to_lowercase();
                                                 status_match && (query_lower.is_empty() || text.contains(&query_lower))
                                             })
                                             .collect();
-                                        match sort.as_str() {
-                                            "points" => visible.sort_by(|a, b| b.points_available.cmp(&a.points_available)),
-                                            "participants" => visible.sort_by(|a, b| b.registered_count.cmp(&a.registered_count)),
-                                            _ => visible.sort_by_key(|c| epoch_of(&c.start_at)),
-                                        }
+                                        let q_matches: Vec<&CompetitionRow> = d
+                                            .competitions
+                                            .iter()
+                                            .filter(|c| {
+                                                let text = format!("{} {}", c.title, c.description.clone().unwrap_or_default()).to_lowercase();
+                                                query_lower.is_empty() || text.contains(&query_lower)
+                                            })
+                                            .collect();
+                                        let counts = (
+                                            q_matches.len(),
+                                            q_matches.iter().filter(|c| c.status == "live").count(),
+                                            q_matches.iter().filter(|c| c.status == "upcoming").count(),
+                                            q_matches.iter().filter(|c| c.status == "completed").count(),
+                                            q_matches
+                                                .iter()
+                                                .filter(|c| competition_attempt(&d.attempts, &c.id).is_some())
+                                                .count(),
+                                        );
+                                        let featured: Option<&CompetitionRow> =
+                                            featured_competition(&visible);
                                         let board: Vec<&LeaderboardRow> = d
                                             .leaderboard
                                             .iter()
@@ -13105,23 +20280,106 @@ fn CompetitionsPage() -> impl IntoView {
                                             .collect();
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
+                                            {comp_tabs(&tab, &q, Some(counts))}
+                                            {if q.is_empty() {
+                                                view! { <span></span> }.into_any()
+                                            } else {
+                                                view! {
+                                                    <div class="comp-search-row">
+                                                        <span class="caption">{format!("Showing results for \"{}\"", q.clone())}</span>
+                                                        <a class="comp-clear-search" href=format!("/competitions?tab={}", tab.clone())>"Clear search ×"</a>
+                                                    </div>
+                                                }.into_any()
+                                            }}
+                                            {{
+                                                let rank_text = match own.map(|r| r.rank).or_else(|| d.own_rank.filter(|v| *v > 0.0).map(|v| v as i64)) {
+                                                    Some(rank) => format!("#{}", rank),
+                                                    None => "Unranked".to_string(),
+                                                };
+                                                let streak_text = match d.streak_days.filter(|v| *v > 0.0) {
+                                                    Some(days) => format!("{} days", days as i64),
+                                                    None => "0 days".to_string(),
+                                                };
+                                                let points_text = match own.map(|r| r.total_points).or_else(|| d.own_points) {
+                                                    Some(points) => format!("{} pts", indian_grouped(points.round() as i64)),
+                                                    None => "0 pts".to_string(),
+                                                };
+                                                view! {
+                                                    <div class="comp-stats">
+                                                        <div class="comp-stat">
+                                                            <span class="comp-stat-label">"Global rank"</span>
+                                                            <span class="comp-stat-value">{rank_text}</span>
+                                                        </div>
+                                                        <div class="comp-stat">
+                                                            <span class="comp-stat-label">"Active streak"</span>
+                                                            <span class="comp-stat-value">{streak_text}</span>
+                                                        </div>
+                                                        <div class="comp-stat">
+                                                            <span class="comp-stat-label">"Total points"</span>
+                                                            <span class="comp-stat-value">{points_text}</span>
+                                                        </div>
+                                                    </div>
+                                                }.into_any()
+                                            }}
                                             <h2 class="sr-only">"Competitions"</h2>
+                                            {match featured {
+                                                Some(comp) => competition_featured_card(comp, d.attempts.iter().find(|a| a.competition_id == comp.id), now),
+                                                None => view! { <span></span> }.into_any(),
+                                            }}
                                             <div class="comp-grid" id="compGrid">
-                                                {visible.iter().map(|comp| {
-                                                    let attempt = d.attempts.iter().find(|a| a.competition_id == comp.id);
-                                                    competition_card(comp, attempt, now).into_any()
-                                                }).collect::<Vec<_>>()}
+                                                {visible.iter()
+                                                    .filter(|c| featured.map(|f| f.id != c.id).unwrap_or(true))
+                                                    .map(|comp| {
+                                                        let earned_here = if tab == "history" {
+                                                            achievements_earned_by(&d.attempts, &d.ranks, &comp.id)
+                                                        } else {
+                                                            Vec::new()
+                                                        };
+                                                        competition_card(comp, d.attempts.iter().find(|a| a.competition_id == comp.id), now, &earned_here)
+                                                    })
+                                                    .collect::<Vec<_>>()}
                                             </div>
                                             {if visible.is_empty() {
-                                                view! {
-                                                    <p class="empty-state" id="compEmpty">
-                                                        {if d.competitions.is_empty() {
-                                                            "No competitions are scheduled yet. Check back soon."
-                                                        } else {
-                                                            "No competitions match your filters."
-                                                        }}
-                                                    </p>
-                                                }.into_any()
+                                                if d.competitions.is_empty() {
+                                                    view! { <p class="empty-state" id="compEmpty">"No competitions are scheduled yet. Check back soon."</p> }.into_any()
+                                                } else if !q.is_empty() {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            {format!("No competitions match \"{}\". ", q.clone())}
+                                                            <a class="comp-empty-link" href=format!("/competitions?tab={}", tab.clone())>"Clear search"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else if tab == "history" {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            "You have not attempted any competitions yet. "
+                                                            <a class="comp-empty-link" href="/competitions?tab=all">"Browse competitions"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else if tab == "live" {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            "No live competitions right now. "
+                                                            <a class="comp-empty-link" href="/competitions?tab=upcoming">"Browse upcoming competitions"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else if tab == "upcoming" {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            "No upcoming competitions are scheduled. "
+                                                            <a class="comp-empty-link" href="/competitions?tab=past">"View past competitions"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else if tab == "past" {
+                                                    view! {
+                                                        <p class="empty-state" id="compEmpty">
+                                                            "No past competitions yet. "
+                                                            <a class="comp-empty-link" href="/competitions?tab=all">"View all competitions"</a>
+                                                        </p>
+                                                    }.into_any()
+                                                } else {
+                                                    view! { <p class="empty-state" id="compEmpty">"No competitions match your filters."</p> }.into_any()
+                                                }
                                             } else {
                                                 view! { <p class="empty-state" id="compEmpty" hidden=true>"No competitions match your filters."</p> }.into_any()
                                             }}
@@ -13131,14 +20389,22 @@ fn CompetitionsPage() -> impl IntoView {
                                                     <span class="caption" id="leaderboardStatus">"Current competition standings"</span>
                                                 </div>
                                                 <table class="board-table">
-                                                    <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th></tr></thead>
+                                                    <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th><th scope="col">"Competitions"</th></tr></thead>
                                                     <tbody id="leaderboardBody">
                                                         {board.iter().map(|row| {
                                                             view! {
                                                                 <tr class=if row.is_you { Some("me") } else { None }>
-                                                                    <td>{row.rank.to_string()}</td>
-                                                                    <td>{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</td>
-                                                                    <td>{indian_grouped(row.total_points.round() as i64)}</td>
+                                                                    <td><span class=match row.rank { 1 => "board-rank board-rank-1", 2 => "board-rank board-rank-2", 3 => "board-rank board-rank-3", _ => "board-rank" }>{row.rank.to_string()}</span></td>
+                                                                    <td>
+                                                                        <span class="board-student">
+                                                                            {avatar_view(&row.avatar_choice(), row.full_name.as_deref().unwrap_or("Student"), "avatar avatar-sm", None)}
+                                                                            <span class="lb-name">{row.full_name.clone().unwrap_or_else(|| "Student".to_string())}</span>
+                                                                        </span>
+                                                                        {if row.is_you { view! { <span class="board-you">"You"</span> }.into_any() } else { view! { <span></span> }.into_any() }}
+                                                                        <span class="board-points-sub">{format!("{} pts • {} {}", indian_grouped(row.total_points.round() as i64), row.competitions_participated, if row.competitions_participated == 1 { "competition" } else { "competitions" })}</span>
+                                                                    </td>
+                                                                    <td class="board-col-points">{format!("{} pts", indian_grouped(row.total_points.round() as i64))}</td>
+                                                                    <td class="board-col-participated">{row.competitions_participated.to_string()}</td>
                                                                 </tr>
                                                             }.into_any()
                                                         }).collect::<Vec<_>>()}
@@ -13161,64 +20427,335 @@ fn CompetitionsPage() -> impl IntoView {
             </div>
         </div>
         <p class=format!("toast{}", if notice_for_view.is_empty() { "" } else { " show" }) data-glass="panel" id="toast" role="status" aria-live="polite">{notice_for_view.clone()}</p>
-        
-        
     }
 }
 
-fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64) -> AnyView {
-    let (status_class, status_label) = match comp.status.as_str() {
-        "live" => ("status status-live", "Live now"),
+fn comp_status_pill(status: &str) -> AnyView {
+    let (class, label) = match status {
+        "live" => ("status status-live", "Live"),
         "completed" => ("badge comp-done", "Completed"),
+        "cancelled" => ("badge comp-done", "Cancelled"),
         _ => ("status status-done", "Upcoming"),
     };
-    let time_text = match comp.status.as_str() {
-        "upcoming" => format!("Starts {}", fmt_datetime_med(&comp.start_at)),
-        "live" => format!("Ends {}", fmt_datetime_med(comp.end_at.as_deref().unwrap_or(""))),
-        _ => format!("Ended {}", fmt_datetime_med(comp.end_at.as_deref().unwrap_or(""))),
+    view! { <span class=class>{label}</span> }.into_any()
+}
+
+fn comp_prize_text(comp: &CompetitionRow) -> String {
+    if comp.prize_inr > 0 {
+        format!("PRIZE ₹{}", indian_grouped(comp.prize_inr))
+    } else {
+        format!("{} PTS", indian_grouped(comp.points_available))
+    }
+}
+
+fn comp_epoch(value: &str) -> i64 {
+    #[cfg(feature = "ssr")]
+    {
+        return epoch_of(value);
+    }
+    #[allow(unreachable_code)]
+    {
+        #[cfg(not(feature = "ssr"))]
+        {
+            let ms = js_sys::Date::parse(value);
+            if ms.is_nan() {
+                return i64::MIN;
+            }
+            return (ms / 1000.0) as i64;
+        }
+        i64::MIN
+    }
+}
+
+fn comp_duration_text(comp: &CompetitionRow) -> Option<String> {
+    let start = comp_epoch(&comp.start_at);
+    let end = comp_epoch(comp.end_at.as_deref().unwrap_or(""));
+    if start == i64::MIN || end == i64::MIN || end <= start {
+        return None;
+    }
+    let mins = (end - start) / 60;
+    if mins >= 60 && mins % 60 == 0 {
+        Some(format!("{}h", mins / 60))
+    } else {
+        Some(format!("{} mins", mins))
+    }
+}
+
+fn comp_date_text(value: &str) -> String {
+    // Deterministic on server and client: slice-based, no chrono/JS.
+    // competitions-countdown.js re-renders .comp-local-time spans in the
+    // viewer's local time after window load (post-hydration).
+    if value.len() < 16 || !value.is_ascii() {
+        return "Date not available".to_string();
+    }
+    let month = match &value[5..7] {
+        "01" => "Jan", "02" => "Feb", "03" => "Mar", "04" => "Apr",
+        "05" => "May", "06" => "Jun", "07" => "Jul", "08" => "Aug",
+        "09" => "Sep", "10" => "Oct", "11" => "Nov", "12" => "Dec",
+        _ => "?",
     };
+    let day: u32 = value[8..10].parse().unwrap_or(0);
+    format!("{} {} {}, {}:{}", day, month, &value[0..4], &value[11..13], &value[14..16])
+}
+
+fn comp_countdown_text(end_at: &str, _now: i64) -> String {
+    comp_date_text(end_at)
+}
+
+fn comp_starts_view(comp: &CompetitionRow, now: i64) -> AnyView {
+    let start = comp_epoch(&comp.start_at);
+    let prefix = if start != i64::MIN && now > 0 && start > now {
+        let days = (start - now + 86399) / 86400;
+        if days >= 1 {
+            format!("Starts in {} day{} • ", days, if days == 1 { "" } else { "s" })
+        } else {
+            "Starts ".to_string()
+        }
+    } else {
+        "Starts ".to_string()
+    };
+    view! { <span>{prefix}<span class="comp-local-time" data-local-time=comp.start_at.clone()>{comp_date_text(&comp.start_at)}</span></span> }.into_any()
+}
+
+fn comp_ended_view(comp: &CompetitionRow) -> AnyView {
+    let end = comp.end_at.clone().unwrap_or_default();
+    view! { <span>"Ended "<span class="comp-local-time" data-local-time=end.clone()>{comp_date_text(&end)}</span></span> }.into_any()
+}
+
+fn competition_action(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64, featured: bool) -> AnyView {
     let is_live = comp.status == "live"
-        && epoch_of(&comp.start_at) <= now
-        && comp.end_at.as_deref().map(|e| epoch_of(e) > now).unwrap_or(false);
+        && comp_epoch(&comp.start_at) <= now
+        && comp.end_at.as_deref().map(|e| comp_epoch(e) > now).unwrap_or(false);
     let registration_open = comp.status == "upcoming"
         && comp
             .registration_deadline
             .as_deref()
-            .map(|d| epoch_of(d) >= now)
+            .map(|d| comp_epoch(d) >= now)
             .unwrap_or(false)
-        && epoch_of(&comp.start_at) > now;
+        && comp_epoch(&comp.start_at) > now;
+    if attempt.is_some() {
+        view! { <a class="btn btn-outline btn-sm" href=format!("/competitions/{}/result", comp.id)>"View result"</a> }.into_any()
+    } else if is_live && comp.is_registered {
+        let label = if featured { "Enter Exam Room" } else { "Join Exam" };
+        view! { <a class="btn btn-primary btn-sm" href=format!("/competitions/{}/exam", comp.id)>{label}</a> }.into_any()
+    } else if comp.status == "upcoming" && comp.is_registered {
+        view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Registered"</button> }.into_any()
+    } else if registration_open {
+        let label = if comp.entry_fee_inr > 0 {
+            format!("Register • ₹{}", indian_grouped(comp.entry_fee_inr))
+        } else {
+            "Register".to_string()
+        };
+        view! {
+            <form method="post" action="/competitions/register" style="display:contents">
+                <input type="hidden" name="competition_id" value=comp.id.clone() />
+                <button class="btn btn-primary btn-sm" type="submit">{label}</button>
+            </form>
+        }.into_any()
+    } else {
+        view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Unavailable"</button> }.into_any()
+    }
+}
+
+fn competition_attempt<'a>(attempts: &'a [AttemptRow], competition_id: &str) -> Option<&'a AttemptRow> {
+    attempts.iter().find(|a| a.competition_id == competition_id)
+}
+
+/// Maps the existing competition_attempts rows onto the pure Phase 3A
+/// derivation input. No data is fetched or persisted here.
+fn attempt_snapshots(
+    attempts: &[AttemptRow],
+) -> Vec<competition_achievements::AttemptSnapshot> {
+    attempts
+        .iter()
+        .map(|attempt| {
+            competition_achievements::AttemptSnapshot::new(
+                attempt.competition_id.clone(),
+                attempt.correct_answers,
+                attempt.total_questions,
+                attempt.submitted_at.clone(),
+            )
+        })
+        .collect()
+}
+
+fn rank_snapshots(
+    ranks: &[CompetitionRankRow],
+) -> Vec<competition_achievements::RankSnapshot> {
+    ranks
+        .iter()
+        .map(|row| {
+            competition_achievements::RankSnapshot::new(
+                row.competition_id.clone(),
+                row.rank,
+                row.total_attempts,
+            )
+        })
+        .collect()
+}
+
+fn derive_competition_achievements(
+    attempts: &[AttemptRow],
+    ranks: &[CompetitionRankRow],
+) -> competition_achievements::DerivedAchievements {
+    competition_achievements::derive_achievements_with_ranks(
+        &attempt_snapshots(attempts),
+        &rank_snapshots(ranks),
+    )
+}
+
+/// Achievements genuinely earned by this competition's submission.
+fn achievements_earned_by(
+    attempts: &[AttemptRow],
+    ranks: &[CompetitionRankRow],
+    competition_id: &str,
+) -> Vec<competition_achievements::AchievementSummary> {
+    derive_competition_achievements(attempts, ranks).earned_by_competition(competition_id)
+}
+
+/// Truthful locked progress, e.g. "2 of 5 competitions". Perfect Score
+/// has no numeric progress and returns None; no percentage is invented.
+fn achievement_progress_text(
+    summary: &competition_achievements::AchievementSummary,
+) -> Option<String> {
+    let current = summary.progress_current?;
+    let target = summary.progress_target?;
+    Some(match summary.kind {
+        competition_achievements::AchievementKind::FirstSteps => {
+            format!("{} of {} attempt", current, target)
+        }
+        competition_achievements::AchievementKind::ConsistentCompetitor => {
+            format!("{} of {} competitions", current, target)
+        }
+        competition_achievements::AchievementKind::PerfectScore
+        | competition_achievements::AchievementKind::Champion
+        | competition_achievements::AchievementKind::TopPerformer => return None,
+    })
+}
+
+fn achievement_earned_text(summary: &competition_achievements::AchievementSummary) -> String {
+    // Phase 3B rank achievements carry no earned date in v1; the final
+    // rank is the truthful earned line.
+    if let Some(rank) = summary.rank {
+        return format!("Final rank #{}", rank);
+    }
+    match &summary.earned_at {
+        Some(submitted_at) => format!("Earned on {}", fmt_datetime_med(submitted_at)),
+        None => "Earned - date unavailable".to_string(),
+    }
+}
+
+/// Featured slot: a live competition wins; otherwise the next upcoming
+/// one (earliest start). Ended/cancelled competitions are never featured.
+fn featured_competition<'a>(visible: &[&'a CompetitionRow]) -> Option<&'a CompetitionRow> {
+    if let Some(live) = visible.iter().find(|c| c.status == "live").copied() {
+        return Some(live);
+    }
+    visible
+        .iter()
+        .filter(|c| c.status == "upcoming")
+        .copied()
+        .min_by_key(|c| comp_epoch(&c.start_at))
+}
+
+fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64) -> AnyView {
+    let end_at = comp.end_at.clone().unwrap_or_default();
+    let time_text = comp_countdown_text(&end_at, now);
+    view! {
+        <article class="comp-featured" data-competition-id=comp.id.clone() data-status=comp.status.clone() data-points=format!("{}", comp.points_available) data-participants=format!("{}", comp.registered_count) data-title=comp.title.clone()>
+            <div class="comp-featured-main">
+                <div class="comp-top">
+                    {comp_status_pill(&comp.status)}
+                    <span class="comp-prize">{comp_prize_text(comp)}</span>
+                </div>
+                <h3 class="comp-title comp-featured-title"><a class="comp-title-link" href=format!("/competitions/{}", comp.id)>{comp.title.clone()}</a></h3>
+                <p class="comp-meta">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
+                <p class="comp-time">
+                    {if comp.status == "live" {
+                        view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
+                    } else if comp.status == "upcoming" {
+                        comp_starts_view(comp, now)
+                    } else {
+                        comp_ended_view(comp)
+                    }}
+                    <span>{format!("• {} registered", indian_grouped(comp.registered_count))}</span>
+                </p>
+                <div class="comp-featured-actions">
+                    {competition_action(comp, attempt, now, true)}
+                </div>
+            </div>
+            {match &comp.image_url {
+                Some(url) if !url.is_empty() => view! { <a href=format!("/competitions/{}", comp.id)><img class="comp-featured-img" src=url.clone() alt=comp.title.clone() /></a> }.into_any(),
+                _ => view! { <span></span> }.into_any(),
+            }}
+        </article>
+    }.into_any()
+}
+
+fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i64, earned: &[competition_achievements::AchievementSummary]) -> AnyView {
+    let end_at = comp.end_at.clone().unwrap_or_default();
+    let time_text = comp_countdown_text(&end_at, now);
+    let meta_suffix = match comp_duration_text(comp) {
+        Some(duration) => format!("• {} • {} registered", duration, indian_grouped(comp.registered_count)),
+        None => format!("• {} registered", indian_grouped(comp.registered_count)),
+    };
+    let fee_text = if let Some(att) = attempt {
+        format!("Score: {} pts", indian_grouped(att.points_awarded.round() as i64))
+    } else if comp.entry_fee_inr > 0 {
+        format!("Fee: ₹{}", indian_grouped(comp.entry_fee_inr))
+    } else {
+        "Entry: Free".to_string()
+    };
     view! {
         <article class="comp-card" data-competition-id=comp.id.clone() data-status=comp.status.clone() data-points=format!("{}", comp.points_available) data-participants=format!("{}", comp.registered_count) data-title=comp.title.clone()>
-            <div class="comp-top">
-                <span class=status_class>{status_label}</span>
-                <span class="comp-prize">{format!("{} points", indian_grouped(comp.points_available))}</span>
-            </div>
-            <h3 class="comp-title">{comp.title.clone()}</h3>
-            <p class="comp-meta">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
-            <p class="comp-time">{time_text}</p>
-            {if comp.status == "upcoming" {
-                view! { <p class="comp-time">{format!("Registration closes {}", fmt_datetime_med(comp.registration_deadline.as_deref().unwrap_or("")))}</p> }.into_any()
-            } else {
-                view! { <span></span> }.into_any()
-            }}
-            <div class="comp-foot">
-                <span class="caption">{format!("{} registered", indian_grouped(comp.registered_count))}</span>
-                {if attempt.is_some() {
-                    view! { <a class="btn btn-outline btn-sm" href=format!("/competitions/{}/result", comp.id)>"View result"</a> }.into_any()
-                } else if is_live && comp.is_registered {
-                    view! { <a class="btn btn-primary btn-sm" href=format!("/competitions/{}/exam", comp.id)>"Start exam"</a> }.into_any()
-                } else if comp.status == "upcoming" && comp.is_registered {
-                    view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Registered"</button> }.into_any()
-                } else if registration_open {
-                    view! {
-                        <form method="post" action="/competitions/register" style="display:contents">
-                            <input type="hidden" name="competition_id" value=comp.id.clone() />
-                            <button class="btn btn-primary btn-sm" type="submit">"Register"</button>
-                        </form>
-                    }.into_any()
-                } else {
-                    view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Unavailable"</button> }.into_any()
+            <div class="comp-card-body">
+                {match &comp.image_url {
+                    Some(url) if !url.is_empty() => view! { <a href=format!("/competitions/{}", comp.id)><img class="comp-thumb" src=url.clone() alt=comp.title.clone() /></a> }.into_any(),
+                    _ => view! { <span></span> }.into_any(),
                 }}
+                <div class="comp-card-main">
+                    <div class="comp-top">
+                        {comp_status_pill(&comp.status)}
+                        <span class="comp-prize">{comp_prize_text(comp)}</span>
+                    </div>
+                    <h3 class="comp-title"><a class="comp-title-link" href=format!("/competitions/{}", comp.id)>{comp.title.clone()}</a></h3>
+                    <p class="comp-meta comp-desc">{comp.description.clone().unwrap_or_else(|| "Competition details will be announced soon.".to_string())}</p>
+                    <p class="comp-time">
+                        {if comp.status == "live" {
+                            view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
+                        } else if comp.status == "upcoming" {
+                            comp_starts_view(comp, now)
+                        } else {
+                            comp_ended_view(comp)
+                        }}
+                        <span>{meta_suffix.clone()}</span>
+                        {if comp.status == "upcoming" {
+                            view! { <span>"• Registration closes "<span class="comp-local-time" data-local-time=comp.registration_deadline.clone().unwrap_or_default()>{comp_date_text(comp.registration_deadline.as_deref().unwrap_or(""))}</span></span> }.into_any()
+                        } else {
+                            view! { <span></span> }.into_any()
+                        }}
+                    </p>
+                    {if earned.is_empty() {
+                        view! { <span></span> }.into_any()
+                    } else {
+                        view! {
+                            <div class="comp-achievement-chips" aria-label="Achievements earned in this competition">
+                                {earned.iter().map(|summary| {
+                                    view! {
+                                        <span class="comp-achievement-chip" aria-label=format!("{} achievement earned", summary.kind.title())>
+                                            <span class="comp-achievement-chip-mark" aria-hidden="true">{"✓"}</span>
+                                            <span>{summary.kind.title()}</span>
+                                        </span>
+                                    }.into_any()
+                                }).collect::<Vec<_>>()}
+                            </div>
+                        }.into_any()
+                    }}
+                </div>
+            </div>
+            <div class="comp-foot">
+                <span class="caption">{fee_text}</span>
+                {competition_action(comp, attempt, now, false)}
             </div>
         </article>
     }.into_any()
@@ -13386,6 +20923,156 @@ fn ResultPage() -> impl IntoView {
 }
 
 #[component]
+fn CompetitionDetailPage() -> impl IntoView {
+    let params = leptos_router::hooks::use_params_map();
+    let competition_id = params.with(|p| p.get("id").unwrap_or_default());
+    let competition_id_for_res = competition_id.clone();
+    let data = Resource::new(
+        move || competition_id_for_res.clone(),
+        move |cid| async move {
+            let Some(user) = ssr_session_user() else {
+                return None;
+            };
+            let comps = load_competitions_data(&user).await;
+            let comp = comps.competitions.iter().find(|c| c.id == cid).cloned();
+            let attempt = competition_attempt(&comps.attempts, &cid).cloned();
+            let achievements = derive_competition_achievements(&comps.attempts, &comps.ranks);
+            comp.map(|c| (c, attempt, achievements))
+        },
+    );
+    view! {
+        <Title text="Competition details - EduNexa" />
+        <Stylesheet href="/assets/raycast/tokens.css" />
+        <Stylesheet href="/assets/raycast/base.css" />
+        <Stylesheet href="/assets/raycast/app-shell.css" />
+        <Stylesheet href="/assets/raycast/app-ui.css" />
+        <Stylesheet href="/assets/raycast/glass.css" />
+        <Stylesheet href="/assets/edunexa-glass-island.css" />
+        <Stylesheet href="/assets/raycast/page-competitions.css" />
+        <script src="/assets/competitions-countdown.js" defer=true></script>
+        <div class="dash-layout">
+            <Sidebar active="competitions" />
+            <div class="main">
+                <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/competitions" search_value=String::new() />
+                <main class="content">
+                    <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
+                    <Suspense fallback=|| view! { <p class="body-sm">"Loading competition…"</p> }>
+                        {move || {
+                            data.get().map(|found| {
+                                match found {
+                                    Some((comp, attempt, achievements)) => {
+                                        #[cfg(feature = "ssr")]
+                                        let now = epoch_of(&chrono::Local::now().to_rfc3339());
+                                        #[cfg(not(feature = "ssr"))]
+                                        let now = (js_sys::Date::now() / 1000.0) as i64;
+                                        let status_label = match comp.status.as_str() {
+                                            "live" => "Live",
+                                            "completed" => "Completed",
+                                            "cancelled" => "Cancelled",
+                                            _ => "Upcoming",
+                                        };
+                                        let end_at = comp.end_at.clone().unwrap_or_default();
+                                        let time_text = comp_countdown_text(&end_at, now);
+                                        let earned_here = achievements.earned_by_competition(&comp.id);
+                                        view! {
+                                            <article class="comp-detail">
+                                                <div class="comp-top">
+                                                    {comp_status_pill(&comp.status)}
+                                                    <span class="comp-prize">{comp_prize_text(&comp)}</span>
+                                                </div>
+                                                <h2 class="comp-detail-title">{comp.title.clone()}</h2>
+                                                <p class="comp-detail-desc">{comp.description.clone().unwrap_or_default()}</p>
+                                                {match &comp.image_url {
+                                                    Some(url) if !url.is_empty() => view! { <img class="comp-detail-img" src=url.clone() alt=comp.title.clone() /> }.into_any(),
+                                                    _ => view! { <span></span> }.into_any(),
+                                                }}
+                                                <p class="comp-time">
+                                                    {if comp.status == "live" {
+                                                        view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
+                                                    } else if comp.status == "upcoming" {
+                                                        comp_starts_view(&comp, now)
+                                                    } else {
+                                                        comp_ended_view(&comp)
+                                                    }}
+                                                    <span>{format!("• {} registered", indian_grouped(comp.registered_count))}</span>
+                                                </p>
+                                                <div class="comp-stats">
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Status"</span><span class="comp-stat-value">{status_label}</span></div>
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Starts"</span><span class="comp-stat-value"><span class="comp-local-time" data-local-time=comp.start_at.clone()>{comp_date_text(&comp.start_at)}</span></span></div>
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Ends"</span><span class="comp-stat-value"><span class="comp-local-time" data-local-time=comp.end_at.clone().unwrap_or_default()>{comp_date_text(comp.end_at.as_deref().unwrap_or(""))}</span></span></div>
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Registration deadline"</span><span class="comp-stat-value"><span class="comp-local-time" data-local-time=comp.registration_deadline.clone().unwrap_or_default()>{comp_date_text(comp.registration_deadline.as_deref().unwrap_or(""))}</span></span></div>
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Prize"</span><span class="comp-stat-value">{if comp.prize_inr > 0 { format!("₹{}", indian_grouped(comp.prize_inr)) } else { "—".to_string() }}</span></div>
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Entry fee"</span><span class="comp-stat-value">{if comp.entry_fee_inr > 0 { format!("₹{}", indian_grouped(comp.entry_fee_inr)) } else { "Free".to_string() }}</span></div>
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Registered students"</span><span class="comp-stat-value">{indian_grouped(comp.registered_count)}</span></div>
+                                                    <div class="comp-stat"><span class="comp-stat-label">"Points available"</span><span class="comp-stat-value">{indian_grouped(comp.points_available)}</span></div>
+                                                </div>
+                                                <section class="panel comp-detail-panel">
+                                                    <div class="panel-head"><h2>"Your participation"</h2></div>
+                                                    <p class="body-sm">{if comp.is_registered { "Registration: Registered" } else { "Registration: Not registered" }}</p>
+                                                    {match &attempt {
+                                                        Some(a) => view! {
+                                                            <div>
+                                                                <p class="body-sm">{format!("Score: {}", indian_grouped(a.score.unwrap_or(0.0).round() as i64))}</p>
+                                                                <p class="body-sm">{format!("Correct answers: {} of {}", a.correct_answers, a.total_questions)}</p>
+                                                                <p class="body-sm">{format!("Points earned: {}", indian_grouped(a.points_awarded.round() as i64))}</p>
+                                                                <p class="caption">{format!("Submitted {}", fmt_datetime_med(&a.submitted_at))}</p>
+                                                            </div>
+                                                        }.into_any(),
+                                                        None => view! { <p class="body-sm">"Not attempted yet."</p> }.into_any(),
+                                                    }}
+                                                    {if earned_here.is_empty() {
+                                                        view! { <span></span> }.into_any()
+                                                    } else {
+                                                        view! {
+                                                            <div class="comp-detail-achievements">
+                                                                <p class="comp-detail-achievements-title">"Achievements earned in this competition"</p>
+                                                                <ul class="comp-detail-achievement-list" aria-label="Achievements earned in this competition">
+                                                                    {earned_here.iter().map(|summary| {
+                                                                        view! {
+                                                                            <li class="comp-detail-achievement">
+                                                                                <span class="comp-achievement-chip" aria-label=format!("{} achievement earned", summary.kind.title())>
+                                                                                    <span class="comp-achievement-chip-mark" aria-hidden="true">{"✓"}</span>
+                                                                                    <span>{summary.kind.title()}</span>
+                                                                                </span>
+                                                                                <span class="comp-detail-achievement-date">{achievement_earned_text(summary)}</span>
+                                                                            </li>
+                                                                        }.into_any()
+                                                                    }).collect::<Vec<_>>()}
+                                                                </ul>
+                                                            </div>
+                                                        }.into_any()
+                                                    }}
+                                                    <div class="comp-featured-actions">{competition_action(&comp, attempt.as_ref(), now, true)}</div>
+                                                </section>
+                                                <section class="panel comp-detail-panel">
+                                                    <div class="panel-head"><h2>"How it works"</h2></div>
+                                                    <ol class="comp-detail-steps">
+                                                        <li>"Register before the registration deadline."</li>
+                                                        <li>"Enter the exam room when the competition is live."</li>
+                                                        <li>"Submit your answers, then view your result and points."</li>
+                                                    </ol>
+                                                </section>
+                                            </article>
+                                        }.into_any()
+                                    }
+                                    None => view! {
+                                        <p class="empty-state" style="margin-top: var(--space-16);">
+                                            "Competition not found. "
+                                            <a class="comp-empty-link" href="/competitions">"View all competitions"</a>
+                                        </p>
+                                    }.into_any(),
+                                }
+                            })
+                        }}
+                    </Suspense>
+                </main>
+            </div>
+        </div>
+        <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
+    }
+}
+
+#[component]
 fn ProfilePage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
     let err_name = query.with(|p| p.get("err_name").as_deref() == Some("1"));
@@ -13394,20 +21081,34 @@ fn ProfilePage() -> impl IntoView {
     let err_degree = query.with(|p| p.get("err_degree").as_deref() == Some("1"));
     let err_auth = query.with(|p| p.get("err_auth").filter(|s| !s.is_empty()));
     let saved_flag = query.with(|p| p.get("saved").as_deref() == Some("1"));
+    let avatar_saved = query.with(|p| p.get("avatar_saved").as_deref() == Some("1"));
+    let err_avatar = query.with(|p| p.get("err_avatar").as_deref() == Some("1"));
     let v_name = query.with(|p| p.get("name").unwrap_or_default());
     let v_mobile = query.with(|p| p.get("mobile").unwrap_or_default());
     let v_college = query.with(|p| p.get("college").unwrap_or_default());
     let v_degree = query.with(|p| p.get("degree").unwrap_or_default());
-    let toast_text = err_auth
-        .clone()
-        .unwrap_or_else(|| if saved_flag { "Profile updated.".to_string() } else { String::new() });
-    let toast_show = err_auth.is_some() || saved_flag;
+    let toast_text = err_auth.clone().unwrap_or_else(|| {
+        if err_avatar {
+            "Could not update your profile picture.".to_string()
+        } else if avatar_saved {
+            "Profile picture updated.".to_string()
+        } else if saved_flag {
+            "Profile updated.".to_string()
+        } else {
+            String::new()
+        }
+    });
+    let toast_show = err_auth.is_some() || saved_flag || err_avatar || avatar_saved;
     let profile_res = Resource::new(
         || (),
         move |()| async move {
             match ssr_session_user() {
-                Some(user) => load_profile_full(&user).await,
-                None => None,
+                Some(user) => {
+                    let profile = load_profile_full(&user).await;
+                    let competitions = load_competitions_data(&user).await;
+                    (profile, competitions.attempts, competitions.ranks)
+                }
+                None => (None, Vec::new(), Vec::new()),
             }
         },
     );
@@ -13482,6 +21183,14 @@ fn ProfilePage() -> impl IntoView {
                                 {"–"}
                             </strong>
                         </div>
+                    </section>
+                    <section class="settings-card profile-achievements" aria-label="Achievements">
+                        <h2 class="heading-sm" id="profileAchievementsTitle">
+                            {"Achievements"}
+                        </h2>
+                        <p class="caption" role="status">
+                            {"Loading achievements…"}
+                        </p>
                     </section>
                     <div class="profile-grid">
                         <section class="settings-card">
@@ -13562,7 +21271,7 @@ fn ProfilePage() -> impl IntoView {
                     </div>
                  }>
                     {move || {
-                        profile_res.get().map(|prof_opt| {
+                        profile_res.get().map(|(prof_opt, attempts, ranks)| {
                             let profile = prof_opt.unwrap_or_default();
                             let user = ssr_session_user();
                             let display = user
@@ -13595,13 +21304,30 @@ fn ProfilePage() -> impl IntoView {
                             let points_val = profile.points.or(profile.total_points);
                             let rank_val = profile.rank;
                             let streak_val = profile.streak.or(profile.streak_days);
-                            let form_name = if err_name { v_name.clone() } else { profile.full_name.clone().unwrap_or_default() };
-                            let form_mobile = if err_mobile { v_mobile.clone() } else { profile.mobile.clone().unwrap_or_default() };
-                            let form_college = if err_college { v_college.clone() } else { profile.college.clone().unwrap_or_default() };
-                            let form_degree = if err_degree { v_degree.clone() } else { profile.degree.clone().unwrap_or_default() };
+                            let achievements = derive_competition_achievements(&attempts, &ranks);
+                            // Error redirects preserve every submitted value; echo
+                            // all of them, or untouched fields revert to DB values.
+                            let has_form_err = err_name || err_mobile || err_college || err_degree || err_auth.is_some();
+                            let form_name = if has_form_err { v_name.clone() } else { profile.full_name.clone().unwrap_or_default() };
+                            let form_mobile = if has_form_err { v_mobile.clone() } else { profile.mobile.clone().unwrap_or_default() };
+                            let form_college = if has_form_err { v_college.clone() } else { profile.college.clone().unwrap_or_default() };
+                            let form_degree = if has_form_err { v_degree.clone() } else { profile.degree.clone().unwrap_or_default() };
+                            let profile_avatar = AvatarChoice {
+                                avatar_id: profile.avatar_id.clone(),
+                                avatar_image_path: profile.avatar_image_path.clone(),
+                            };
                             view! {
                                 <section class="profile-head card-lite">
-                                    <span class="avatar avatar-xl" id="profileAvatar" aria-hidden="true">{initials_of(&name)}</span>
+                                    <button
+                                        type="button"
+                                        class="avatar-btn"
+                                        id="profileAvatarBtn"
+                                        aria-label="Change profile picture"
+                                        aria-haspopup="dialog"
+                                        on:click=move |_| open_avatar_picker()
+                                    >
+                                        {avatar_view(&profile_avatar, &name, "avatar avatar-xl", Some("profileAvatar"))}
+                                    </button>
                                     <div class="profile-id">
                                         <h2 class="heading-sm" id="profileName">{name.clone()}</h2>
                                         <p class="caption" id="profileEmail">{email.clone()}</p>
@@ -13615,6 +21341,43 @@ fn ProfilePage() -> impl IntoView {
                                     <div class="stat-mini" data-stat="points" hidden=points_val.is_none()><span class="stat-label">"Points"</span><strong class="stat-value" data-stat-value>{points_val.map(|n| indian_grouped(n.round() as i64)).unwrap_or_else(|| "–".to_string())}</strong></div>
                                     <div class="stat-mini" data-stat="rank" hidden=rank_val.is_none()><span class="stat-label">"Rank"</span><strong class="stat-value" data-stat-value>{rank_val.map(|n| format!("#{}", n as i64)).unwrap_or_else(|| "–".to_string())}</strong></div>
                                     <div class="stat-mini" data-stat="streak" hidden=streak_val.is_none()><span class="stat-label">"Streak"</span><strong class="stat-value" data-stat-value>{streak_val.map(|n| format!("{} days", n as i64)).unwrap_or_else(|| "–".to_string())}</strong></div>
+                                </section>
+                                <section class="settings-card profile-achievements" aria-labelledby="profileAchievementsTitle">
+                                    <h2 class="heading-sm" id="profileAchievementsTitle">"Achievements"</h2>
+                                    <p class="caption">"Competition achievements derived from your submitted attempts."</p>
+                                    <ul class="achievement-grid" aria-label="Competition achievements">
+                                        {achievements.summaries.iter().map(|summary| {
+                                            let earned = summary.earned;
+                                            let state_text = if earned { "Earned" } else { "Locked" };
+                                            let meta_text = if earned {
+                                                achievement_earned_text(summary)
+                                            } else {
+                                                match achievement_progress_text(summary) {
+                                                    Some(text) => text,
+                                                    None => match summary.kind {
+                                                        competition_achievements::AchievementKind::Champion => {
+                                                            "No champion finish yet.".to_string()
+                                                        }
+                                                        competition_achievements::AchievementKind::TopPerformer => {
+                                                            "No top-three finish yet.".to_string()
+                                                        }
+                                                        _ => "No perfect-score attempt yet.".to_string(),
+                                                    },
+                                                }
+                                            };
+                                            view! {
+                                                <li class=format!("achievement-card {}", if earned { "achievement-earned" } else { "achievement-locked" })>
+                                                    <div class="achievement-card-top">
+                                                        <span class="achievement-mark" aria-hidden="true">{if earned { "✓" } else { "–" }}</span>
+                                                        <h3 class="achievement-name">{summary.kind.title()}</h3>
+                                                        <span class=format!("achievement-state {}", if earned { "achievement-state-earned" } else { "achievement-state-locked" }) aria-label=format!("Status: {}", state_text)>{state_text}</span>
+                                                    </div>
+                                                    <p class="achievement-desc">{summary.kind.description()}</p>
+                                                    <p class="achievement-meta">{meta_text}</p>
+                                                </li>
+                                            }.into_any()
+                                        }).collect::<Vec<_>>()}
+                                    </ul>
                                 </section>
                                 <div class="profile-grid">
                                     <section class="settings-card">
@@ -13655,6 +21418,51 @@ fn ProfilePage() -> impl IntoView {
                                         <p class="caption">"Certificates will appear here when they are available for your account."</p>
                                     </section>
                                 </div>
+                                <dialog id="avatarPickerDialog" class="avatar-picker" aria-labelledby="avatarPickerTitle">
+                                    <div class="dlg">
+                                        <h3 id="avatarPickerTitle">"Choose your profile picture"</h3>
+                                        <p class="caption">"Pick one of the six Studio avatars, or upload a photo from your device."</p>
+                                        <div class="avatar-picker-grid">
+                                            {crate::inkfolk_studio::AVATAR_PRESETS.iter().map(|preset| {
+                                                let svg = crate::inkfolk_studio::studio_svg_for_preset(preset.id).unwrap_or_default();
+                                                let current = profile_avatar.avatar_id.as_deref() == Some(preset.id);
+                                                view! {
+                                                    <form method="post" action="/profile/avatar">
+                                                        <input type="hidden" name="avatar_id" value=preset.id />
+                                                        <button
+                                                            type="submit"
+                                                            class=if current { "avatar-tile current" } else { "avatar-tile" }
+                                                            aria-pressed=if current { "true" } else { "false" }
+                                                            aria-label=format!("Use the {} avatar", preset.label)
+                                                        >
+                                                            <span class="avatar avatar-xl" inner_html=svg />
+                                                            <span class="avatar-tile-name">{preset.label}</span>
+                                                        </button>
+                                                    </form>
+                                                }
+                                            }).collect::<Vec<_>>()}
+                                        </div>
+                                        <form class="avatar-upload" method="post" action="/profile/avatar/upload" enctype="multipart/form-data">
+                                            <div class="avatar-upload-row">
+                                                <label class="btn btn-outline" for="avatarPhotoInput">"Upload from device"</label>
+                                                <input id="avatarPhotoInput" type="file" name="photo" accept="image/png,image/jpeg,image/webp,image/gif" required=true />
+                                                <button class="btn btn-primary" type="submit">"Upload photo"</button>
+                                            </div>
+                                            <p class="caption avatar-upload-status" id="avatarUploadStatus" role="status">"PNG, JPG, WEBP or GIF, up to 2 MB. Pick a file to preview it before saving."</p>
+                                            <div class="avatar-upload-preview" id="avatarUploadPreview" hidden>
+                                                <span class="avatar avatar-xl avatar-preview"><img id="avatarUploadPreviewImg" alt="Selected photo preview" /></span>
+                                                <div class="avatar-upload-preview-text">
+                                                    <strong id="avatarUploadPreviewName"></strong>
+                                                    <p class="caption">"Preview only — click Upload photo to save this picture."</p>
+                                                </div>
+                                            </div>
+                                        </form>
+                                        {profile_avatar.avatar_image_path.as_deref().map(|_| view! { <p class="caption">"Your uploaded photo is your current picture."</p> })}
+                                        <div class="actions">
+                                            <button class="btn btn-outline" type="button" data-close-dialog>"Close"</button>
+                                        </div>
+                                    </div>
+                                </dialog>
                             }
                         })
                     }}
@@ -14475,6 +22283,126 @@ enum AdminLoad {
 }
 
 #[component]
+fn AdminCompetitionsPage() -> impl IntoView {
+    let query = leptos_router::hooks::use_query_map();
+    let notice = query.with(|p| p.get("notice").unwrap_or_default());
+    let access = Resource::new(
+        || (),
+        move |()| async move {
+            match ssr_session_user() {
+                Some(user) => sb_is_admin(&user).await,
+                None => false,
+            }
+        },
+    );
+    let notice_for_view = notice.clone();
+    view! {
+        <Title text="Competition administration - EduNexa" />
+        <Stylesheet href="/assets/raycast/tokens.css" />
+        <Stylesheet href="/assets/raycast/base.css" />
+        <Stylesheet href="/assets/raycast/app-shell.css" />
+        <Stylesheet href="/assets/raycast/app-ui.css" />
+        <Stylesheet href="/assets/raycast/glass.css" />
+        <Stylesheet href="/assets/edunexa-glass-island.css" />
+        <Stylesheet href="/assets/raycast/page-admin.css" />
+        <div class="dash-layout">
+            <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
+                <div class="side-brand">
+                    <a href="/dashboard" aria-label="EduNexa dashboard">
+                        <img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22" />
+                        <img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18" />
+                    </a>
+                    <span class="badge student-badge">"Admin"</span>
+                </div>
+                <nav class="side-nav" aria-label="Dashboard sections">
+                    <a class="side-link" href="/dashboard">"Dashboard"</a>
+                    <a class="side-link" href="/courses">"Courses"</a>
+                    <a class="side-link" href="/competitions">"Competitions"</a>
+                    <a class="side-link" href="/admin/courses">"Course administration"</a>
+                    <a class="side-link active" href="/admin/competitions" aria-current="page">"Competition administration"</a>
+                </nav>
+                <div class="side-foot">
+                    <form method="post" action="/logout" style="display:contents">
+                        <button class="side-link" id="logoutBtn" type="submit" style="background:none;border:0;font:inherit;text-align:left;width:100%">"Log out"</button>
+                    </form>
+                </div>
+            </aside>
+            <div class="main">
+                <header class="topbar" data-glass>
+                    <div class="page-head">
+                        <h1 class="heading-md">"Launch a competition"</h1>
+                        <p class="body-sm page-sub">"Set the dates, points and optional prize in rupees, and upload the card image."</p>
+                    </div>
+                </header>
+                <main class="content">
+                    <Suspense fallback=|| view! {
+                        <p class="empty-state" role="status">"Verifying administrator access..."</p>
+                    }>
+                        {move || access.get().map(|is_admin| {
+                            if is_admin {
+                                view! {
+                                    <section class="panel admin-panel">
+                                        <form method="post" action="/admin/competitions/create" enctype="multipart/form-data">
+                                            <label class="admin-field">
+                                                <span class="caption">"Title"</span>
+                                                <span class="control"><input type="text" name="title" required=true placeholder="Weekly Tech & Logic Sprint" /></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Description"</span>
+                                                <span class="control"><textarea name="description" rows="3" placeholder="What students compete on and win."></textarea></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Starts at"</span>
+                                                <span class="control"><input type="datetime-local" name="start_at" required=true /></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Ends at"</span>
+                                                <span class="control"><input type="datetime-local" name="end_at" required=true /></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Registration closes"</span>
+                                                <span class="control"><input type="datetime-local" name="registration_deadline" required=true /></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Points available"</span>
+                                                <span class="control"><input type="number" name="points_available" min="0" step="1" inputmode="numeric" value="0" required=true /></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Prize (₹, optional)"</span>
+                                                <span class="control"><input type="number" name="prize_inr" min="0" step="1" inputmode="numeric" value="0" /></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Entry fee (₹, 0 means Free)"</span>
+                                                <span class="control"><input type="number" name="entry_fee_inr" min="0" step="1" inputmode="numeric" value="0" /></span>
+                                            </label>
+                                            <label class="admin-field">
+                                                <span class="caption">"Upload image"</span>
+                                                <span class="control"><input type="file" name="image" accept="image/png,image/jpeg,image/webp" /></span>
+                                            </label>
+                                            <div class="admin-editor-actions">
+                                                <button class="btn btn-primary btn-sm" type="submit">"Launch competition"</button>
+                                            </div>
+                                        </form>
+                                    </section>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <div class="admin-error" role="alert">
+                                        <p>"This signed-in account does not have administrator access."</p>
+                                        <a class="btn btn-outline btn-sm" href="/dashboard">"Return to dashboard"</a>
+                                    </div>
+                                }.into_any()
+                            }
+                        })}
+                    </Suspense>
+                </main>
+            </div>
+        </div>
+        <p class=format!("toast{}", if notice_for_view.is_empty() { "" } else { " show" }) data-glass="panel" id="toast" role="status" aria-live="polite">{notice_for_view.clone()}</p>
+    }
+}
+
+#[component]
 fn AdminCoursesPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
     let q = query.with(|p| p.get("q").unwrap_or_default());
@@ -14500,7 +22428,7 @@ fn AdminCoursesPage() -> impl IntoView {
                 return Vec::new();
             }
             match ssr_session_user() {
-                Some(user) => load_admin_content(&user, &cid).await,
+                Some(user) => load_admin_content(&user.token, &cid).await,
                 None => Vec::new(),
             }
         },
@@ -14531,6 +22459,7 @@ fn AdminCoursesPage() -> impl IntoView {
                     <a class="side-link" href="/courses">"Courses"</a>
                     <a class="side-link" href="/competitions">"Competitions"</a>
                     <a class="side-link active" href="/admin/courses" aria-current="page">"Course administration"</a>
+                    <a class="side-link" href="/admin/competitions">"Competition administration"</a>
                 </nav>
                 <div class="side-foot">
                     <form method="post" action="/logout" style="display:contents">
@@ -14883,3 +22812,645 @@ fn admin_lesson_editor(course_id: &str, lesson: &LessonData) -> AnyView {
     }.into_any()
 }
 
+#[cfg(test)]
+mod dashboard_tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_course_list_links() {
+        use leptos::tachys::view::RenderHtml;
+        let course = |slug: &str, title: &str| Course {
+            slug: Some(slug.into()), title: Some(title.into()), ..Default::default()
+        };
+        let first = course("first", "First course");
+        let second = course("second", "Second course");
+        let finished = course("finished", "Finished course");
+        let rows = [(&first, (1, 4)), (&second, (0, 3)), (&finished, (2, 2))];
+        let html = dash_course_list(&rows).to_html();
+        assert_eq!(html.matches("<a ").count(), 3);
+        for (row, (url, label)) in html.split("<li ").skip(1).zip([
+            ("/courses/first?resume=1", "Continue Learning: First course"),
+            ("/courses/second?resume=1", "Continue Learning: Second course"),
+            ("/courses/finished", "Review course: Finished course"),
+        ]) {
+            assert!(row.contains(&format!("href=\"{url}\"")));
+            assert!(row.contains(&format!("aria-label=\"{label}\"")));
+        }
+        assert!(!html.contains("btn-solid"));
+    }
+
+    #[test]
+    fn dashboard_targets() {
+        use leptos::tachys::view::RenderHtml;
+        assert_eq!(next_target(1, 20), Some(5));
+        assert_eq!(next_target(1, 2), Some(2));
+        assert_eq!(next_target(0, 0), None);
+        assert_eq!(next_target(2, 2), None);
+        let a = Course { slug: Some("alpha".into()), ..Default::default() };
+        let b = Course { slug: Some("beta".into()), ..Default::default() };
+        assert!(dash_resume(&[(&a, (1, 1))]).to_html().contains("1 of 1 lesson completed"));
+        let rows = [(&a, (2, 2)), (&b, (1, 2))];
+        assert!(dash_resume(&rows).to_html().contains("/courses/beta?resume=1"));
+        assert!(dash_resume(&rows[..1]).to_html().contains("Review course"));
+        assert!(dash_resume(&[]).to_html().contains("Browse courses"));
+        let mut board = [
+            LeaderboardRow { rank: 10, total_points: 12.5, ..Default::default() },
+            LeaderboardRow { rank: 12, total_points: 10., ..Default::default() },
+        ];
+        assert_eq!(own_standing(&board), None);
+        board[1].is_you = true;
+        assert_eq!(own_standing(&board), Some((12, None)));
+        board[1].rank = 11;
+        assert_eq!(own_standing(&board), Some((11, Some(2.5))));
+    }
+
+    #[test]
+    fn dashboard_calendar() {
+        use leptos::tachys::view::RenderHtml;
+        let mon = parse_ymd("2026-12-21").unwrap();
+        assert_eq!(calendar_start(mon) + 77, mon);
+        assert_eq!(calendar_start(mon - 1) + 83, mon - 1);
+        let missing = dash_history(None, mon, 1, false).to_html();
+        assert!(!missing.contains("Today’s goal"));
+        assert!(missing.contains("temporarily unavailable"));
+        assert!(missing.contains("data-earned=\"true\""));
+        assert!(missing.contains("data-earned=\"false\""));
+        assert!(missing.find("Achievements").unwrap() < missing.find("Learning activity").unwrap());
+        let mut days = std::collections::BTreeMap::new();
+        let open = dash_history(Some(&days), mon, 0, false).to_html();
+        assert!(open.contains("Complete one lesson"));
+        assert!(open.find("Today’s goal").unwrap() < open.find("Achievements").unwrap());
+        assert!(open.find("Achievements").unwrap() < open.find("Learning activity").unwrap());
+        let single = dash_history(Some(&RecordedDays::from([(mon, 1)])), mon, 1, true).to_html();
+        assert!(single.contains("1 active day ·"));
+        assert!(!single.contains("1 completed lessons"));
+        assert!(single.contains("aria-label=\"21 Dec 2026 · 1 lesson\""));
+        assert_eq!(open.matches("class=\"dash-cell\"").count(), 78);
+        days.extend([(mon - 14, 9), (mon - 13, 2), (mon - 7, 1), (mon - 1, 3)]);
+        assert_eq!(recorded_runs(&days, mon), (1, 2));
+        days.insert(mon, 1);
+        assert_eq!(week_total(&days, mon - 7), 3);
+        assert_eq!(week_total(&days, mon), 4);
+        assert!(dash_history(Some(&days), mon, 0, false).to_html().contains("Goal met"));
+    }
+
+    #[test]
+    fn dashboard_competition_views() {
+        use leptos::tachys::view::RenderHtml;
+        let today = parse_ymd("2026-12-20").unwrap();
+        let range = resolve_activity_range("7d", "", "", today);
+        let chart = |rows: &[AttemptRow]| dash_activity_chart(&summarize_activity(rows, &range), &range).to_html();
+        assert!(chart(&[]).contains("activityEmpty"));
+        let one = chart(&[attempt(1., "2026-12-20T10:00:00Z")]);
+        assert!(one.contains("Total 1 point from 1 submission."));
+        assert!(!one.contains("1 submissions"));
+        assert!(chart(&[attempt(4., "2026-12-20T10:00:00Z")]).contains("Daily competition points"));
+        assert!(dash_events(&[], true).to_html().contains("scheduleEmpty"));
+        let event = CompetitionRow { title: "December sprint".into(), ..Default::default() };
+        assert!(dash_events(&[&event], false).to_html().contains("December sprint"));
+    }
+
+    #[test]
+    fn dashboard_recorded_days() {
+        let dec20 = parse_ymd("2026-12-20").unwrap();
+        let dec21 = dec20 + 1;
+        let rows = [
+            ("A".into(), "2026-12-20T18:29:59Z".into()),
+            ("A".into(), "2026-12-20T18:30Z".into()),
+            ("B".into(), "2026-12-21T00:00:00+05:30".into()),
+        ];
+        let counts = recorded_days(&rows, dec21).unwrap();
+        assert_eq!(counts.get(&dec21), Some(&2));
+        assert_eq!(counts.get(&dec20), None);
+        assert_eq!(recorded_days(&rows, dec20), None);
+        assert_eq!(recorded_days(&[("A".into(), "bad".into())], dec21), None);
+        assert_eq!(recorded_days(&[], dec21), Some(Default::default()));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[tokio::test]
+    async fn dashboard_recorded_pages() {
+        let today = parse_ymd("2026-12-21").unwrap();
+        let page = vec![("A".to_string(), "2026-12-20T18:30Z".to_string())];
+        for (second, expected, valid) in [
+            (None, vec!["A"], false),
+            (Some(page.clone()), vec!["A"], false),
+            (Some(vec![]), vec!["A", "B"], false),
+            (Some(vec![]), vec!["B"], false),
+            (Some(vec![]), vec!["A"], true),
+        ] {
+            let mut pages = [Some(page.clone()), second].into_iter();
+            let result = recorded_pages(
+                |_| std::future::ready(pages.next().unwrap()),
+                today,
+                &expected.iter().map(|id| id.to_string()).collect(),
+            )
+            .await;
+            assert_eq!(result.is_some(), valid, "{expected:?}");
+            assert!(pages.next().is_none());
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[tokio::test]
+    async fn dashboard_recorded_pages_ignore_unrelated_saves() {
+        let today = parse_ymd("2026-12-21").unwrap();
+        let expected = ["A", "C"];
+        let mut pages = [
+            (None, vec![("A".into(), "2026-12-20T18:30:00.123456+00:00".into())]),
+            (Some("A"), vec![("B".into(), "2026-12-19T00:00:00Z".into())]),
+            (Some("B"), vec![("C".into(), "2026-12-21T00:00:00+05:30".into())]),
+            (Some("C"), vec![]),
+        ].into_iter();
+        let result = recorded_pages(
+            |cursor| {
+                let (after, page) = pages.next().unwrap();
+                assert_eq!(cursor.as_deref(), after);
+                std::future::ready(Some(page))
+            },
+            today,
+            &expected.into_iter().map(String::from).collect(),
+        )
+        .await;
+        assert_eq!(result, Some([(today, 2)].into_iter().collect()));
+        assert!(pages.next().is_none());
+    }
+
+    #[test]
+    fn dashboard_parse_ymd_roundtrips_real_dates() {
+        assert_eq!(parse_ymd("1970-01-01"), Some(0));
+        assert_eq!(ymd_from_day_number(0), (1970, 1, 1));
+        for value in ["2024-02-29", "2023-03-01", "2026-12-20", "1969-12-31"] {
+            let day = parse_ymd(value).unwrap();
+            let (year, month, dom) = ymd_from_day_number(day);
+            assert_eq!(format!("{year:04}-{month:02}-{dom:02}"), value);
+            assert_eq!(format_iso_day(day), value);
+        }
+        assert_eq!(format_iso_day(parse_ymd("2026-12-20").unwrap()), "2026-12-20");
+    }
+
+    #[test]
+    fn dashboard_parse_ymd_rejects_impossible_dates() {
+        for value in [
+            "2025-02-29",
+            "2026-02-30",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-1-1",
+            "",
+            "abcd-ef-gh",
+        ] {
+            assert_eq!(parse_ymd(value), None, "expected None for {value:?}");
+        }
+        assert!(parse_ymd(" 2024-02-29 ").is_some());
+    }
+
+    #[test]
+    fn dashboard_weekday_and_month_names() {
+        assert_eq!(weekday_name(parse_ymd("1970-01-01").unwrap()), "Thursday");
+        assert_eq!(weekday_name(parse_ymd("2026-12-20").unwrap()), "Sunday");
+        assert_eq!(month_name(12), "December");
+        assert_eq!(month_name(1), "January");
+    }
+
+    #[test]
+    fn dashboard_formats_day_and_ranges() {
+        let day = parse_ymd("2026-12-20").unwrap();
+        assert_eq!(format_day_month(day), "20 Dec");
+        assert_eq!(format_day_month_year(day), "20 Dec 2026");
+        assert_eq!(format_day_range(day, day), "20 Dec 2026");
+        assert_eq!(
+            format_day_range(parse_ymd("2026-12-14").unwrap(), day),
+            "14–20 Dec 2026"
+        );
+        assert_eq!(
+            format_day_range(parse_ymd("2026-11-28").unwrap(), parse_ymd("2026-12-03").unwrap()),
+            "28 Nov – 3 Dec 2026"
+        );
+        assert_eq!(
+            format_day_range(parse_ymd("2025-12-28").unwrap(), parse_ymd("2026-01-03").unwrap()),
+            "28 Dec 2025 – 3 Jan 2026"
+        );
+    }
+
+    #[test]
+    fn dashboard_ist_epoch_parses_offsets_and_rejects_garbage() {
+        assert_eq!(ist_epoch("1970-01-01T00:00:00+00:00"), Some(0));
+        assert_eq!(ist_epoch("1970-01-01T00:00:00Z"), Some(0));
+        let utc = ist_epoch("2026-12-20T00:00:00Z");
+        assert_eq!(ist_epoch("2026-12-20T05:30:00+05:30"), utc);
+        assert_eq!(ist_epoch("2026-12-20T05:30:00+0530"), utc);
+        assert_eq!(
+            ist_epoch("2026-12-20T10:00:00.123456+00:00"),
+            ist_epoch("2026-12-20T10:00:00+00:00")
+        );
+        assert_eq!(ist_epoch("2026-12-20T10:00"), ist_epoch("2026-12-20T10:00:00Z"));
+        assert_eq!(ist_epoch("2026-12-20 10:00:00Z"), ist_epoch("2026-12-20T10:00:00Z"));
+        for value in [
+            "nope",
+            "2026-12-20T25:00:00Z",
+            "2026-02-30T10:00:00Z",
+            "2026-12-20T10:60:00Z",
+        ] {
+            assert_eq!(ist_epoch(value), None, "expected None for {value:?}");
+        }
+    }
+
+    #[test]
+    fn dashboard_ist_day_and_time_text() {
+        assert_eq!(
+            ist_day_of("2026-12-20T18:29:59+00:00"),
+            parse_ymd("2026-12-20")
+        );
+        assert_eq!(
+            ist_day_of("2026-12-20T18:30:00+00:00"),
+            parse_ymd("2026-12-21")
+        );
+        assert_eq!(
+            ist_datetime_text("2026-12-20T10:00:00+00:00"),
+            "20 Dec 2026, 3:30 pm IST"
+        );
+        assert_eq!(
+            ist_datetime_text("2026-12-19T18:30:00+00:00"),
+            "20 Dec 2026, 12:00 am IST"
+        );
+        assert_eq!(
+            ist_datetime_text("2026-12-20T06:30:00+00:00"),
+            "20 Dec 2026, 12:00 pm IST"
+        );
+        assert_eq!(ist_datetime_text("invalid"), "Date not available");
+    }
+
+    #[test]
+    fn dashboard_ist_hour_and_greeting() {
+        assert_eq!(ist_hour_from_epoch(0), 5);
+        assert_eq!(ist_day_from_epoch(0), 0);
+        assert_eq!(ist_day_from_epoch(-19_801), -1);
+        assert_eq!(ist_day_from_epoch(-19_800), 0);
+        assert_eq!(ist_day_from_epoch(-106_200), -1);
+        assert_eq!(ist_day_from_epoch(-106_201), -2);
+        for hour in [0, 11] {
+            assert_eq!(greeting_for_hour(hour), "morning");
+        }
+        for hour in [12, 16] {
+            assert_eq!(greeting_for_hour(hour), "afternoon");
+        }
+        for hour in [17, 23] {
+            assert_eq!(greeting_for_hour(hour), "evening");
+        }
+    }
+
+    #[test]
+    fn dashboard_current_ist_day_is_sane() {
+        assert!(current_ist_day() > parse_ymd("2020-01-01").unwrap());
+    }
+
+    fn attempt(points: f64, submitted_at: &str) -> AttemptRow {
+        AttemptRow {
+            points_awarded: points,
+            submitted_at: submitted_at.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dashboard_resolve_activity_range_presets_and_fallback() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let default = resolve_activity_range("", "", "", today);
+        assert_eq!(default.start, parse_ymd("2026-12-14").unwrap());
+        assert_eq!(default.end, today);
+        assert_eq!(default.preset, "7d");
+        assert_eq!(default.notice, None);
+
+        let month = resolve_activity_range("30d", "", "", today);
+        assert_eq!(month.start, parse_ymd("2026-11-21").unwrap());
+        assert_eq!(month.end, today);
+        assert_eq!(month.preset, "30d");
+        assert_eq!(month.notice, None);
+
+        let unknown = resolve_activity_range("bogus", "", "", today);
+        assert_eq!(unknown, default);
+
+        let custom = resolve_activity_range("custom", "2026-12-01", "2026-12-10", today);
+        assert_eq!(custom.start, parse_ymd("2026-12-01").unwrap());
+        assert_eq!(custom.end, parse_ymd("2026-12-10").unwrap());
+        assert_eq!(custom.preset, "custom");
+        assert_eq!(custom.notice, None);
+
+        let max_valid = resolve_activity_range("custom", "2025-12-20", "2026-12-20", today);
+        assert_eq!(max_valid.start, parse_ymd("2025-12-20").unwrap());
+        assert_eq!(max_valid.end, today);
+        assert_eq!(max_valid.preset, "custom");
+        assert_eq!(max_valid.notice, None);
+        assert_eq!(max_valid.len(), 366);
+
+        let too_long = resolve_activity_range("custom", "2025-12-19", "2026-12-20", today);
+        assert_eq!(too_long.start, parse_ymd("2026-12-14").unwrap());
+        assert_eq!(too_long.end, today);
+        assert_eq!(too_long.preset, "7d");
+        assert!(too_long.notice.unwrap().contains("valid date range"));
+
+        for (from, to) in [
+            ("2026-12-10", "2026-12-01"),
+            ("2026-02-30", "2026-12-10"),
+            ("bad", "2026-12-10"),
+        ] {
+            let bad = resolve_activity_range("custom", from, to, today);
+            assert_eq!(bad.preset, "7d", "from={from} to={to}");
+            assert_eq!(bad.start, parse_ymd("2026-12-14").unwrap());
+            assert!(bad.notice.unwrap().contains("valid date range"));
+        }
+    }
+
+    #[test]
+    fn dashboard_resolve_schedule_range_presets_and_fallback() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        for input in ["", "all"] {
+            let range = resolve_schedule_range(input, "", "", today);
+            assert_eq!(range.preset, "all");
+            assert_eq!(range.start, RANGE_UNBOUNDED_MIN);
+            assert_eq!(range.end, RANGE_UNBOUNDED_MAX);
+            assert_eq!(range.notice, None);
+        }
+
+        let week = resolve_schedule_range("7d", "", "", today);
+        assert_eq!(week.start, today);
+        assert_eq!(week.end, parse_ymd("2026-12-26").unwrap());
+        assert_eq!(week.preset, "7d");
+        assert_eq!(week.notice, None);
+
+        let month = resolve_schedule_range("30d", "", "", today);
+        assert_eq!(month.start, today);
+        assert_eq!(month.end, parse_ymd("2027-01-18").unwrap());
+
+        let custom = resolve_schedule_range("custom", "2026-12-25", "2027-01-05", today);
+        assert_eq!(custom.start, parse_ymd("2026-12-25").unwrap());
+        assert_eq!(custom.end, parse_ymd("2027-01-05").unwrap());
+        assert_eq!(custom.preset, "custom");
+        assert_eq!(custom.notice, None);
+
+        let bad = resolve_schedule_range("custom", "2027-01-05", "2026-12-25", today);
+        assert_eq!(bad.preset, "all");
+        assert_eq!(bad.start, RANGE_UNBOUNDED_MIN);
+        assert_eq!(bad.end, RANGE_UNBOUNDED_MAX);
+        assert!(bad.notice.unwrap().contains("valid date range"));
+    }
+
+    #[test]
+    fn dashboard_previous_period_is_equal_length() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let week = resolve_activity_range("7d", "", "", today);
+        let prev = previous_period(&week);
+        assert_eq!(prev.start, parse_ymd("2026-12-07").unwrap());
+        assert_eq!(prev.end, parse_ymd("2026-12-13").unwrap());
+        assert_eq!(prev.len(), 7);
+        assert_eq!(prev.preset, "previous");
+        assert_eq!(prev.notice, None);
+
+        let single = DayRange {
+            start: today,
+            end: today,
+            preset: "custom",
+            notice: None,
+        };
+        let prev_single = previous_period(&single);
+        assert_eq!(prev_single.start, parse_ymd("2026-12-19").unwrap());
+        assert_eq!(prev_single.end, parse_ymd("2026-12-19").unwrap());
+        assert_eq!(prev_single.len(), 1);
+
+        let month = previous_period(&resolve_activity_range("30d", "", "", today));
+        assert_eq!(month.len(), 30);
+        assert_eq!(month.start, parse_ymd("2026-10-22").unwrap());
+        assert_eq!(month.end, parse_ymd("2026-11-20").unwrap());
+    }
+
+    #[test]
+    fn dashboard_summarize_activity_buckets_ist_days() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let range = resolve_activity_range("7d", "", "", today);
+        let attempts = vec![
+            attempt(4.0, "2026-12-20T10:00:00+00:00"),
+            attempt(6.0, "2026-12-20T10:00:00+00:00"),
+            attempt(5.5, "2026-12-15T05:00:00+00:00"),
+            attempt(2.0, "2026-12-19T18:30:00+00:00"),
+            attempt(3.0, "2026-12-13T10:00:00+00:00"),
+            attempt(9.0, "2026-12-21T10:00:00+00:00"),
+            attempt(7.0, "not-a-date"),
+        ];
+        let summary = summarize_activity(&attempts, &range);
+        assert_eq!(summary.points.len(), 7);
+        assert_eq!(summary.previous.len(), 7);
+        for (index, point) in summary.points.iter().enumerate() {
+            assert_eq!(point.day, range.start + index as i64);
+        }
+        for (index, point) in summary.previous.iter().enumerate() {
+            assert_eq!(point.day, range.start - 7 + index as i64);
+        }
+        let dec20 = parse_ymd("2026-12-20").unwrap();
+        let day20 = &summary.points[(dec20 - range.start) as usize];
+        assert_eq!(day20.day, dec20);
+        assert_eq!(day20.points, 12.0);
+        assert_eq!(day20.attempts, 3);
+        let dec15 = parse_ymd("2026-12-15").unwrap();
+        let day15 = &summary.points[(dec15 - range.start) as usize];
+        assert_eq!(day15.day, dec15);
+        assert_eq!(day15.points, 5.5);
+        assert_eq!(day15.attempts, 1);
+        assert_eq!(summary.total_points, 17.5);
+        assert_eq!(summary.total_attempts, 4);
+        assert_eq!(summary.previous_points, 3.0);
+        assert_eq!(summary.previous_attempts, 1);
+        assert_eq!(summary.previous[6].day, parse_ymd("2026-12-13").unwrap());
+        assert_eq!(summary.previous[6].points, 3.0);
+        assert_eq!(summary.previous[6].attempts, 1);
+        assert_eq!(summary.active_days, 2);
+        assert_eq!(summary.max_points, 12.0);
+    }
+
+    #[test]
+    fn dashboard_summarize_activity_empty_and_non_finite() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let range = resolve_activity_range("7d", "", "", today);
+        let empty = summarize_activity(&[], &range);
+        assert_eq!(empty.points.len(), 7);
+        assert_eq!(empty.previous.len(), 7);
+        assert!(empty
+            .points
+            .iter()
+            .all(|point| point.points == 0.0 && point.attempts == 0));
+        assert!(empty
+            .previous
+            .iter()
+            .all(|point| point.points == 0.0 && point.attempts == 0));
+        assert_eq!(empty.total_points, 0.0);
+        assert_eq!(empty.total_attempts, 0);
+        assert_eq!(empty.previous_points, 0.0);
+        assert_eq!(empty.previous_attempts, 0);
+        assert_eq!(empty.active_days, 0);
+        assert_eq!(empty.max_points, 0.0);
+
+        let attempts = vec![
+            attempt(f64::NAN, "2026-12-20T10:00:00+00:00"),
+            attempt(2.5, "2026-12-18T10:00:00+00:00"),
+        ];
+        let summary = summarize_activity(&attempts, &range);
+        assert_eq!(summary.total_points, 2.5);
+        assert_eq!(summary.total_attempts, 1);
+        assert_eq!(summary.active_days, 1);
+        assert_eq!(summary.max_points, 2.5);
+        assert!(summary.points.iter().all(|point| point.points.is_finite()));
+    }
+
+    #[test]
+    fn dashboard_chart_ticks_and_ring_offsets() {
+        assert_eq!(chart_tick_indices(7, 7), vec![0, 1, 2, 3, 4, 5, 6]);
+        let ticks = chart_tick_indices(30, 7);
+        assert_eq!(ticks.len(), 7);
+        assert_eq!(ticks.first(), Some(&0));
+        assert_eq!(ticks.last(), Some(&29));
+        assert!(ticks.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(chart_tick_indices(1, 7), vec![0]);
+        let year = chart_tick_indices(366, 7);
+        assert_eq!(year.len(), 7);
+        assert_eq!(year.last(), Some(&365));
+        assert!(year.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(chart_tick_indices(5, 0).is_empty());
+        assert_eq!(chart_tick_indices(5, 1), vec![4]);
+
+        let eps = 1e-6;
+        assert!((ring_dash_offset(0) - 213.63).abs() < eps);
+        assert!((ring_dash_offset(50) - 106.815).abs() < eps);
+        assert!(ring_dash_offset(100).abs() < eps);
+        assert!(ring_dash_offset(150).abs() < eps);
+    }
+
+    #[test]
+    fn dashboard_incomplete_never_rounds_to_complete() {
+        use leptos::tachys::view::RenderHtml;
+        let course = Course::default();
+        let rows = [(&course, (199, 200))];
+        assert_eq!(overall_completion(&rows), (99, 199, 200));
+        assert_eq!(in_progress_count(&rows), 1);
+        assert!(dash_resume(&rows).to_html().contains("99%"));
+        assert_eq!(in_progress_count(&[(&course, (0, 0))]), 1);
+        assert_eq!(overall_completion(&[(&course, (200, 200))]), (100, 200, 200));
+    }
+
+    #[test]
+    fn dashboard_course_ranking_overall_and_counts() {
+        use std::collections::HashMap;
+        let course = |id: &str, title: &str, slug: &str| Course {
+            id: id.to_string(),
+            title: Some(title.to_string()),
+            slug: Some(slug.to_string()),
+            ..Default::default()
+        };
+        let snap = SnapshotData {
+            catalogue: CatalogueData {
+                courses: vec![
+                    course("A", "Alpha", "alpha"),
+                    course("B", "Beta", "beta"),
+                    course("C", "Gamma", "gamma"),
+                    course("D", "Delta", "delta"),
+                ],
+                enrollments: ["A", "C", "B", "D", "A"]
+                    .into_iter()
+                    .map(|id| Enrollment {
+                        course_id: id.to_string(),
+                    })
+                    .collect(),
+                progress: HashMap::from([
+                    ("A".to_string(), (0usize, 4usize)),
+                    ("C".to_string(), (1, 2)),
+                    ("B".to_string(), (3, 4)),
+                ]),
+                learner_counts: HashMap::new(),
+            },
+            ..Default::default()
+        };
+
+        let enrolled = enrolled_course_rows(&snap);
+        let enrolled_ids: Vec<&str> = enrolled
+            .iter()
+            .map(|(course, _)| course.id.as_str())
+            .collect();
+        assert_eq!(enrolled_ids, vec!["A", "C", "B", "D"]);
+        let d_progress = enrolled
+            .iter()
+            .find(|(course, _)| course.id == "D")
+            .unwrap()
+            .1;
+        assert_eq!(d_progress, (0, 0));
+
+        let rows = ranked_course_rows(&snap);
+        let ranked: Vec<(&str, usize, (usize, usize))> = rows
+            .iter()
+            .map(|(course, progress)| {
+                (
+                    course.id.as_str(),
+                    dashboard_percent(*progress),
+                    *progress,
+                )
+            })
+            .collect();
+        assert_eq!(
+            ranked,
+            vec![
+                ("B", 75, (3, 4)),
+                ("C", 50, (1, 2)),
+                ("A", 0, (0, 4)),
+                ("D", 0, (0, 0)),
+            ]
+        );
+        assert_eq!(overall_completion(&rows), (40, 4, 10));
+        assert_eq!(overall_completion(&[]), (0, 0, 0));
+
+        let completed_rows: Vec<(&Course, (usize, usize))> =
+            vec![(enrolled[2].0, (4, 4)), (enrolled[1].0, (2, 2))];
+        assert_eq!(overall_completion(&completed_rows), (100, 6, 6));
+
+        assert_eq!(in_progress_count(&rows), 4);
+        let mut with_completed = rows.clone();
+        with_completed.extend(completed_rows.iter().copied());
+        assert_eq!(in_progress_count(&with_completed), 4);
+        assert_eq!(completed_lessons_count(&rows), 4);
+    }
+
+    #[test]
+    fn dashboard_upcoming_in_range_filters_sorts_and_counts() {
+        let today = parse_ymd("2026-12-20").unwrap();
+        let competition = |id: &str, status: &str, start_at: &str| CompetitionRow {
+            id: id.to_string(),
+            title: id.to_string(),
+            status: status.to_string(),
+            start_at: start_at.to_string(),
+            ..Default::default()
+        };
+        let competitions = vec![
+            competition("U1", "upcoming", "2026-12-25T10:00:00+00:00"),
+            competition("U2", "upcoming", "2026-12-21T10:00:00+00:00"),
+            competition("U3", "upcoming", "2026-12-27T10:00:00+00:00"),
+            competition("L", "live", "2026-12-22T10:00:00+00:00"),
+            competition("X", "completed", "2026-12-23T10:00:00+00:00"),
+            competition("C", "cancelled", "2026-12-24T10:00:00+00:00"),
+            competition("Bad", "upcoming", "garbage"),
+        ];
+
+        let week = resolve_schedule_range("7d", "", "", today);
+        let week_rows = upcoming_in_range(&competitions, &week);
+        let week_ids: Vec<&str> = week_rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(week_ids, vec!["U2", "U1"]);
+
+        let all = resolve_schedule_range("all", "", "", today);
+        let all_rows = upcoming_in_range(&competitions, &all);
+        let all_ids: Vec<&str> = all_rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(all_ids, vec!["U2", "U1", "U3"]);
+
+        assert_eq!(upcoming_count(&competitions), 4);
+
+        assert_eq!(dash_lang_tint(Some("Python")), "media-python-sm");
+        assert_eq!(dash_lang_tint(Some("C++")), "media-c-sm");
+        assert_eq!(dash_lang_tint(Some("Rust")), "");
+        assert_eq!(dash_lang_tint(None), "");
+    }
+}

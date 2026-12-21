@@ -7,6 +7,10 @@
    behaviour, and a failed request falls back to a normal navigation. */
 (() => {
   "use strict";
+  // The Leptos course page hydrates the dialog and owns its event handling.
+  // Replacing that dialog with raw server HTML removes every Leptos listener,
+  // leaving visible buttons unresponsive. Leave navigation to the browser.
+  if (document.querySelector("dialog.course-learning-dialog [data-hydration-gate]")) return;
   let navigating = false;
   let pendingSwap = null;
 

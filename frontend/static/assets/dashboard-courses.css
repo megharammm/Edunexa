@@ -91,10 +91,12 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
   position: fixed;
   z-index: 60;
   inset: 0;
-  width: 100vw;
+  /* 100% of the fixed containing block, not 100vw/100vh: under the root
+     zoom (base.css) viewport units render at 80% and leave the dialog
+     covering only part of the screen. */
+  width: 100%;
   max-width: none;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
   max-height: none;
   margin: 0;
   padding: 0;
@@ -653,6 +655,9 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
   padding: var(--space-10) var(--space-12) 0;
 }
 
+.lesson-output-error { border-color: rgba(252, 165, 165, .35); }
+.lesson-output-error .lesson-output-label { color: #fca5a5; }
+
 .lesson-callout {
   margin-left: 0;
   padding: var(--space-12) var(--space-16);
@@ -848,7 +853,7 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
 
 .python-project-workspace {
   display: grid;
-  grid-template-columns: minmax(280px, .82fr) minmax(0, 1.18fr);
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas: "steps steps" "instructions editor";
   width: 100%;
@@ -948,6 +953,9 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
 }
 
 .python-project-step-content { margin-top: var(--space-16); }
+
+.python-project-intro { margin-top: var(--space-16); }
+.python-project-intro .python-project-section-title { margin-bottom: var(--space-8); }
 
 .python-project-step-eyebrow {
   margin: 0 0 var(--space-6);
@@ -1291,7 +1299,7 @@ body:has(dialog.course-learning-dialog[open]) dialog.course-learning-dialog {
     position: absolute;
     z-index: 4;
     inset: 0 auto 0 0;
-    width: min(86vw, 340px);
+    width: min(calc(86vw / var(--site-zoom, 1)), 340px);
     border-right: 1px solid var(--line);
     background: var(--color-ink);
     box-shadow: 20px 0 48px rgba(0, 0, 0, .35);
@@ -1402,17 +1410,15 @@ label.course-learning-menu {
 .course-learning-main--guided {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
   background: var(--color-void-black);
 }
 
 .python-guided {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
   flex: 1;
   min-width: 0;
-  min-height: 0;
-  overflow: hidden;
+  min-height: 100%;
+  overflow: visible;
 }
 
 .python-guided-header {
@@ -1485,16 +1491,17 @@ label.course-learning-menu {
 .python-guided-layout {
   display: grid;
   grid-template-columns: minmax(300px, .92fr) minmax(0, 1.08fr);
+  align-items: start;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .python-guided-instructions,
 .python-guided-work {
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: visible;
 }
 
 .python-guided-instructions {
@@ -1704,7 +1711,8 @@ label.course-learning-menu {
 .python-guided-recap li::marker { color: var(--color-mist); }
 
 .python-guided-hints,
-.python-guided-solution-panel {
+.python-guided-solution-panel,
+.python-guided-support {
   margin-top: var(--space-16);
   padding: var(--space-12) var(--space-14);
   border: 1px solid var(--line-soft);
@@ -1751,6 +1759,30 @@ label.course-learning-menu {
   font: inherit;
   font-size: var(--text-11);
   cursor: pointer;
+}
+
+.python-guided-support-item {
+  margin-top: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--line-soft);
+}
+
+.python-guided-support-item summary {
+  color: var(--color-mist);
+  font-size: var(--text-11);
+  cursor: pointer;
+}
+
+.python-guided-support-item summary:hover {
+  color: var(--color-pure-white);
+}
+
+.python-guided-support-copy {
+  margin: var(--space-8) 0 0;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.6;
+  white-space: pre-wrap;
 }
 
 .python-guided-hint-button:hover,
@@ -1918,6 +1950,7 @@ label.course-learning-menu {
   color: var(--color-ash);
   font-size: var(--text-12);
   line-height: 1.5;
+  white-space: pre-wrap;
 }
 
 .python-guided-choices .btn { justify-self: start; margin-top: var(--space-4); }

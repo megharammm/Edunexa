@@ -1,178 +1,310 @@
-import { choice, code, debug, read, summary } from "./helpers.mjs";
+import { choice, code, debug, read, summary, text } from "./helpers.mjs";
 
 export const lesson = {
   moduleSortOrder: 3,
   sortOrder: 5,
-  title: "Module 3 Assessment and Final Project",
-  minutes: 32,
+  title: "Strings and Text Processing",
+  minutes: 34,
   objectives: [
-    "Combine functions, lists and dictionaries in one program without mixing up their roles.",
-    "Write helper functions that return computed values for the caller to display or reuse.",
-    "Debug loop-and-return placement errors using a deliberately wrong early result as evidence.",
-    "Meet the readiness standard for the comprehensive Beginner final project that follows this assessment."
+    "Measure, index and slice strings, remembering that indexes start at 0 and slice stops are excluded.",
+    "Use upper(), lower(), strip(), split(), join() and replace() to transform text.",
+    "Search text with in, startswith(), endswith() and find().",
+    "Explain why strings are immutable and how methods return new strings.",
+    "Build readable output with f-strings and iterate over characters and words."
   ],
   prerequisites: [
-    "Module 3 Lessons 1 to 4: functions, defaults, scope, lists, dictionaries and iteration.",
-    "Module 2: branches, loops, accumulators, break and continue.",
-    "Module 1: print(), variables, comments and the Personal Introduction Generator project."
+    "Module 3 Lesson 3: lists, indexes, slices and membership.",
+    "Module 3 Lesson 4: loops and accumulators over collections.",
+    "Module 1 Lesson 4: print() with several values."
   ],
   steps: [
-    read("assessment-brief", "How this assessment and final project works", `
-This is the last assessment of Python Beginner. It combines everything from Module 3 - functions that return values, lists you can iterate, and dictionaries you can look up - with the decisions and loops from Module 2.
+    read("hook", "Most real data arrives as text", `
+A student's name, a chat message, one line of a CSV file, a search box query - before anything can become a number, a list or a dictionary, it is usually a string. Text is the most common shape data arrives in, and cleaning it is half of the work.
 
-Two coding tasks probe the combination directly: a counting function over a list, and a record built as a dictionary and read back through a helper. The debugging task targets the subtlest placement bug of the module: a \`return\` indented one level too deep, inside the loop it was meant to follow.
-
-Immediately after this assessment, the course outline opens the **comprehensive final project**: one program, built step by step, that uses every Beginner idea together. Passing this assessment means you already command each ingredient the final project needs.
+This lesson covers the string toolkit: measuring and slicing text, the methods that trim and reshape it, searching inside it, and formatting results for a human. The same zero-based indexing you learned for lists applies here, with one important difference: strings cannot be changed in place, so every transformation produces a **new** string.
 `),
-    read("worked-example", "Worked example: functions over collections", `
-Read this combined program slowly. Every line uses an idea from the last four lessons:
+    read("basics", "Length, indexing, slicing - and immutability", `
+A string is an ordered sequence of characters, so len(), indexing and slicing work exactly as they do for lists:
 
 \`\`\`python
-def label(score):
-    if score >= 60:
-        return "Pass"
-    else:
-        return "Retry"
-
-scores = [82, 45]
-print(label(scores[0]))
-
-record = {"name": "Asha", "score": scores[1]}
-print(record["name"], label(record["score"]))
+name = "Asha"
+print(len(name))
+print(name[0])
+print(name[-1])
+print(name[1:3])
 \`\`\`
 
 Expected output:
 
-\`\`\`text
-Pass
-Asha Retry
+\`\`\`output
+4
+A
+a
+sh
 \`\`\`
 
-Walkthrough: \`label\` is defined first but not run. \`scores[0]\` is 82, so \`label(82)\` takes the first branch and **returns** \`"Pass"\` to the outer print(). The dictionary stores the second score (45) under \`"score"\`. The last line reads \`record["name"]\` (\`"Asha"\`) and \`record["score"]\` (45), passes 45 through \`label\`, and prints both results with one print(): \`Asha Retry\`. Notice the division of labour - the function decides, the collections carry the data, and the prints at the outer level display results. That separation is the architecture of the final project.
+Index 0 is the first character, -1 the last, and the slice \`[1:3]\` copies characters at indexes 1 and 2 - the stop is excluded, exactly like list slices. Valid indexes run from 0 to len - 1.
+
+The difference from lists: strings are **immutable**. You cannot assign to a character:
+
+\`\`\`python
+name = "Asha"
+name[0] = "a"
+\`\`\`
+
+\`\`\`error
+TypeError: 'str' object does not support item assignment
+\`\`\`
+
+Instead you build a new string: \`"a" + name[1:]\` gives \`"asha"\`, and methods such as \`lower()\` return a changed copy. Rebinding \`name = name.lower()\` replaces the variable's value with the new string; the original is discarded.
 `),
-    choice("predict-assessment", "Predict: a counting function over a list", {
-      prompt: "What does this program print? def count_big(values): total = 0; for value in values: if value >= 60: total += 1; return total; then print(count_big([82, 45, 90])).",
+    read("methods", "Reshaping text with string methods", `
+String methods are functions attached to the string with a dot. Each returns a new string (or a list, for split):
+
+\`\`\`python
+raw = "  Asha Rao  "
+print(raw.strip())
+print(raw.strip().lower())
+print("Asha Rao".split())
+print("-".join(["a", "b"]))
+print("banana".replace("a", "o"))
+print("Hello".upper())
+\`\`\`
+
+Expected output:
+
+\`\`\`output
+Asha Rao
+asha rao
+['Asha', 'Rao']
+a-b
+bonono
+HELLO
+\`\`\`
+
+Read each line as a pipeline. \`strip()\` removes whitespace from both ends - that is why the first line loses its outer spaces. \`split()\` with no argument breaks on runs of whitespace and returns a **list** of words; \`split(",")\` would break on commas instead. \`join()\` is split's inverse: it glues a list of strings with the separator in front of the dot. \`replace()\` swaps every occurrence of one substring for another. Methods chain left to right: \`raw.strip().lower()\` trims first, then lowercases the trimmed result.
+`),
+    read("search-format", "Searching, formatting and iterating", `
+Membership and prefix tests answer most text questions without a loop:
+
+\`\`\`python
+title = "Python Basics"
+print("Python" in title)
+print(title.startswith("Python"))
+print(title.endswith("Basics"))
+print(title.find("Basics"))
+print(f"Course: {title.upper()}")
+for ch in "hi":
+    print(ch)
+\`\`\`
+
+Expected output:
+
+\`\`\`output
+True
+True
+True
+7
+Course: PYTHON BASICS
+h
+i
+\`\`\`
+
+\`in\` asks whether a substring appears anywhere; \`startswith\` and \`endswith\` check the edges. \`find\` returns the index where the substring begins, or -1 when it is absent - it never raises an error, so compare with -1 rather than assuming a match. An f-string embeds expressions directly in text: \`{title.upper()}\` was evaluated before formatting. Looping over a string visits one character at a time, which is how you count letters, build initials or filter characters.
+`),
+    choice("check-slice", "Knowledge check: slicing text", {
+      prompt: "word = \"Python\". What does word[1:4] give?",
       options: [
-        { value: "2", label: "2", feedback: "Correct. 82 and 90 are at least 60, so the counter reaches 2 and is returned, then printed by the caller." },
-        { value: "3", label: "3", feedback: "45 is below 60, so it never increments the counter. Only two of the three values qualify." },
-        { value: "217", label: "217", feedback: "217 would be a sum of scores. This function counts qualifying values; it never adds the scores themselves." },
-        { value: "none", label: "None", feedback: "The function returns total explicitly, so the caller receives 2 rather than None." }
+        { value: "yth", label: "\"yth\"", feedback: "Correct. Indexes 1, 2 and 3 are y, t and h; the stop 4 is excluded." },
+        { value: "ytho", label: "\"ytho\"", feedback: "The stop index is excluded, as with list slices. [1:4] stops before index 4, so o is not included." },
+        { value: "Pyt", label: "\"Pyt\"", feedback: "That would be [0:3] - starting from the beginning. [1:4] starts at index 1, the y." },
+        { value: "y", label: "\"y\"", feedback: "That would be [1:2], a single character. The slice [1:4] spans three indexes." }
       ],
-      correct: "2",
-      explanation: "The loop counts values >= 60: 82 and 90 qualify, 45 does not. The function returns 2."
+      correct: "yth",
+      explanation: "Slices copy from the start index up to, but not including, the stop index: indexes 1, 2 and 3."
     }),
-    code("guided-task-a", "Assessment task A: count the passes", {
-      prompt: "Define passed_count(values) so it counts scores at least 60 using a loop and returns the count. Print passed_count([70, 82, 45, 90]).",
-      instructions: [
-        "Start a local counter at 0 inside the function body.",
-        "Loop over values and add 1 when a score is at least 60.",
-        "Return the counter after the loop, and print the call at the outer level."
-      ],
-      starterCode: "# Define passed_count(values), then print the count for the sample list\n",
-      expectedOutput: "3",
-      expectedBehaviour: "The console shows 3.",
-      check: {
-        exactOutput: "3",
-        sourceRequires: [
-          { pattern: /\bdef\s+passed_count\s*\(/, message: "Define passed_count(values) with def so it can be reused." },
-          { pattern: /\bfor\s+\w+\s+in\s+values\b/, message: "Loop over the values parameter inside the function." },
-          { pattern: /\breturn\b/, message: "Return the counter to the caller after the loop." }
-        ],
-        failure: "The console should show 3. Count scores of at least 60 inside the function and return the count."
-      },
-      explanation: "70, 82 and 90 are at least 60 while 45 is not, so the counter finishes at 3 and is returned to the print().",
-      hints: [
-        "The counter is a local variable created inside the function body.",
-        "Test each value with >= 60 and add 1 only when the test passes.",
-        "return belongs after the loop, at function-body indentation - not inside it."
-      ],
-      solution: {
-        code: "def passed_count(values):\n    count = 0\n    for value in values:\n        if value >= 60:\n            count += 1\n    return count\n\nprint(passed_count([70, 82, 45, 90]))",
-        explanation: "Three of the four scores are at least 60. The function counts them locally and returns 3."
-      }
-    }),
-    debug("debug-return-place", "Assessment debug: the total that stops early", {
-      prompt: "total_score must return the sum of all values, so printing total_score([10, 20, 30]) should show 60. Instead it shows 10. Find the placement mistake.",
-      instructions: [
-        "Trace the function by hand for the values 10, 20, 30 and note when it returns.",
-        "Check the indentation level of the return line relative to the for loop.",
-        "Move the return so it runs only after the loop has added every value."
-      ],
-      starterCode: "def total_score(values):\n    total = 0\n    for value in values:\n        total += value\n        return total\n\nprint(total_score([10, 20, 30]))\n",
-      expectedOutput: "60",
-      expectedBehaviour: "The console shows 60, the sum of all three values.",
-      check: {
-        exactOutput: "60",
-        sourceRequires: [
-          { pattern: /\bdef\s+total_score\s*\(/, message: "Keep the total_score(values) definition unchanged." }
-        ],
-        failure: "The console should show 60. The return runs after the first loop pass at the moment; move it out of the loop body."
-      },
-      explanation: "return is indented inside the for block, so it fires on the first pass with total = 10. Dedented to function level, it runs after every value has been added.",
-      hints: [
-        "On the first pass total becomes 10 - and then return ends the function immediately.",
-        "Indentation decides ownership: the return currently belongs to the loop body.",
-        "Dedent return total to the same level as the for heading."
-      ],
-      solution: {
-        code: "def total_score(values):\n    total = 0\n    for value in values:\n        total += value\n    return total\n\nprint(total_score([10, 20, 30]))",
-        explanation: "With return at function level, the loop adds 10, 20 and 30 before returning 60 to the caller."
-      }
-    }),
-    code("independent-task-b", "Assessment task B: a record and a verdict", {
-      prompt: "Define verdict(score) returning Pass at 60 or above and Retry below it. Build record = {\"name\": \"Asha\", \"score\": 82}, then print the name and the verdict of the stored score on one line.",
-      instructions: [
-        "Define verdict with an if/else returning the two label strings.",
-        "Create the record dictionary with name and score keys.",
-        "Print record[\"name\"] and verdict(record[\"score\"]) in one print() call."
-      ],
-      starterCode: "# Define verdict, build the record, print name and verdict\n",
-      expectedOutput: "Asha Pass",
-      expectedBehaviour: "The console shows Asha Pass on one line.",
-      check: {
-        exactOutput: "Asha Pass",
-        sourceRequires: [
-          { pattern: /\bdef\s+verdict\s*\(/, message: "Define verdict(score) with def." },
-          { pattern: /\{\s*"name"\s*:/, message: "Build the record as a dictionary containing a \"name\" key." },
-          { pattern: /\breturn\b/, message: "Return the label from verdict instead of printing inside it." }
-        ],
-        failure: "The console should show Asha Pass. Combine the dictionary lookup and the verdict call in one print()."
-      },
-      explanation: "The stored score 82 passes verdict, which returns Pass. One print() shows the name from the dictionary and the returned label.",
-      hints: [
-        "record[\"score\"] feeds the dictionary value into your function as its argument.",
-        "verdict returns \"Pass\" for 82; the outer print() displays both values.",
-        "One print() with two arguments separates them with a single space."
-      ],
-      solution: {
-        code: "def verdict(score):\n    if score >= 60:\n        return \"Pass\"\n    else:\n        return \"Retry\"\n\nrecord = {\"name\": \"Asha\", \"score\": 82}\nprint(record[\"name\"], verdict(record[\"score\"]))",
-        explanation: "The record carries the data, verdict judges the stored score, and one outer print() shows: Asha Pass."
-      }
-    }),
-    summary("recap", "Common mistakes and beginner summary", "Review the mistakes below before the final check. Misplaced returns and functions that print instead of returning are the errors the final project is designed to catch early."),
-    choice("review", "Beginner review: designing with functions", {
-      prompt: "A helper computes a_pass count from a list of scores, and two different screens both need that number. How should the helper share its result?",
+    choice("predict-method", "Predict: strip then split", {
+      prompt: "text = \" a,b \". What does text.strip().split(\",\") return?",
       options: [
-        { value: "returnit", label: "Return the count so each screen can print or reuse it", feedback: "Correct. Returning hands the value to every caller, so each screen decides how to display it without recomputing." },
-        { value: "printinside", label: "Print the count inside the helper and return nothing", feedback: "Printing inside forces one fixed display and gives callers None. Returning keeps the computation reusable by both screens." },
-        { value: "globalvar", label: "Store it in a global variable both screens read", feedback: "Globals hide dependencies and survive between calls unpredictably. An explicit return states exactly what the helper provides." },
-        { value: "copycode", label: "Copy the counting loop into both screens", feedback: "Duplicated loops drift apart when one changes. One returning helper keeps a single source of truth." }
+        { value: "ab", label: "['a', 'b']", feedback: "Correct. strip removes the outer spaces, then split on commas gives the two clean items." },
+        { value: "spaceab", label: "[' a', ' b ']", feedback: "That is split without strip: the spaces stay attached to each item. strip runs first in this chain." },
+        { value: "one", label: "['a,b']", feedback: "That would be split() with no separator on a string without spaces - but the separator here is the comma." },
+        { value: "error", label: "An error, because split needs a list", feedback: "split works on any string and returns a list; it does not need one as input." }
       ],
-      correct: "returnit",
-      explanation: "Returning values makes helpers reusable: the computation happens once, and every caller decides how to present the result."
+      correct: "ab",
+      explanation: "Methods chain left to right: strip cleans the ends, then split(\",\") divides on commas."
+    }),
+    text("m3-explain-strings", "Explain: immutability and cleaning", {
+      prompt: "In two or three sentences, explain why raw.strip().split() is safer than raw.split() for a line like \"  Asha Rao  \", and what it means that strings are immutable.",
+      placeholder: "strip() removes ... so split ... Strings are immutable, which means ...",
+      minLength: 70,
+      validateAnswer(value) {
+        const mentionsStrip = /\bstrip/.test(value);
+        const mentionsSpace = /\bspace|\bwhitespace|\bblank|\bempty/.test(value);
+        const mentionsImmutable = /\bimmutable|\bcannot be changed|\bcan't be changed|\bnew string/.test(value);
+        if (!mentionsStrip || !mentionsSpace || !mentionsImmutable) {
+          return { passed: false, feedback: "Cover three ideas: strip removes the outer whitespace, split then yields only real words, and immutable means operations build new strings instead of changing the original." };
+        }
+        return true;
+      },
+      explanation: "strip() removes the leading and trailing spaces so split() produces only the two real words instead of empty items. Immutable means a string's characters can never be changed in place - methods return new strings and you rebind the variable if you want the change.",
+      wrongFeedback: "Mention strip, the outer whitespace, and what immutable means for operations on strings.",
+      hints: [
+        "What does \"  Asha Rao  \".split() return? Try it item by item.",
+        "strip() removes whitespace from both ends before anything else runs.",
+        "Immutable: name[0] = ... fails; name.lower() returns a new value you can rebind."
+      ],
+      solution: {
+        answer: "strip() removes the leading and trailing spaces, so split() returns only the two real words instead of empty strings. Strings are immutable: their characters cannot be changed in place, so every method returns a new string that I rebind to the variable if I want to keep it.",
+        explanation: "Cleaning before splitting avoids empty items, and immutability explains why methods return new values."
+      }
+    }),
+    code("guided-username", "Guided coding: build a username", {
+      prompt: "name is \"Asha Rao\". Lowercase it, split it into parts, and build a username from the first letter of the first part plus the whole last part. Print it.",
+      instructions: [
+        "Start from name = \"Asha Rao\".",
+        "Lowercase and split: name.lower().split().",
+        "Take the first letter of the first part with parts[0][0], add the last part, and print the result."
+      ],
+      starterCode: "name = \"Asha Rao\"\n",
+      expectedOutput: "arao",
+      expectedBehaviour: "The console shows arao.",
+      check: {
+        exactOutput: "arao",
+        sourceRequires: [
+          { pattern: /\.lower\s*\(\s*\)/, message: "Lowercase the name so the username has no capitals." },
+          { pattern: /\.split\s*\(\s*\)/, message: "Split the name into parts before picking letters." },
+          { pattern: /\[\s*0\s*\]\s*\[\s*0\s*\]/, message: "Read the first character of the first part with parts[0][0]." }
+        ],
+        failure: "The console should show arao. Lowercase, split, then combine the first initial with the last name."
+      },
+      explanation: "\"Asha Rao\".lower() is \"asha rao\", split gives [\"asha\", \"rao\"], and \"a\" + \"rao\" is arao.",
+      hints: [
+        "Chain the cleaning steps: name.lower().split() gives ['asha', 'rao'].",
+        "parts[0][0] is the first character of the first word: 'a'.",
+        "Combine it with parts[-1] (the last word) and print the joined string."
+      ],
+      solution: {
+        code: "name = \"Asha Rao\"\nparts = name.lower().split()\nusername = parts[0][0] + parts[-1]\nprint(username)",
+        explanation: "The lowercase split yields two parts; the first initial plus the last name gives arao."
+      }
+    }),
+    debug("debug-unpack", "Debug: too many values to unpack", {
+      prompt: "The program should print Asha 82, but Python raises ValueError: too many values to unpack. The line has three comma-separated fields, but only two variables receive them. Fix the reading code.",
+      instructions: [
+        "Print or reason about parts = line.split(\",\") and count its items.",
+        "Either unpack three names or read the fields by index.",
+        "Strip the spaces around each field and convert the score to int."
+      ],
+      starterCode: "line = \"Asha, 82, Python\"\nname, score = line.split(\",\")\nprint(name, int(score))\n",
+      expectedOutput: "Asha 82",
+      expectedBehaviour: "The console shows Asha 82.",
+      check: {
+        exactOutput: "Asha 82",
+        sourceRequires: [
+          { pattern: /\.split\s*\(\s*"\s*,\s*\"\s*\)/, message: "Split the line on commas so each field is separate." },
+          { pattern: /\bint\s*\(/, message: "Convert the score text to an integer before printing it." }
+        ],
+        failure: "The console should show Asha 82. Split the line, then read the name and score fields without assuming exactly two parts."
+      },
+      explanation: "split(\",\") on the line returns three items, but two variables can only receive two. Reading parts[0] and parts[1] (and stripping them) prints Asha 82.",
+      hints: [
+        "The error names the problem: more values arrived than variables can hold.",
+        "parts = line.split(\",\") gives ['Asha', ' 82', ' Python'] - three items.",
+        "Use parts[0].strip() for the name and int(parts[1]) for the score."
+      ],
+      solution: {
+        code: "line = \"Asha, 82, Python\"\nparts = line.split(\",\")\nprint(parts[0].strip(), int(parts[1]))",
+        explanation: "Splitting first and then reading fields by index handles any number of comma-separated values."
+      }
+    }),
+    code("independent-words", "Independent practice: clean and count words", {
+      prompt: "sentence is \"  python makes text easy  \". Strip it, split it into words, then print the number of words and the first word in capitals.",
+      instructions: [
+        "Remove the outer spaces with strip().",
+        "Split the cleaned text into words.",
+        "Print len(words) and words[0].upper(), one per line."
+      ],
+      starterCode: "sentence = \"  python makes text easy  \"\n",
+      expectedOutput: "4\nPYTHON",
+      expectedBehaviour: "The console shows 4 then PYTHON.",
+      check: {
+        exactOutput: "4\nPYTHON",
+        sourceRequires: [
+          { pattern: /\.strip\s*\(\s*\)/, message: "Strip the outer whitespace first." },
+          { pattern: /\.split\s*\(\s*\)/, message: "Split the cleaned sentence into words." },
+          { pattern: /\blen\s*\(/, message: "Print the word count with len(words)." }
+        ],
+        failure: "The console should show 4 then PYTHON. Clean, split, count, then uppercase the first word."
+      },
+      explanation: "The trimmed sentence has exactly four words, and the first is python, which upper() turns into PYTHON.",
+      hints: [
+        "Without strip, the leading and trailing spaces are harmless for split() - but strip makes the intent explicit and the count certain.",
+        "words = sentence.strip().split() gives four items.",
+        "Print len(words) first, then words[0].upper()."
+      ],
+      solution: {
+        code: "sentence = \"  python makes text easy  \"\nwords = sentence.strip().split()\nprint(len(words))\nprint(words[0].upper())",
+        explanation: "Four words remain after cleaning, and the first one upper-cased is PYTHON."
+      }
+    }),
+    code("initials", "Independent practice: build initials", {
+      prompt: "name is \"asha ravi mia\". Split it and build initials - one uppercase letter per part - using a loop and an accumulator. Print the initials.",
+      instructions: [
+        "Split the name into lowercase parts.",
+        "Start initials as an empty string.",
+        "Loop over the parts, adding part[0].upper() to initials each time, then print it."
+      ],
+      starterCode: "name = \"asha ravi mia\"\n",
+      expectedOutput: "ARM",
+      expectedBehaviour: "The console shows ARM.",
+      check: {
+        exactOutput: "ARM",
+        sourceRequires: [
+          { pattern: /\.split\s*\(\s*\)/, message: "Split the name into parts." },
+          { pattern: /\bfor\s+\w+\s+in\s+/, message: "Loop over the parts." },
+          { pattern: /\binitials\s*\+=/, message: "Accumulate each initial with +=." },
+          { pattern: /\.upper\s*\(\s*\)/, message: "Uppercase each first letter." }
+        ],
+        failure: "The console should show ARM. Loop over the split parts, adding each uppercased first letter."
+      },
+      explanation: "Each part contributes its first letter in uppercase: A, R, M. The accumulator joins them into ARM.",
+      hints: [
+        "parts = name.split() is [\"asha\", \"ravi\", \"mia\"].",
+        "Inside the loop, part[0] is the first letter; upper() capitalises it.",
+        "initials += part[0].upper() builds the result pass by pass."
+      ],
+      solution: {
+        code: "name = \"asha ravi mia\"\ninitials = \"\"\nfor part in name.split():\n    initials += part[0].upper()\nprint(initials)",
+        explanation: "The loop adds A, then R, then M to the accumulator, printing ARM."
+      }
+    }),
+    summary("recap", "Common mistakes and lesson summary", "Review the mistakes below before the final check. Immutability and slice stops cause most string surprises, so reread those two if a result looks off by one."),
+    choice("review", "Lesson review", {
+      prompt: "A line from a file looks like \"  Asha Rao  \". You want the two words. Which expression is the most reliable?",
+      options: [
+        { value: "strip-split", label: "line.strip().split()", feedback: "Correct. strip removes the outer whitespace and split() without an argument breaks on any run of whitespace." },
+        { value: "split-only", label: "line.split()", feedback: "This works for this exact line because split() ignores runs of whitespace - but strip makes the cleaning explicit and protects code that later joins or compares the raw line." },
+        { value: "split-comma", label: "line.split(\",\")", feedback: "There are no commas in the line, so the result is one big item with all the spaces intact." },
+        { value: "index", label: "line[0] + line[1]", feedback: "Indexing returns single characters, not words: this gives ' ' and ' '." }
+      ],
+      correct: "strip-split",
+      explanation: "Cleaning first, then splitting, keeps the intent explicit and avoids spaces leaking into the items."
     })
   ],
   commonMistakes: [
-    { mistake: "Indenting return inside the loop, so the first pass ends the function.", fix: "Accumulating returns belong after the loop at function-body level. Trace the first pass to expose early returns." },
-    { mistake: "Printing inside helpers that other code needs to reuse.", fix: "Return computed values; let each caller decide whether to print, store or compare them." },
-    { mistake: "Passing the whole collection when one item was needed (or the reverse).", fix: "Helpers should receive exactly the data they judge: a list to count over, a single score to grade." },
-    { mistake: "Reading dictionary values with [] for keys that may be absent.", fix: "Guarantee keys you index directly, or use get(key, default) for optional data." }
+    { mistake: "Trying to change a character: name[0] = \"A\".", fix: "Strings are immutable. Build a new string - \"A\" + name[1:] - and rebind the variable." },
+    { mistake: "Expecting a slice stop to be included.", fix: "Like list slices, word[1:4] gives indexes 1, 2 and 3. Use word[1:5] to include index 4." },
+    { mistake: "Calling a method without parentheses: name.upper instead of name.upper().", fix: "name.upper is the method object; name.upper() calls it and returns the new string." },
+    { mistake: "Assuming find() raises an error for missing text.", fix: "find() returns -1 when the substring is absent. Test for -1, or use in for a yes/no answer." },
+    { mistake: "Splitting on a comma without stripping the fields.", fix: "\" a, b \".split(\",\") keeps the spaces: [' a', ' b ']. Strip each field, or use split() for whitespace-separated text." }
   ],
   summary: [
-    "Functions package decisions; collections carry the data those decisions operate on.",
-    "Helpers return values so callers can print, store or reuse them.",
-    "return placement is part of correctness: inside a loop it exits on the first pass.",
-    "Dictionaries organise records by key; functions judge the values those keys hold.",
-    "The final project combines every Beginner module into one complete program."
+    "Strings are ordered character sequences: len(), indexing from 0 and slices with an excluded stop all apply.",
+    "Strings are immutable - methods return new strings, and you rebind the variable to keep the change.",
+    "strip(), lower(), upper(), replace(), split() and join() cover most text cleaning and reshaping.",
+    "split() returns a list of words; join() turns a list back into one string.",
+    "in, startswith(), endswith() and find() answer search questions; find() returns -1 when absent.",
+    "f-strings embed expressions directly in readable output, and a for loop visits one character at a time."
   ]
 };

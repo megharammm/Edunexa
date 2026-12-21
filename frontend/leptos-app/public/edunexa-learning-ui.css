@@ -10,6 +10,12 @@
   grid-template-columns: auto minmax(160px, 1fr) minmax(180px, 260px) auto auto auto;
 }
 
+/* Headings with tabindex="-1" are autofocus/script targets, not Tab stops,
+   so they get no focus ring when the dialog opens. */
+.course-learning-main h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
 @media (max-width: 640px) {
   .course-learning-topbar {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -37,6 +43,9 @@
 
 .course-learning-layout.sidebar-collapsed {
   grid-template-columns: minmax(0, 1fr);
+  /* Reserve room for the left-edge reopen tab (34px wide at top:120px)
+     so it never covers the first content row when the outline is closed. */
+  padding-left: calc(34px + var(--space-8));
 }
 
 .course-learning-layout.sidebar-collapsed .course-learning-sidebar {
@@ -149,7 +158,7 @@
   bottom: 0;
   display: flex;
   flex-direction: column;
-  width: min(560px, 100vw);
+  width: min(560px, calc(100vw / var(--site-zoom, 1)));
   border-left: 1px solid var(--line);
   background: var(--color-ink);
   box-shadow: -20px 0 48px rgba(0, 0, 0, .35);
@@ -217,5 +226,1421 @@
 @media (max-width: 1120px) {
   .python-guided-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* --- Stage-based course journey (course overview, stage lessons,
+   lesson breadcrumb) and visual learning blocks. Composed only from the
+   shared tokens and existing button/card/progress primitives. --- */
+.stage-overview,
+.stage-page {
+  min-width: 0;
+  max-width: var(--container-max);
+}
+
+.stage-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-16);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+}
+
+.stage-breadcrumb a {
+  color: var(--color-ash);
+}
+
+.stage-breadcrumb a:hover {
+  color: var(--color-pure-white);
+}
+
+.stage-breadcrumb [aria-current="page"] {
+  color: var(--color-pure-white);
+  font-weight: 500;
+}
+
+.stage-breadcrumb--lesson {
+  padding-top: var(--space-24);
+}
+
+.stage-title {
+  margin-top: var(--space-4);
+}
+
+.stage-description {
+  max-width: 680px;
+  margin-top: var(--space-8);
+}
+
+.stage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-16);
+  margin-top: var(--space-24);
+}
+
+/* Stage cards reuse .course-card, but the catalogue SocialCard skin
+   (aspect-ratio, 24px padding, 28px title) clamps them and squashes
+   .stage-media to nothing. Restore the stage layout. */
+.stage-card {
+  aspect-ratio: auto;
+  max-width: none;
+  justify-content: flex-start;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+.stage-card .stage-media {
+  flex: none;
+}
+
+.stage-card .course-title {
+  font-size: 16px;
+  letter-spacing: normal;
+  line-height: 1.3;
+}
+
+.stage-card .course-meta {
+  font-size: var(--text-11);
+}
+
+.stage-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 112px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line-soft);
+  background:
+    radial-gradient(120% 130% at 50% 0%, var(--color-cobalt-edge), transparent 68%),
+    var(--color-deep-space);
+  color: var(--color-mist);
+}
+
+.stage-media.locked {
+  background: var(--wash-1), var(--color-obsidian);
+  color: var(--color-ash);
+}
+
+.stage-media svg {
+  width: min(220px, 80%);
+  height: auto;
+}
+
+.stage-enroll {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-12);
+  margin-top: var(--space-24);
+}
+
+.stage-back {
+  margin-bottom: var(--space-16);
+}
+
+.stage-lesson-panel {
+  margin-top: var(--space-24);
+  padding: 0;
+  overflow: hidden;
+}
+
+.stage-lesson-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-16);
+  padding: var(--space-16) var(--space-20);
+}
+
+.stage-lesson-row + .stage-lesson-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.stage-lesson-indicator {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-circle);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-lesson-indicator.completed {
+  border-color: var(--color-mist);
+  background: var(--color-mist);
+  color: var(--color-iron);
+}
+
+.stage-lesson-copy {
+  min-width: 0;
+}
+
+.stage-lesson-title {
+  color: var(--color-pure-white);
+  font-size: var(--text-14);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.stage-project {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
+}
+
+/* --- Visual learning blocks inside guided steps --- */
+.visual-figure,
+.visual-trace,
+.visual-explorer {
+  margin: var(--space-16) 0;
+  padding: var(--space-20);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+.visual-figure figcaption {
+  margin-bottom: var(--space-12);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.visual-svg {
+  width: 100%;
+  height: auto;
+  color: var(--color-electric-sky);
+}
+
+.visual-svg text {
+  fill: currentColor;
+  stroke: none;
+  font-family: var(--font-geistmono);
+  font-size: 11px;
+}
+
+.visual-title {
+  margin-bottom: var(--space-12);
+  color: var(--color-pure-white);
+  font-size: var(--text-16);
+  font-weight: 500;
+}
+
+.trace-lines {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-8) 0;
+  overflow-x: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background: var(--color-obsidian);
+}
+
+.trace-line {
+  padding: 2px var(--space-12);
+  border-left: 2px solid transparent;
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+  line-height: 1.6;
+  white-space: pre;
+  transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
+}
+
+.trace-line.current {
+  border-left-color: var(--color-mist);
+  background: var(--wash-3);
+  color: var(--color-mist);
+}
+
+.trace-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-12);
+}
+
+.trace-watch {
+  margin-top: var(--space-16);
+}
+
+.trace-watch h4 {
+  margin-bottom: var(--space-4);
+  color: var(--color-pure-white);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.trace-var,
+.trace-output-line {
+  margin: 2px 0;
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+}
+
+.viz-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-12);
+  margin-bottom: var(--space-16);
+}
+
+.viz-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: min(220px, 100%);
+}
+
+.viz-field-range {
+  flex: 1 1 220px;
+}
+
+.viz-field-range input[type="range"] {
+  width: 100%;
+  accent-color: var(--color-mist);
+}
+
+.viz-varbox,
+.viz-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  margin-bottom: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background: var(--color-obsidian);
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-13);
+}
+
+.viz-cells,
+.viz-pairs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
+}
+
+.viz-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: var(--wash-1);
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+}
+
+.viz-cell.active {
+  border-color: var(--color-mist);
+  background: var(--wash-3);
+}
+
+.viz-cell-index {
+  color: var(--color-ash);
+  font-size: var(--text-10);
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-key {
+  border-color: var(--wash-4);
+}
+
+.viz-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.viz-remove {
+  width: 28px;
+  height: 28px;
+}
+
+.viz-branches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-12);
+  margin-bottom: var(--space-12);
+}
+
+.viz-branch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  color: var(--color-ash);
+}
+
+.viz-branch.active {
+  border-color: var(--color-mist);
+  background: var(--wash-3);
+  color: var(--color-pure-white);
+}
+
+.viz-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
+}
+
+.viz-score {
+  color: var(--color-pure-white);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-16);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .stage-lesson-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+  .stage-lesson-row a {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .viz-branches {
+    grid-template-columns: 1fr;
+  }
+  .visual-figure,
+  .visual-trace,
+  .visual-explorer {
+    padding: var(--space-16);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trace-line {
+    transition: none;
+  }
+}
+
+/* --- Slide-based guided lesson ---------------------------------------------
+   Standalone full-viewport reading experience: no dashboard chrome, one idea
+   per slide, a segmented progress rail and a fixed action footer. Composed
+   only from the shared tokens, buttons and markdown primitives. --- */
+
+.lesson-slides {
+  --slide-max: 860px;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh / var(--site-zoom, 1));
+  background-color: var(--color-void-black);
+  color: var(--color-mist);
+}
+
+.lesson-slides--loading {
+  display: grid;
+  place-items: center;
+  min-height: calc(100vh / var(--site-zoom, 1));
+  padding: var(--space-24);
+}
+
+.lesson-slides-loading {
+  color: var(--color-ash);
+  font-size: var(--text-13);
+}
+
+/* Header: identity, save state, slide count and the progress rail. */
+.lesson-slides-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: var(--space-12) var(--space-24) var(--space-8);
+  border-bottom: 1px solid var(--line-soft);
+  background-color: var(--color-void-black);
+}
+
+.lesson-slides-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+  width: min(var(--slide-max), 100%);
+  margin-inline: auto;
+}
+
+.lesson-slides-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  flex: none;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.lesson-slides-back:hover {
+  border-color: var(--color-smoke);
+  color: var(--color-pure-white);
+}
+
+.lesson-slides-title-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.lesson-slides-course {
+  overflow: hidden;
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  letter-spacing: .08em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.lesson-slides-title {
+  overflow: hidden;
+  color: var(--color-pure-white);
+  font-size: var(--text-13);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lesson-slides-meta {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.lesson-slides-save,
+.lesson-slides-count {
+  margin: 0;
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.lesson-slides-save.error {
+  color: var(--color-coral-pulse);
+}
+
+.lesson-slides-count {
+  color: var(--color-mist);
+}
+
+/* Options: clear answers, restart and repair live here, folded away. */
+.lesson-slides-options {
+  position: relative;
+  flex: none;
+}
+
+.lesson-slides-options-summary {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--color-ash);
+  cursor: pointer;
+  font-size: var(--text-12);
+  list-style: none;
+}
+
+.lesson-slides-options-summary::-webkit-details-marker {
+  display: none;
+}
+
+.lesson-slides-options[open] .lesson-slides-options-summary,
+.lesson-slides-options-summary:hover {
+  border-color: var(--color-smoke);
+  color: var(--color-pure-white);
+}
+
+.lesson-slides-options-body {
+  position: absolute;
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-8);
+  width: min(320px, calc(100vw / var(--site-zoom, 1) - 32px));
+  margin-top: var(--space-8);
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  background: var(--color-ink);
+  box-shadow: var(--shadow-key);
+}
+
+/* Segmented rail: one segment per slide, current and completed states. */
+.lesson-slides-progress {
+  display: flex;
+  gap: 3px;
+  width: min(var(--slide-max), 100%);
+  margin: var(--space-10) auto 0;
+}
+
+.lesson-slides-segment {
+  flex: 1 1 0;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-3);
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+
+.lesson-slides-segment.is-done {
+  background: var(--color-smoke);
+}
+
+.lesson-slides-segment.is-current {
+  background: var(--color-mist);
+}
+
+/* Stage: one centered column of content with generous whitespace. */
+.lesson-slides-main {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  padding: clamp(24px, 5vh, 56px) var(--space-24) var(--space-40);
+}
+
+.lesson-slide {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--slide-max), 100%);
+  min-width: 0;
+}
+
+.lesson-slide-visual {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  margin-bottom: var(--space-32);
+}
+
+.lesson-slide-visual .visual-figure {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.lesson-slide-visual .visual-figure figcaption {
+  max-width: 540px;
+  margin: 0 auto var(--space-12);
+  text-align: center;
+}
+
+.lesson-slide-visual .visual-svg {
+  max-width: min(420px, 100%);
+  margin-inline: auto;
+}
+
+.lesson-slide-illustration {
+  display: grid;
+  place-items: center;
+  width: 100%;
+}
+
+.slide-visual-svg {
+  width: min(440px, 100%);
+  height: auto;
+  max-height: 210px;
+  color: var(--color-electric-sky);
+}
+
+.slide-visual-svg text {
+  fill: currentColor;
+  stroke: none;
+  font-family: var(--font-geistmono);
+  font-size: 12px;
+}
+
+.slide-visual-svg .slide-visual-question {
+  font-family: var(--font-inter);
+  font-size: 46px;
+  font-weight: 500;
+}
+
+.lesson-slide-eyebrow {
+  margin: 0 0 var(--space-8);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  font-weight: 500;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.lesson-slide-heading {
+  max-width: 760px;
+  margin: 0 0 var(--space-16);
+  color: var(--color-pure-white);
+  font-size: clamp(22px, 3.4vw, 32px);
+  font-weight: 400;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.lesson-slide-heading:focus {
+  outline: none;
+}
+
+.lesson-slide-aside {
+  margin: -8px 0 var(--space-16);
+  color: var(--color-ash);
+  font-size: var(--text-12);
+}
+
+.lesson-slide-markdown {
+  max-width: 760px;
+  margin-bottom: var(--space-16);
+  color: var(--color-mist);
+  font-size: var(--text-14);
+  line-height: 1.75;
+}
+
+.lesson-slide-markdown:last-child {
+  margin-bottom: 0;
+}
+
+.lesson-slide-markdown > :first-child {
+  margin-top: 0;
+}
+
+.lesson-slide-panel {
+  max-width: 760px;
+  padding: var(--space-16) var(--space-20);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  background: var(--color-ink);
+}
+
+.lesson-slide-panel + .lesson-slide-panel {
+  margin-top: var(--space-12);
+}
+
+.lesson-slide-panel-label {
+  margin: 0 0 var(--space-8);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.lesson-slide-list {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding-left: var(--space-20);
+  list-style: disc;
+  color: var(--color-mist);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.lesson-slide-list strong {
+  color: var(--color-pure-white);
+  font-weight: 500;
+}
+
+.lesson-slide-prompt {
+  max-width: 760px;
+  margin: var(--space-8) 0 var(--space-12);
+  color: var(--color-pure-white);
+  font-size: var(--text-14);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.lesson-slide-instructions {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 760px;
+  margin: 0 0 var(--space-16);
+  padding-left: var(--space-20);
+  list-style: decimal;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+  line-height: 1.6;
+}
+
+/* Answer choices: the native radio stays in the accessibility tree. */
+.lesson-slide-choices {
+  display: grid;
+  gap: var(--space-10);
+  max-width: 760px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.lesson-slide-choice {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  background: var(--color-ink);
+  color: var(--color-mist);
+  font-size: var(--text-13);
+  line-height: 1.5;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.lesson-slide-choice:hover {
+  border-color: var(--color-smoke);
+}
+
+.lesson-slide-choice:has(input:checked) {
+  border-color: var(--color-mist);
+  background: var(--wash-2);
+}
+
+.lesson-slide-choice:has(input:focus-visible) {
+  outline: 2px solid var(--color-mist);
+  outline-offset: 3px;
+}
+
+.lesson-slide-choice input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.lesson-slide-choice::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border: 1px solid var(--color-smoke);
+  border-radius: var(--radius-circle);
+}
+
+.lesson-slide-choice:has(input:checked)::before {
+  border-color: var(--color-mist);
+  background: var(--color-mist);
+  box-shadow: inset 0 0 0 3px var(--color-ink);
+}
+
+.lesson-slide-choice.incorrect {
+  border-color: var(--color-coral-pulse);
+}
+
+.lesson-slide-choice.correct {
+  border-color: var(--color-mist);
+}
+
+.lesson-slide-choice-copy {
+  white-space: pre-wrap;
+}
+
+/* Written answers. */
+.lesson-slide-text {
+  display: grid;
+  gap: var(--space-8);
+  max-width: 760px;
+}
+
+.lesson-slide-text-input {
+  width: 100%;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-smoke);
+  border-radius: var(--radius-12);
+  background: var(--color-obsidian);
+  color: var(--color-pure-white);
+  font-size: var(--text-13);
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.lesson-slide-text-input:focus {
+  border-color: var(--color-mist);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(230, 230, 230, .18);
+}
+
+.lesson-slide-text-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+}
+
+/* Code activities: shared editor primitives, slide-specific framing. */
+.lesson-slide-code {
+  display: grid;
+  gap: var(--space-12);
+  max-width: 860px;
+}
+
+.lesson-slide-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.lesson-slide-code-label {
+  margin: 0;
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+}
+
+.lesson-slide-editor {
+  min-height: 220px;
+}
+
+.lesson-slide-expected {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.lesson-slide-expected-output {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  overflow-x: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-obsidian);
+  color: var(--color-mist);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+  white-space: pre;
+}
+
+.lesson-slide-expected-copy {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-12);
+}
+
+.lesson-slide-console {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.lesson-slide-console-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.lesson-slide-console-output,
+.lesson-slide-console-error {
+  min-height: 44px;
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  overflow-x: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-obsidian);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+  white-space: pre-wrap;
+}
+
+.lesson-slide-console-output {
+  color: var(--color-mist);
+}
+
+.lesson-slide-console-error {
+  color: var(--color-coral-pulse);
+}
+
+.lesson-slide-console-error:empty {
+  display: none;
+}
+
+/* Immediate answer feedback. */
+.lesson-slide-feedback {
+  max-width: 760px;
+  margin-top: var(--space-16);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--color-smoke);
+  border-radius: var(--radius-8);
+  background: var(--wash-1);
+  color: var(--color-mist);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.lesson-slide-feedback p {
+  margin: 0;
+}
+
+.lesson-slide-feedback p + p {
+  margin-top: var(--space-8);
+}
+
+.lesson-slide-feedback.success {
+  border-left-color: var(--color-mist);
+}
+
+.lesson-slide-feedback.error {
+  border-left-color: var(--color-coral-pulse);
+}
+
+.lesson-slide-explanation {
+  color: var(--color-ash);
+}
+
+/* Folded hints, alternate explanations and the worked solution. */
+.lesson-slide-helps {
+  display: grid;
+  gap: var(--space-8);
+  max-width: 760px;
+  margin-top: var(--space-20);
+}
+
+.lesson-slide-details {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background: var(--color-ink);
+}
+
+.lesson-slide-details summary {
+  padding: var(--space-10) var(--space-16);
+  color: var(--color-ash);
+  cursor: pointer;
+  font-size: var(--text-12);
+}
+
+.lesson-slide-details[open] summary {
+  color: var(--color-pure-white);
+}
+
+.lesson-slide-details-body {
+  display: grid;
+  gap: var(--space-10);
+  padding: 0 var(--space-16) var(--space-16);
+  color: var(--color-mist);
+  font-size: var(--text-12);
+  line-height: 1.6;
+}
+
+.lesson-slide-details-body h4 {
+  margin: 0 0 var(--space-4);
+  color: var(--color-pure-white);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.lesson-slide-details-body p {
+  margin: 0;
+}
+
+.lesson-slide-hint-list {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding-left: var(--space-20);
+  list-style: decimal;
+}
+
+.lesson-slide-support-item + .lesson-slide-support-item {
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--line-soft);
+}
+
+.lesson-slide-solution-code {
+  margin: 0;
+  padding: var(--space-12);
+  overflow-x: auto;
+  border-radius: var(--radius-8);
+  background: var(--color-obsidian);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-12);
+}
+
+/* Completion milestone. */
+.lesson-slide-complete {
+  display: grid;
+  gap: var(--space-16);
+  max-width: 760px;
+  padding: var(--space-24);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--color-ink);
+}
+
+.lesson-slide-complete-copy {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+/* Fixed action footer. */
+.lesson-slides-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  border-top: 1px solid var(--line-soft);
+  background-color: var(--color-void-black);
+}
+
+.lesson-slides-footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  width: min(var(--slide-max), 100%);
+  margin-inline: auto;
+  padding: var(--space-12) var(--space-24);
+}
+
+.lesson-slides-footer-meta {
+  flex: 1;
+  margin: 0;
+  color: var(--color-ash);
+  font-family: var(--font-geistmono);
+  font-size: var(--text-10);
+  text-align: center;
+}
+
+.lesson-slides-footer-spacer {
+  width: 96px;
+}
+
+.lesson-slides-footer .btn {
+  min-width: 96px;
+}
+
+/* Unavailable lesson: still standalone, never the old dialog. */
+.lesson-slides--message {
+  display: grid;
+  place-items: center;
+  padding: var(--space-24);
+}
+
+.lesson-slides-message {
+  display: grid;
+  gap: var(--space-16);
+  justify-items: start;
+  width: min(560px, 100%);
+}
+
+@media (max-width: 960px) {
+  .lesson-slides-header,
+  .lesson-slides-footer-inner {
+    padding-inline: var(--space-16);
+  }
+
+  .lesson-slides-main {
+    padding-inline: var(--space-16);
+  }
+}
+
+@media (max-width: 640px) {
+  .lesson-slides-bar {
+    flex-wrap: wrap;
+    gap: var(--space-8);
+  }
+
+  .lesson-slides-meta {
+    order: 3;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: var(--space-12);
+    width: 100%;
+  }
+
+  .lesson-slides-options {
+    margin-left: auto;
+  }
+
+  .lesson-slides-main {
+    padding-top: var(--space-24);
+  }
+
+  .lesson-slide-visual {
+    margin-bottom: var(--space-20);
+  }
+
+  .slide-visual-svg {
+    max-height: 150px;
+  }
+
+  .lesson-slide-heading {
+    font-size: var(--text-20);
+  }
+
+  .lesson-slides-footer-meta {
+    display: none;
+  }
+
+  .lesson-slides-footer .btn {
+    flex: 1;
+  }
+
+  .lesson-slide-choice {
+    padding: var(--space-12);
+  }
+}
+
+@media (max-width: 420px) {
+  .lesson-slides-header {
+    padding: var(--space-8) var(--space-12);
+  }
+
+  .lesson-slides-main {
+    padding: var(--space-16) var(--space-12) var(--space-24);
+  }
+
+  .lesson-slides-footer-inner {
+    gap: var(--space-8);
+    padding: var(--space-8) var(--space-12);
+  }
+
+  .slide-visual-svg {
+    max-height: 110px;
+  }
+
+  .lesson-slide-heading {
+    font-size: var(--text-18);
+  }
+
+  .lesson-slide-markdown {
+    font-size: var(--text-13);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lesson-slide > * {
+    animation: lesson-slide-in 320ms var(--ease-out) both;
+  }
+
+  @keyframes lesson-slide-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-slides-segment,
+  .lesson-slide-choice,
+  .lesson-slides-back {
+    transition: none;
+  }
+}
+
+
+/* --- Restored coding workspace: playground drawer + fullscreen ---------- */
+.lesson-slides {
+  position: relative;
+}
+
+.lesson-slides-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ash);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.lesson-slides-icon-btn:hover {
+  border-color: var(--color-smoke);
+  color: var(--color-pure-white);
+}
+
+.lesson-slide-code-head {
+  flex-wrap: wrap;
+}
+
+.lesson-slide-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.lesson-slides-playground-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  border: 0;
+  background: rgba(0, 0, 0, .5);
+  cursor: default;
+}
+
+.lesson-slides-playground {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw / var(--site-zoom, 1)));
+  border-left: 1px solid var(--line);
+  background: var(--color-ink);
+  box-shadow: -20px 0 48px rgba(0, 0, 0, .35);
+  transform: translateX(105%);
+  visibility: hidden;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s var(--dur-base);
+}
+
+.lesson-slides-playground.open {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s;
+}
+
+.lesson-slides-playground-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.lesson-slides-playground-title {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-16);
+}
+
+.lesson-slides-playground-note {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+}
+
+.lesson-slides-playground-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-16);
+}
+
+.lesson-slides-playground-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.lesson-slides-playground-editor {
+  flex: 1;
+  min-height: 220px;
+}
+
+.lesson-slides-playground-console {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+/* Fullscreen keeps the whole experience: header, progress, stage and the
+   fixed footer stay pinned while the coding workspace grows. */
+.lesson-slides:fullscreen {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lesson-slides:fullscreen .lesson-slides-header,
+.lesson-slides:fullscreen .lesson-slides-footer {
+  flex: none;
+}
+
+.lesson-slides:fullscreen .lesson-slides-main {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lesson-slides:fullscreen .lesson-slide {
+  width: min(1100px, 100%);
+}
+
+.lesson-slides:fullscreen .lesson-slide-code {
+  max-width: none;
+}
+
+.lesson-slides:fullscreen .lesson-slide-editor {
+  min-height: 340px;
+}
+
+.lesson-slides:fullscreen .lesson-slides-playground-editor {
+  min-height: 300px;
+}
+
+@media (max-width: 640px) {
+  .lesson-slides-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .lesson-slide-code-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  .lesson-slides-playground {
+    width: calc(100vw / var(--site-zoom, 1));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-slides-playground,
+  .lesson-slides-playground.open,
+  .lesson-slides-icon-btn {
+    transition: none;
   }
 }

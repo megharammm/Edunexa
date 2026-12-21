@@ -1,7 +1,9 @@
 #![recursion_limit = "1024"]
 
 pub mod app;
+pub mod inkfolk_studio;
 pub mod python_curriculum;
+pub mod runtime_config;
 
 #[cfg(feature = "hydrate")]
 fn process_auth_hash(window: &web_sys::Window) -> bool {
@@ -52,14 +54,14 @@ fn process_auth_hash(window: &web_sys::Window) -> bool {
     });
     let Some(document) = window.document() else { return false };
     let html_doc: web_sys::HtmlDocument = document.unchecked_into();
-    let key = "sb-yloagrmcpgpaxeohinzh-auth-token";
+    let key = crate::runtime_config::auth_cookie_base();
     let encoded = js_sys::encode_uri_component(&session.to_string())
         .as_string()
         .unwrap_or_default();
     let clear = |name: &str, doc: &web_sys::HtmlDocument| {
         doc.set_cookie(&format!("{name}=; path=/; max-age=0; SameSite=Lax"));
     };
-    clear(key, &html_doc);
+    clear(&key, &html_doc);
     let mut idx = 0;
     loop {
         let name = format!("{key}.{idx}");
@@ -105,6 +107,12 @@ fn process_auth_hash(window: &web_sys::Window) -> bool {
 pub fn hydrate() {
     use crate::app::*;
     console_error_panic_hook::set_once();
+    if let Err(message) = crate::runtime_config::try_current() {
+        web_sys::console::error_1(
+            &format!("EduNexa configuration error: {message}").into(),
+        );
+        return;
+    }
     if let Some(window) = web_sys::window() {
         if process_auth_hash(&window) {
             return;

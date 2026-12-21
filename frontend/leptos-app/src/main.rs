@@ -19,6 +19,28 @@ fn slugify_main(value: &str) -> String {
     out
 }
 
+/// Old lesson slugs map to the current lessons so bookmarks and shared
+/// links keep working. New slugs return None and load normally.
+#[cfg(feature = "ssr")]
+fn legacy_lesson_redirect(slug: &str) -> Option<&'static str> {
+    match slug {
+        // Module 2/3 assessment lessons were renamed when projects moved to
+        // their own cards. Ids, order and completion records are unchanged.
+        "module-2-assessment-and-project" => Some("module-2-assessment"),
+        "assessment-and-study-progress-tracker" => Some("module-3-assessment"),
+        "what-is-programming" => Some("understanding-programming-and-algorithms"),
+        "introduction-to-python" | "real-world-applications-of-python" | "understanding-programming-languages" => {
+            Some("introduction-to-python-and-its-applications")
+        }
+        "installing-python" | "setting-up-vs-code" | "writing-your-first-python-program" => {
+            Some("installing-and-running-python")
+        }
+        "understanding-print" | "comments-in-python" => Some("print-comments-and-clean-output"),
+        "python-syntax-and-indentation" => Some("indentation-decisions-and-errors"),
+        _ => None,
+    }
+}
+
 #[cfg(feature = "ssr")]
 fn json_response(
     status: axum::http::StatusCode,
@@ -29,6 +51,21 @@ fn json_response(
         .header(axum::http::header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(value.to_string()))
         .expect("json response")
+}
+
+/// Every cookie name that can hold the Supabase session: the unchunked
+/// base cookie plus each chunk (".0", ".1", ...). Supabase splits large
+/// session cookies, so clearing only the base name leaves the session alive.
+#[cfg(feature = "ssr")]
+fn auth_cookie_names(cookie_header: &str) -> Vec<String> {
+    let mut names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for part in cookie_header.split(';') {
+        let name = part.trim().split('=').next().unwrap_or("");
+        if name.ends_with("-auth-token") || name.contains("-auth-token.") {
+            names.insert(name.to_string());
+        }
+    }
+    names.into_iter().collect()
 }
 
 #[cfg(feature = "ssr")]
@@ -212,7 +249,12 @@ mod guided_lesson {
                     .and_then(Value::as_i64)
                     .and_then(|value| u32::try_from(value).ok())
                     .ok_or(GuidedLessonError::NotFound)?;
-                if edunexa::app::guided_lesson_in_module(module_sort, sort_order).is_none() {
+                // A project host may not be a guided lesson (Module 1's
+                // project sits on lesson 10). The project-run endpoint needs
+                // to resolve it; guided-run validates the kind again later.
+                if edunexa::app::guided_lesson_in_module(module_sort, sort_order).is_none()
+                    && edunexa::app::project_def_by_module_lesson(module_sort, sort_order).is_none()
+                {
                     return Err(GuidedLessonError::NotFound);
                 }
                 return Ok((module_sort, sort_order));
@@ -317,6 +359,43 @@ mod guided_lesson {
                 ),
             );
         };
+        if let Some(activity) = edunexa::app::authored_code_activity(
+            module_sort,
+            lesson_sort,
+            &parsed.step_id,
+        ) {
+            let run = edunexa::app::run_python_sandbox(&parsed.source).await;
+            let (passed, feedback) = if parsed.action == "run" {
+                let feedback = if run.ok {
+                    "Code ran. Review the output, then check your answer."
+                } else {
+                    "Your code reported an error. Read the output above and fix it."
+                };
+                (false, feedback.to_string())
+            } else if !run.ok || !run.error.is_empty() {
+                edunexa::app::validate_authored_code(activity, &parsed.source, &run)
+            } else {
+                match edunexa::app::authored_code_test_sources(activity, &parsed.source) {
+                    Ok(test_sources) => {
+                        let mut test_runs = Vec::with_capacity(test_sources.len());
+                        for test_source in test_sources {
+                            test_runs.push(edunexa::app::run_python_sandbox(&test_source).await);
+                        }
+                        edunexa::app::validate_authored_code_with_test_runs(
+                            activity,
+                            &parsed.source,
+                            &run,
+                            &test_runs,
+                        )
+                    }
+                    Err(feedback) => (false, feedback),
+                }
+            };
+            return json_response(
+                StatusCode::OK,
+                &sandbox_result_json(&run, passed, &feedback),
+            );
+        }
         let Some(step) = lesson.steps.iter().find(|step| step.id == parsed.step_id) else {
             return json_response(
                 StatusCode::NOT_FOUND,
@@ -334,13 +413,15 @@ mod guided_lesson {
                     };
                     (run, false, feedback.to_string())
                 } else {
-                    let (passed, feedback) = edunexa::app::validate_guided_activity(
+                    let (passed, feedback) = edunexa::app::validate_guided_activity_with_behavior(
+                        module_sort,
                         lesson_sort,
                         step,
                         &parsed.answer,
                         &parsed.source,
                         &run,
-                    );
+                    )
+                    .await;
                     (run, passed, feedback)
                 }
             }
@@ -454,7 +535,8 @@ mod guided_lesson {
                         "passed": false,
                         "failed_step": failed_step,
                         "feedback": format!(
-                            "All seven project steps need a saved checkpoint before the project can be completed. This request had {} checkpoint(s).",
+                            "All {} project steps need a saved checkpoint before the project can be completed. This request had {} checkpoint(s).",
+                            project.steps.len(),
                             completed.len()
                         ),
                     }),
@@ -464,18 +546,13 @@ mod guided_lesson {
             for (index, step_code) in completed.iter().enumerate() {
                 let run = edunexa::app::run_python_sandbox(step_code).await;
                 last_stdout = run.stdout.clone();
-                let error_text = if run.ok {
-                    String::new()
-                } else {
-                    run.error.clone()
-                };
-                let (passed, feedback) = edunexa::app::validate_project_step_for(
+                let (passed, feedback) = edunexa::app::validate_project_step_for_with_behavior(
                     project,
                     index,
                     step_code,
-                    &run.stdout,
-                    &error_text,
-                );
+                    &run,
+                )
+                .await;
                 if !passed {
                     return json_response(
                         StatusCode::OK,
@@ -519,12 +596,7 @@ mod guided_lesson {
             };
             (false, feedback.to_string())
         } else {
-            let error_text = if run.ok {
-                String::new()
-            } else {
-                run.error.clone()
-            };
-            edunexa::app::validate_project_step_for(project, step_index, &code, &run.stdout, &error_text)
+            edunexa::app::validate_project_step_for_with_behavior(project, step_index, &code, &run).await
         };
         json_response(
             StatusCode::OK,
@@ -657,6 +729,44 @@ mod guided_lesson {
                 ),
             ));
             assert_eq!(result, Ok((1, 1)));
+        }
+
+        #[test]
+        fn resolves_project_host_lesson_that_is_not_guided() {
+            let modules = json!([{
+                "sort_order": 1,
+                "lessons": [{
+                    "id": "project-lesson",
+                    "title": "Module 1 Project: Personal Introduction Generator",
+                    "sort_order": 10,
+                    "is_published": true
+                }]
+            }]);
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "module-1-project-personal-introduction-generator",
+                fake_fetch(course_payload(), enrollment_payload("active"), modules),
+            ));
+            assert_eq!(result, Ok((1, 10)));
+        }
+
+        #[test]
+        fn rejects_lesson_that_is_neither_guided_nor_project() {
+            let modules = json!([{
+                "sort_order": 1,
+                "lessons": [{
+                    "id": "draft-lesson",
+                    "title": "Unrelated Draft Lesson",
+                    "sort_order": 9,
+                    "is_published": true
+                }]
+            }]);
+            let result = run(resolve_with(
+                "python-programming-basic",
+                "unrelated-draft-lesson",
+                fake_fetch(course_payload(), enrollment_payload("active"), modules),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
         }
 
         #[test]
@@ -827,6 +937,47 @@ mod guided_lesson {
         }
 
         #[test]
+        fn legacy_lesson_urls_redirect_to_current_lessons() {
+            assert_eq!(
+                crate::legacy_lesson_redirect("what-is-programming"),
+                Some("understanding-programming-and-algorithms")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("real-world-applications-of-python"),
+                Some("introduction-to-python-and-its-applications")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("comments-in-python"),
+                Some("print-comments-and-clean-output")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("module-2-assessment-and-project"),
+                Some("module-2-assessment")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("assessment-and-study-progress-tracker"),
+                Some("module-3-assessment")
+            );
+            assert_eq!(
+                crate::legacy_lesson_redirect("putting-it-all-together"),
+                None
+            );
+        }
+
+        #[test]
+        fn logout_clears_every_chunked_auth_cookie() {
+            let header = "theme=dark; sb-x-auth-token.0=abc; sb-x-auth-token.1=def; sb-x-auth-loggedout=1";
+            let names = crate::auth_cookie_names(header);
+            assert_eq!(
+                names,
+                vec!["sb-x-auth-token.0".to_string(), "sb-x-auth-token.1".to_string()]
+            );
+            let single = crate::auth_cookie_names("sb-x-auth-token=xyz");
+            assert_eq!(single, vec!["sb-x-auth-token".to_string()]);
+            assert!(crate::auth_cookie_names("theme=dark").is_empty());
+        }
+
+        #[test]
         fn guided_endpoint_requires_a_session() {
             let response = run(guided_run_with_session(
                 post("{}"),
@@ -836,6 +987,16 @@ mod guided_lesson {
                 ok_resolver(1),
             ));
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        #[test]
+        fn sandbox_request_ignores_client_supplied_assessment_data() {
+            let payload = r#"{"action":"check","step_id":"guided-function","answer":"","source":"print(1)","expected_output":"25","test_cases":[{"inputs":[{"variable":"side","value":5}],"expected_output":"25"}],"passed":true}"#;
+            let parsed = run(parse_sandbox_request(post(payload))).expect("request parses");
+            assert_eq!(parsed.action, "check");
+            assert_eq!(parsed.step_id, "guided-function");
+            assert_eq!(parsed.source, "print(1)");
+            assert!(parsed.answer.is_empty());
         }
 
         #[test]
@@ -939,7 +1100,7 @@ mod guided_lesson {
             let body = run(response_json(response));
             assert_eq!(body["passed"], Value::Bool(false));
             let feedback = body["feedback"].as_str().unwrap_or_default();
-            assert!(feedback.contains("seven"), "{feedback}");
+            assert!(feedback.contains("7 project steps"), "{feedback}");
             assert_eq!(body["failed_step"], Value::from(1));
         }
 
@@ -975,6 +1136,74 @@ mod guided_lesson {
     }
 }
 
+/// Avatar upload rules. The file type comes from the bytes themselves, not
+/// from what the browser claims, and the size is capped before anything is
+/// sent to storage.
+#[cfg(feature = "ssr")]
+mod avatar_upload {
+    pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+
+    /// (file extension, content type) for the image formats we accept.
+    pub fn image_kind(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+        if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+            return Some(("png", "image/png"));
+        }
+        if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            return Some(("jpg", "image/jpeg"));
+        }
+        if bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+            return Some(("webp", "image/webp"));
+        }
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            return Some(("gif", "image/gif"));
+        }
+        None
+    }
+
+    /// Why an upload cannot be saved, if it cannot.
+    pub fn problem(bytes: &[u8]) -> Option<&'static str> {
+        if bytes.is_empty() {
+            return Some("empty");
+        }
+        if bytes.len() > MAX_BYTES {
+            return Some("too_large");
+        }
+        if image_kind(bytes).is_none() {
+            return Some("bad_type");
+        }
+        None
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod avatar_upload_tests {
+    use super::avatar_upload::{image_kind, problem, MAX_BYTES};
+
+    #[test]
+    fn detects_supported_image_types_from_their_own_bytes() {
+        assert_eq!(
+            image_kind(b"\x89PNG\r\n\x1a\nrest"),
+            Some(("png", "image/png"))
+        );
+        assert_eq!(image_kind(b"\xff\xd8\xffrest"), Some(("jpg", "image/jpeg")));
+        assert_eq!(
+            image_kind(b"RIFF____WEBPrest"),
+            Some(("webp", "image/webp"))
+        );
+        assert_eq!(image_kind(b"GIF89arest"), Some(("gif", "image/gif")));
+        assert_eq!(image_kind(b"not an image"), None);
+        assert_eq!(image_kind(b""), None);
+    }
+
+    #[test]
+    fn rejects_empty_oversized_and_non_image_uploads() {
+        assert_eq!(problem(b""), Some("empty"));
+        assert_eq!(problem(b"not an image"), Some("bad_type"));
+        assert_eq!(problem(&vec![0u8; MAX_BYTES + 1]), Some("too_large"));
+        assert_eq!(problem(b"\x89PNG\r\n\x1a\n"), None);
+    }
+}
+
 #[cfg(feature = "ssr")]
 #[tokio::main]
 async fn main() {
@@ -983,6 +1212,18 @@ async fn main() {
     use leptos::prelude::*;
     use leptos_axum::{generate_route_list, LeptosRoutes};
     use edunexa::app::*;
+
+    fn supabase_url() -> &'static str {
+        edunexa::runtime_config::supabase_url()
+    }
+
+    fn supabase_key() -> &'static str {
+        edunexa::runtime_config::supabase_publishable_key()
+    }
+
+    fn auth_cookie_base() -> String {
+        edunexa::runtime_config::auth_cookie_base()
+    }
 
     fn is_slug(segment: &str) -> bool {
         !segment.is_empty()
@@ -993,9 +1234,6 @@ async fn main() {
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             })
     }
-
-    const SUPABASE_URL: &str = "https://yloagrmcpgpaxeohinzh.supabase.co";
-    const SUPABASE_PUBLISHABLE_KEY: &str = "sb_publishable_si6qPzCE5_q8wZ-W1EaxsA_S9lhBCJX";
 
     fn percent_decode(input: &str) -> String {
         let bytes = input.as_bytes();
@@ -1094,20 +1332,28 @@ async fn main() {
     ) -> axum::response::Response {
         use axum::response::IntoResponse;
         let headers_clone = req.headers().clone();
+        let cookie_header = headers_clone
+            .get(axum::http::header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         let body_bytes = axum::body::to_bytes(req.into_body(), 65536).await.unwrap_or_default();
         let logout_form = parse_form(&String::from_utf8_lossy(&body_bytes));
         let scope_global = logout_form.get("scope").map(|v| v == "global").unwrap_or(false);
-        let mut clear_cookie = "sb-yloagrmcpgpaxeohinzh-auth-token=; path=/; max-age=0; SameSite=Lax".to_string();
+        let mut clear_cookies = auth_cookie_names(&cookie_header);
+        clear_cookies.push(auth_cookie_base());
         if let Some((token, _sub, cookie_name)) = session_from_headers(&headers_clone) {
-            clear_cookie = format!("{cookie_name}=; path=/; max-age=0; SameSite=Lax");
+            if !clear_cookies.contains(&cookie_name) {
+                clear_cookies.push(cookie_name);
+            }
             let logout_url = if scope_global {
-                format!("{SUPABASE_URL}/auth/v1/logout?scope=global")
+                format!("{}/auth/v1/logout?scope=global", supabase_url())
             } else {
-                format!("{SUPABASE_URL}/auth/v1/logout")
+                format!("{}/auth/v1/logout", supabase_url())
             };
             let _ = reqwest::Client::new()
                 .post(&logout_url)
-                .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                .header("apikey", supabase_key())
                 .bearer_auth(token)
                 .send()
                 .await;
@@ -1115,12 +1361,22 @@ async fn main() {
         let mut response = axum::response::Response::builder()
             .status(axum::http::StatusCode::SEE_OTHER)
             .header(axum::http::header::LOCATION, "/login")
-            .header(axum::http::header::SET_COOKIE, &clear_cookie)
             .body(axum::body::Body::empty())
             .expect("valid logout response");
+        for name in clear_cookies {
+            let cookie = format!("{name}=; path=/; max-age=0; SameSite=Lax");
+            if let Ok(value) = cookie.parse() {
+                response
+                    .headers_mut()
+                    .append(axum::http::header::SET_COOKIE, value);
+            }
+        }
         response.headers_mut().append(
             axum::http::header::SET_COOKIE,
-            "sb-yloagrmcpgpaxeohinzh-auth-loggedout=1; path=/; max-age=1800; SameSite=Lax"
+            format!(
+                "{}-loggedout=1; path=/; max-age=1800; SameSite=Lax",
+                auth_cookie_base()
+            )
                 .parse()
                 .expect("valid marker cookie"),
         );
@@ -1145,8 +1401,8 @@ async fn main() {
             return redirect("/courses");
         };
         let _ = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/rest/v1/enrollments"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/rest/v1/enrollments", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .header("Prefer", "return=minimal")
             .json(&serde_json::json!({ "student_id": sub, "course_id": course_id }))
@@ -1182,8 +1438,8 @@ async fn main() {
 
     async fn sb_get_value(token: &str, path: &str) -> Option<serde_json::Value> {
         reqwest::Client::new()
-            .get(format!("{SUPABASE_URL}{path}"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .get(format!("{}{path}", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .send()
             .await
@@ -1227,6 +1483,9 @@ async fn main() {
             };
             if let Some(lessons) = module.get("lessons").and_then(|v| v.as_array()) {
                 for lesson in lessons {
+                    if lesson.get("is_published").and_then(|v| v.as_bool()) != Some(true) {
+                        continue;
+                    }
                     let title = lesson.get("title").and_then(|v| v.as_str()).unwrap_or("");
                     if slugify_main(title) == lesson_slug {
                         let lesson_id = lesson.get("id")?.as_str()?.to_string();
@@ -1270,7 +1529,13 @@ async fn main() {
             .get(axum::http::header::ACCEPT)
             .and_then(|v| v.to_str().ok())
             .map(|v| v.contains("application/json"))
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || req
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.contains("application/json"))
+                .unwrap_or(false);
         let lesson_url = format!("/courses/{course_slug}/{lesson_slug}");
         let Some((token, sub, _)) = session_from_headers(req.headers()) else {
             return redirect_to("/login");
@@ -1288,9 +1553,10 @@ async fn main() {
             || form.get("format").map(|v| v == "json").unwrap_or(false);
         let saved = reqwest::Client::new()
             .post(format!(
-                "{SUPABASE_URL}/rest/v1/lesson_progress?on_conflict=student_id,lesson_id"
+                "{}/rest/v1/lesson_progress?on_conflict=student_id,lesson_id",
+                supabase_url()
             ))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .header("Prefer", "resolution=merge-duplicates,return=minimal")
             .json(&serde_json::json!({
@@ -1317,6 +1583,157 @@ async fn main() {
                 } else {
                     redirect_to(&format!("{lesson_url}?complete_error=1"))
                 }
+            }
+        }
+    }
+
+    /// Account-scoped learning state (project drafts/checkpoints and guided
+    /// step state). The browser's localStorage is only an offline cache.
+    /// All Supabase calls use the student's own JWT, so RLS still decides access;
+    /// this handler never uses a service-role key.
+    async fn learning_state_handler(
+        req: axum::http::Request<axum::body::Body>,
+        course_slug: &str,
+        lesson_slug: &str,
+    ) -> axum::response::Response {
+        let unauthorized = serde_json::json!({
+            "ok": false,
+            "error": "Sign in to save your learning progress."
+        });
+        let Some((token, sub, _)) = session_from_headers(req.headers()) else {
+            return json_response(axum::http::StatusCode::UNAUTHORIZED, &unauthorized);
+        };
+        let Some((_course_id, lesson_id, _module_sort, _lesson_sort)) =
+            resolve_lesson(&token, course_slug, lesson_slug).await
+        else {
+            return json_response(
+                axum::http::StatusCode::NOT_FOUND,
+                &serde_json::json!({ "ok": false, "error": "Lesson not found." }),
+            );
+        };
+        let bytes = axum::body::to_bytes(req.into_body(), 400_000)
+            .await
+            .unwrap_or_default();
+        let payload: serde_json::Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) => {
+                return json_response(
+                    axum::http::StatusCode::BAD_REQUEST,
+                    &serde_json::json!({ "ok": false, "error": "Invalid request." }),
+                )
+            }
+        };
+        let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        if !matches!(kind, "guided" | "project" | "v2") {
+            return json_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "ok": false, "error": "Unknown learning state kind." }),
+            );
+        }
+        let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("load");
+        let client = reqwest::Client::new();
+        if action == "load" {
+            let url = format!(
+                "{}/rest/v1/learning_state?select=state&student_id=eq.{sub}&lesson_id=eq.{lesson_id}&kind=eq.{kind}",
+                supabase_url()
+            );
+            let result = client
+                .get(url)
+                .header("apikey", supabase_key())
+                .bearer_auth(&token)
+                .send()
+                .await;
+            return match result {
+                Ok(resp) if resp.status().is_success() => {
+                    let rows: serde_json::Value =
+                        resp.json().await.unwrap_or_else(|_| serde_json::json!([]));
+                    let state = rows
+                        .get(0)
+                        .and_then(|row| row.get("state"))
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null);
+                    json_response(
+                        axum::http::StatusCode::OK,
+                        &serde_json::json!({ "ok": true, "state": state }),
+                    )
+                }
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    eprintln!("learning-state load failed: upstream {status}: {body}");
+                    json_response(
+                        axum::http::StatusCode::BAD_GATEWAY,
+                        &serde_json::json!({ "ok": false, "error": "Could not load saved progress." }),
+                    )
+                }
+                Err(error) => {
+                    eprintln!("learning-state load failed: {error}");
+                    json_response(
+                        axum::http::StatusCode::BAD_GATEWAY,
+                        &serde_json::json!({ "ok": false, "error": "Could not load saved progress." }),
+                    )
+                }
+            };
+        }
+        if action != "save" {
+            return json_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "ok": false, "error": "Unknown learning state action." }),
+            );
+        }
+        let state = payload
+            .get("state")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        if !state.is_object() {
+            return json_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                &serde_json::json!({ "ok": false, "error": "Learning state must be an object." }),
+            );
+        }
+        if state.to_string().len() > 200_000 {
+            return json_response(
+                axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                &serde_json::json!({ "ok": false, "error": "Learning state is too large." }),
+            );
+        }
+        let result = client
+            .post(format!(
+                "{}/rest/v1/learning_state?on_conflict=student_id,lesson_id,kind",
+                supabase_url()
+            ))
+            .header("apikey", supabase_key())
+            .bearer_auth(&token)
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&serde_json::json!({
+                "student_id": sub,
+                "lesson_id": lesson_id,
+                "kind": kind,
+                "state": state,
+                "updated_at": iso_now(),
+            }))
+            .send()
+            .await;
+        match result {
+            Ok(resp) if resp.status().is_success() => json_response(
+                axum::http::StatusCode::OK,
+                &serde_json::json!({ "ok": true }),
+            ),
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                eprintln!("learning-state save failed: upstream {status}: {body}");
+                json_response(
+                    axum::http::StatusCode::BAD_GATEWAY,
+                    &serde_json::json!({ "ok": false, "error": "Could not save progress." }),
+                )
+            }
+            Err(error) => {
+                eprintln!("learning-state save failed: {error}");
+                json_response(
+                    axum::http::StatusCode::BAD_GATEWAY,
+                    &serde_json::json!({ "ok": false, "error": "Could not save progress." }),
+                )
             }
         }
     }
@@ -1561,7 +1978,7 @@ async fn main() {
 
     fn append_session_cookies(headers: &mut axum::http::HeaderMap, session_json: &str) {
         let encoded = percent_encode(session_json);
-        let base = "sb-yloagrmcpgpaxeohinzh-auth-token";
+        let base = auth_cookie_base();
         let mut append = |name: &str, value: &str| {
             let cookie = format!("{name}={value}; path=/; max-age=2592000; SameSite=Lax");
             if let Ok(v) = cookie.parse() {
@@ -1569,7 +1986,7 @@ async fn main() {
             }
         };
         if encoded.len() <= 3000 {
-            append(base, &encoded);
+            append(&base, &encoded);
         } else {
             let mut idx = 0;
             let mut rest = encoded.as_str();
@@ -1655,12 +2072,85 @@ async fn main() {
         course_slug: &str,
         lesson_slug: &str,
     ) -> Result<(u32, u32), guided_lesson::GuidedLessonError> {
+        // Local draft preview: resolve straight from the compiled curriculum so
+        // all eight Module 3 lessons can run code without production rows. It is
+        // enabled only by the local env switch, never in production.
+        if edunexa::app::local_draft_preview_enabled() && require_admin(token).await {
+            if let Some(pair) = resolve_local_draft_lesson(course_slug, lesson_slug) {
+                return Ok(pair);
+            }
+        }
+        // Admins may review unpublished lessons in the draft preview. The
+        // lessons RLS policy hides drafts from the normal embed, so the
+        // preview resolves through the admin RPC instead.
+        if require_admin(token).await {
+            if let Some(pair) = resolve_admin_preview_lesson(token, course_slug, lesson_slug).await {
+                return Ok(pair);
+            }
+        }
         let token = token.to_string();
         guided_lesson::resolve_with(course_slug, lesson_slug, move |path| {
             let token = token.clone();
             async move { sb_get_value(&token, &path).await }
         })
         .await
+    }
+
+    /// Resolves a lesson slug against the compiled curriculum for the local
+    /// draft preview. It performs no database lookup at all.
+    fn resolve_local_draft_lesson(course_slug: &str, lesson_slug: &str) -> Option<(u32, u32)> {
+        if course_slug != edunexa::app::PYTHON_GUIDED_COURSE_SLUG {
+            return None;
+        }
+        for module in 1..=3u32 {
+            for sort_order in 1..=13u32 {
+                if let Some(lesson) = edunexa::app::guided_lesson_in_module(module, sort_order) {
+                    if slugify_main(lesson.title) == lesson_slug {
+                        return Some((module, sort_order));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Resolves a draft lesson for the admin preview using the
+    /// administrator-authorised content RPC. Enrollment is not required here:
+    /// the caller has already proved administrator access.
+    async fn resolve_admin_preview_lesson(
+        token: &str,
+        course_slug: &str,
+        lesson_slug: &str,
+    ) -> Option<(u32, u32)> {
+        let courses = sb_get_value(
+            token,
+            "/rest/v1/courses?select=id,title,slug&is_published=eq.true",
+        )
+        .await?;
+        let course = courses.as_array()?.iter().find(|c| {
+            let source = c
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| c.get("title").and_then(|v| v.as_str()).unwrap_or(""));
+            slugify_main(source) == course_slug
+        })?;
+        let course_id = course.get("id")?.as_str()?;
+        let modules = edunexa::app::load_admin_content(token, course_id).await;
+        for module in &modules {
+            for lesson in &module.lessons {
+                if slugify_main(&lesson.title) != lesson_slug {
+                    continue;
+                }
+                let module_sort = u32::try_from(module.sort_order).ok()?;
+                let lesson_sort = u32::try_from(lesson.sort_order).ok()?;
+                if edunexa::app::guided_lesson_in_module(module_sort, lesson_sort).is_none() {
+                    return None;
+                }
+                return Some((module_sort, lesson_sort));
+            }
+        }
+        None
     }
 
     async fn project_run_handler(
@@ -1707,8 +2197,8 @@ async fn main() {
             return json_response(axum::http::StatusCode::UNAUTHORIZED, &unauthorized_body);
         };
         let verified = reqwest::Client::new()
-            .get(format!("{SUPABASE_URL}/auth/v1/user"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .get(format!("{}/auth/v1/user", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(&token)
             .send()
             .await;
@@ -1744,8 +2234,8 @@ async fn main() {
                 return redirect_to("/login?mode=recovery&err_pw=1");
             };
             let result = reqwest::Client::new()
-                .put(format!("{SUPABASE_URL}/auth/v1/user"))
-                .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                .put(format!("{}/auth/v1/user", supabase_url()))
+                .header("apikey", supabase_key())
                 .bearer_auth(token)
                 .json(&serde_json::json!({ "password": password }))
                 .send()
@@ -1778,8 +2268,8 @@ async fn main() {
             ));
         }
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=password"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/token?grant_type=password", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({ "email": email, "password": password }))
             .send()
             .await;
@@ -1842,8 +2332,8 @@ async fn main() {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("127.0.0.1:3000");
         let _ = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/recover"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/recover", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({
                 "email": email,
                 "redirect_to": format!("http://{host}/login?mode=recovery")
@@ -1899,8 +2389,8 @@ async fn main() {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("127.0.0.1:3000");
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/signup"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/signup", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({
                 "email": email,
                 "password": password,
@@ -1955,16 +2445,24 @@ async fn main() {
         body: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let resp = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/rest/v1/rpc/{name}"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/rest/v1/rpc/{name}", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(token)
             .json(&body)
             .send()
             .await
             .map_err(|_| "Could not reach the server.".to_string())?;
         if resp.status().is_success() {
-            resp.json::<serde_json::Value>()
+            // Supabase RPCs that return void send an empty success body.
+            // Treating that as invalid JSON showed a false error after a real save.
+            let body = resp
+                .text()
                 .await
+                .map_err(|_| "Unexpected response from the server.".to_string())?;
+            if body.trim().is_empty() {
+                return Ok(serde_json::Value::Null);
+            }
+            serde_json::from_str(&body)
                 .map_err(|_| "Unexpected response from the server.".to_string())
         } else {
             let msg = resp
@@ -1984,7 +2482,10 @@ async fn main() {
     }
 
     fn notice_redirect(path: &str, notice: &str) -> axum::response::Response {
-        redirect_to(&format!("{path}?notice={}", percent_encode(notice)))
+        // Paths such as /admin/courses?course=... already carry a query string.
+        // Using a second '?' folded the course id and notice into one broken value.
+        let separator = if path.contains('?') { '&' } else { '?' };
+        redirect_to(&format!("{path}{separator}notice={}", percent_encode(notice)))
     }
 
     fn parse_int_field(form: &std::collections::HashMap<String, String>, key: &str, field: &str) -> Result<i64, String> {
@@ -2017,7 +2518,8 @@ async fn main() {
         if name.chars().count() < 2 { errs.push("err_name=1".to_string()); }
         if !valid_mobile(&mobile) { errs.push("err_mobile=1".to_string()); }
         if college.chars().count() < 2 { errs.push("err_college=1".to_string()); }
-        if degree.chars().count() < 2 { errs.push("err_degree=1".to_string()); }
+        // Degree is optional on profile edit: a blank degree must not block
+        // saving contact fields (registration still requires it).
         let preserved = format!(
             "name={}&mobile={}&college={}&degree={}",
             percent_encode(&name),
@@ -2029,8 +2531,8 @@ async fn main() {
             return redirect_to(&format!("/profile?{}&{}", errs.join("&"), preserved));
         }
         let result = reqwest::Client::new()
-            .patch(format!("{SUPABASE_URL}/rest/v1/student_profiles?id=eq.{sub}"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .patch(format!("{}/rest/v1/student_profiles?id=eq.{sub}", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(&token)
             .header("Prefer", "return=representation")
             .json(&serde_json::json!({
@@ -2057,6 +2559,136 @@ async fn main() {
                 percent_encode("Could not save your profile. Try again."),
                 preserved
             )),
+        }
+    }
+
+    async fn profile_avatar_handler(
+        req: axum::http::Request<axum::body::Body>,
+    ) -> axum::response::Response {
+        let headers = req.headers().clone();
+        let bytes = axum::body::to_bytes(req.into_body(), 65536).await.unwrap_or_default();
+        let form = parse_form(&String::from_utf8_lossy(&bytes));
+        let Some((token, sub, _)) = session_from_headers(&headers) else {
+            return redirect_to("/login?redirect=/profile");
+        };
+        let avatar_id = form.get("avatar_id").cloned().unwrap_or_default();
+        let avatar_id = avatar_id.trim().to_string();
+        if !edunexa::inkfolk_studio::is_valid_preset_id(&avatar_id) {
+            return redirect_to("/profile?err_avatar=1");
+        }
+        let result = reqwest::Client::new()
+            .patch(format!("{}/rest/v1/student_profiles?id=eq.{sub}", supabase_url()))
+            .header("apikey", supabase_key())
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "avatar_id": avatar_id,
+                // shortcut: the previously uploaded file stays in the bucket
+                // when the extension changes; delete it if avatars pile up.
+                "avatar_image_path": serde_json::Value::Null,
+                "updated_at": iso_now()
+            }))
+            .send()
+            .await;
+        match result {
+            Ok(resp) if resp.status().is_success() => redirect_to("/profile?avatar_saved=1"),
+            Ok(resp) => {
+                let msg = resp
+                    .json::<serde_json::Value>()
+                    .await
+                    .map(|v| auth_error_message(&v))
+                    .unwrap_or_else(|_| "Could not save the profile picture.".to_string());
+                eprintln!("avatar preset save failed: {msg}");
+                redirect_to("/profile?err_avatar=1")
+            }
+            Err(_) => {
+                eprintln!("avatar preset save failed: request error");
+                redirect_to("/profile?err_avatar=1")
+            }
+        }
+    }
+
+    async fn profile_avatar_upload_handler(
+        headers: axum::http::HeaderMap,
+        mut multipart: axum::extract::Multipart,
+    ) -> axum::response::Response {
+        let Some((token, sub, _)) = session_from_headers(&headers) else {
+            return redirect_to("/login?redirect=/profile");
+        };
+        let mut photo: Option<Vec<u8>> = None;
+        loop {
+            match multipart.next_field().await {
+                Ok(Some(field)) => {
+                    if field.name().unwrap_or("") == "photo" {
+                        photo = Some(field.bytes().await.unwrap_or_default().to_vec());
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    eprintln!("avatar upload could not be read");
+                    return redirect_to("/profile?err_avatar=1");
+                }
+            }
+        }
+        let Some(photo) = photo else {
+            return redirect_to("/profile?err_avatar=1");
+        };
+        if let Some(reason) = avatar_upload::problem(&photo) {
+            eprintln!("avatar upload rejected: {reason}");
+            return redirect_to("/profile?err_avatar=1");
+        }
+        let Some((ext, content_type)) = avatar_upload::image_kind(&photo) else {
+            return redirect_to("/profile?err_avatar=1");
+        };
+        let path = format!("avatars/{sub}/avatar.{ext}");
+        let uploaded = reqwest::Client::new()
+            .post(format!("{}/storage/v1/object/{path}", supabase_url()))
+            .header("apikey", supabase_key())
+            .bearer_auth(&token)
+            .header("content-type", content_type)
+            .header("x-upsert", "true")
+            .body(photo)
+            .send()
+            .await;
+        match uploaded {
+            Ok(resp) if resp.status().is_success() => {}
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                let detail: String = body.chars().take(300).collect();
+                eprintln!("avatar upload to storage failed: status {status}: {detail}");
+                return redirect_to("/profile?err_avatar=1");
+            }
+            Err(_) => {
+                eprintln!("avatar upload to storage failed: request error");
+                return redirect_to("/profile?err_avatar=1");
+            }
+        }
+        let result = reqwest::Client::new()
+            .patch(format!("{}/rest/v1/student_profiles?id=eq.{sub}", supabase_url()))
+            .header("apikey", supabase_key())
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "avatar_id": serde_json::Value::Null,
+                "avatar_image_path": path,
+                "updated_at": iso_now()
+            }))
+            .send()
+            .await;
+        match result {
+            Ok(resp) if resp.status().is_success() => redirect_to("/profile?avatar_saved=1"),
+            Ok(resp) => {
+                let msg = resp
+                    .json::<serde_json::Value>()
+                    .await
+                    .map(|v| auth_error_message(&v))
+                    .unwrap_or_else(|_| "Could not save the profile picture.".to_string());
+                eprintln!("avatar photo save failed: {msg}");
+                redirect_to("/profile?err_avatar=1")
+            }
+            Err(_) => {
+                eprintln!("avatar photo save failed: request error");
+                redirect_to("/profile?err_avatar=1")
+            }
         }
     }
 
@@ -2118,8 +2750,8 @@ async fn main() {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("127.0.0.1:3000");
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/auth/v1/recover"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/auth/v1/recover", supabase_url()))
+            .header("apikey", supabase_key())
             .json(&serde_json::json!({
                 "email": email,
                 "redirect_to": format!("http://{host}/login")
@@ -2152,8 +2784,8 @@ async fn main() {
         };
         let competition_id = form.get("competition_id").cloned().unwrap_or_default();
         let result = reqwest::Client::new()
-            .post(format!("{SUPABASE_URL}/rest/v1/competition_registrations"))
-            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .post(format!("{}/rest/v1/competition_registrations", supabase_url()))
+            .header("apikey", supabase_key())
             .bearer_auth(&token)
             .header("Prefer", "return=minimal")
             .json(&serde_json::json!({
@@ -2187,6 +2819,218 @@ async fn main() {
                 }
             }
             Err(_) => notice_redirect("/competitions", "Could not register for this competition."),
+        }
+    }
+
+    async fn admin_create_competition_handler(
+        headers: axum::http::HeaderMap,
+        mut multipart: axum::extract::Multipart,
+    ) -> axum::response::Response {
+        let Some((token, _sub, _)) = session_from_headers(&headers) else {
+            return redirect_to("/login?redirect=/admin/competitions");
+        };
+        if !require_admin(&token).await {
+            return notice_redirect("/admin/competitions", "Administrator access is required.");
+        }
+        let (mut title, mut description, mut start_at, mut end_at, mut deadline) = (
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+        let (mut points, mut prize, mut fee) = (0i64, 0i64, 0i64);
+        let mut bad_number = false;
+        let parse_count = |raw: &str| -> Option<i64> {
+            let text = raw.trim();
+            if text.is_empty() {
+                return Some(0);
+            }
+            match text.parse::<i64>() {
+                Ok(v) if (0..=2_147_483_647).contains(&v) => Some(v),
+                _ => None,
+            }
+        };
+        let mut image: Option<(Vec<u8>, String)> = None;
+        loop {
+            match multipart.next_field().await {
+                Ok(Some(field)) => {
+                    let name = field.name().unwrap_or("").to_string();
+                    match name.as_str() {
+                        "title" => title = field.text().await.unwrap_or_default(),
+                        "description" => description = field.text().await.unwrap_or_default(),
+                        "start_at" => start_at = field.text().await.unwrap_or_default(),
+                        "end_at" => end_at = field.text().await.unwrap_or_default(),
+                        "registration_deadline" => {
+                            deadline = field.text().await.unwrap_or_default()
+                        }
+                        "points_available" => {
+                            let raw = field.text().await.unwrap_or_default();
+                            match parse_count(&raw) {
+                                Some(v) => points = v,
+                                None => bad_number = true,
+                            }
+                        }
+                        "prize_inr" => {
+                            let raw = field.text().await.unwrap_or_default();
+                            match parse_count(&raw) {
+                                Some(v) => prize = v,
+                                None => bad_number = true,
+                            }
+                        }
+                        "entry_fee_inr" => {
+                            let raw = field.text().await.unwrap_or_default();
+                            match parse_count(&raw) {
+                                Some(v) => fee = v,
+                                None => bad_number = true,
+                            }
+                        }
+                        "image" => {
+                            let ctype = field.content_type().unwrap_or("").to_string();
+                            let bytes = field.bytes().await.unwrap_or_default();
+                            if !bytes.is_empty() {
+                                image = Some((bytes.to_vec(), ctype));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    return notice_redirect("/admin/competitions", "The upload could not be read.");
+                }
+            }
+        }
+        if bad_number {
+            return notice_redirect(
+                "/admin/competitions",
+                "Points and ₹ amounts must be whole numbers from 0 upwards.",
+            );
+        }
+        if title.trim().is_empty() {
+            return notice_redirect("/admin/competitions", "Title is required.");
+        }
+        if points < 0 || prize < 0 || fee < 0 {
+            return notice_redirect(
+                "/admin/competitions",
+                "Points and ₹ amounts cannot be negative.",
+            );
+        }
+        let parse_local = |value: &str| -> Option<chrono::NaiveDateTime> {
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
+                .ok()
+                .or_else(|| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S").ok())
+        };
+        let (Some(start), Some(end), Some(deadline_at)) = (
+            parse_local(start_at.trim()),
+            parse_local(end_at.trim()),
+            parse_local(deadline.trim()),
+        ) else {
+            return notice_redirect(
+                "/admin/competitions",
+                "Start, end and registration deadline need valid dates.",
+            );
+        };
+        if end <= start {
+            return notice_redirect("/admin/competitions", "End must be after the start.");
+        }
+        if deadline_at > start {
+            return notice_redirect(
+                "/admin/competitions",
+                "Registration deadline must be on or before the start.",
+            );
+        }
+        let image_file = match image {
+            Some((bytes, ctype)) => {
+                let ext = match ctype.as_str() {
+                    "image/png" => "png",
+                    "image/jpeg" => "jpg",
+                    "image/webp" => "webp",
+                    _ => {
+                        return notice_redirect(
+                            "/admin/competitions",
+                            "Image must be a PNG, JPEG or WebP file.",
+                        );
+                    }
+                };
+                if bytes.len() > 2_000_000 {
+                    return notice_redirect(
+                        "/admin/competitions",
+                        "Image must be 2 MB or smaller.",
+                    );
+                }
+                Some((bytes, ext))
+            }
+            None => None,
+        };
+        let mut image_url: Option<String> = None;
+        let mut saved_image_path: Option<std::path::PathBuf> = None;
+        if let Some((bytes, ext)) = image_file {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let filename = format!("comp-{nanos:x}.{ext}");
+            let assets_dir = std::env::var("EDUNEXA_STATIC_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| {
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("..")
+                        .join("static")
+                        .join("assets")
+                });
+            let dir = assets_dir.join("competition-images");
+            let path = dir.join(&filename);
+            if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&path, &bytes).is_ok() {
+                saved_image_path = Some(path);
+                image_url = Some(format!("/assets/competition-images/{filename}"));
+            } else {
+                return notice_redirect(
+                    "/admin/competitions",
+                    "Could not save the uploaded image.",
+                );
+            }
+        }
+        let slug_base: String = title
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        let slug_base = if slug_base.is_empty() {
+            "competition".to_string()
+        } else {
+            slug_base
+        };
+        let ist = |value: chrono::NaiveDateTime| format!("{}+05:30", value.format("%Y-%m-%dT%H:%M:%S"));
+        match admin_rpc(
+            &token,
+            "admin_create_competition",
+            serde_json::json!({
+                "p_title": title.trim(),
+                "p_slug": slug_base,
+                "p_description": description.trim(),
+                "p_start_at": ist(start),
+                "p_end_at": ist(end),
+                "p_registration_deadline": ist(deadline_at),
+                "p_points_available": points,
+                "p_prize_inr": prize,
+                "p_entry_fee_inr": fee,
+                "p_image_url": image_url,
+            }),
+        )
+        .await
+        {
+            Ok(_) => notice_redirect("/admin/competitions", "Competition launched."),
+            Err(msg) => {
+                if let Some(path) = saved_image_path {
+                    let _ = std::fs::remove_file(path);
+                }
+                notice_redirect("/admin/competitions", &msg)
+            }
         }
     }
 
@@ -2452,7 +3296,7 @@ async fn main() {
 
     fn session_cookie_strings(session_json: &str) -> Vec<String> {
         let encoded = percent_encode(session_json);
-        let base = "sb-yloagrmcpgpaxeohinzh-auth-token";
+        let base = auth_cookie_base();
         let mut out = Vec::new();
         if encoded.len() <= 3000 {
             out.push(format!("{base}={encoded}; path=/; max-age=2592000; SameSite=Lax"));
@@ -2516,8 +3360,8 @@ async fn main() {
             Some(cookies) => cookies,
             None => {
                 let resp = reqwest::Client::new()
-                    .post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token"))
-                    .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+                    .post(format!("{}/auth/v1/token?grant_type=refresh_token", supabase_url()))
+                    .header("apikey", supabase_key())
                     .json(&serde_json::json!({ "refresh_token": refresh_token.clone() }))
                     .send()
                     .await
@@ -2588,10 +3432,23 @@ async fn main() {
             }
         }
         // Fixed-name wasm/js/css must revalidate so new builds are never masked by heuristic cache.
-        if path.starts_with("/pkg/") || path.starts_with("/assets/") || path == "/edunexa-learning-ui.css" {
+        if path.starts_with("/pkg/") || path.starts_with("/assets/") || path == "/edunexa-learning-ui.css" || path == "/learn-v2.css" {
             response.headers_mut().insert(
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("no-cache"),
+            );
+        } else if response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.starts_with("text/html"))
+            .unwrap_or(false)
+        {
+            // Pages are rendered per student and per database state. Reusing a
+            // cached document could show a previous outline or curriculum.
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
             );
         }
         response.into_response()
@@ -2617,6 +3474,11 @@ async fn main() {
                 if matches!(rest.len(), 1 | 2) && rest.iter().all(|s| is_slug(s)) =>
             {
                 Some(format!("/courses/{}", rest.join("/")))
+            }
+            ["courses", "python-programming-basic", slug] => {
+                legacy_lesson_redirect(slug).map(|target| {
+                    format!("/courses/python-programming-basic/{target}")
+                })
             }
             _ => None,
         };
@@ -2688,6 +3550,9 @@ async fn main() {
                 ["courses", c, l, "project-run"] => {
                     return project_run_handler(req, c, l).await;
                 }
+                ["courses", c, l, "learning-state"] => {
+                    return learning_state_handler(req, c, l).await;
+                }
                 ["playground", "run"] => {
                     return playground_run_handler(req).await;
                 }
@@ -2745,6 +3610,14 @@ async fn main() {
         response
     }
 
+    if let Err(message) = edunexa::runtime_config::try_current() {
+        eprintln!("EduNexa configuration error: {message}");
+        std::process::exit(1);
+    }
+    log!(
+        "runtime environment: {}",
+        edunexa::runtime_config::current().environment.as_str()
+    );
     let conf = get_configuration(None).unwrap();
     let addr = conf.leptos_options.site_addr;
     let leptos_options = conf.leptos_options;
@@ -2762,6 +3635,18 @@ async fn main() {
     let app = Router::new()
         .route("/logout", axum::routing::post(logout_handler))
         .route("/courses/enroll", axum::routing::post(enroll_handler))
+        .route("/profile/avatar", axum::routing::post(profile_avatar_handler))
+        .route(
+            "/profile/avatar/upload",
+            axum::routing::post(profile_avatar_upload_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(3_000_000)),
+        )
+        .route("/api/search", axum::routing::get(search_api_handler))
+        .route(
+            "/admin/competitions/create",
+            axum::routing::post(admin_create_competition_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(3_000_000)),
+        )
         .nest_service("/assets", tower_http::services::ServeDir::new(assets_dir))
         .leptos_routes(&leptos_options, routes, {
             let leptos_options = leptos_options.clone();

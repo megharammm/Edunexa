@@ -49,7 +49,7 @@ Follow this order. It prevents most beginner confusion.
 
 A correct run looks like this:
 
-\`\`\`text
+\`\`\`terminal
 PS C:\\Users\\You\\python-basics> py hello.py
 Hello, VS Code!
 \`\`\`
