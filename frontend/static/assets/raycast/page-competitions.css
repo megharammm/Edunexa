@@ -261,6 +261,11 @@
     display: none;
   }
 
+  .board-table th:nth-child(4),
+  .board-table td:nth-child(4) {
+    display: none;
+  }
+
   .board-table .board-points-sub {
     display: block;
     margin-top: 2px;
@@ -545,6 +550,16 @@
   .seg-tab { height: 28px; padding: 0 12px; font-size: 12px; }
   }
 
+/* Mobile: .content is a grid, so this item otherwise sizes to its
+   min-content and clips the last tabs. Letting it shrink to the
+   viewport engages the horizontal scroll defined above. */
+@media (max-width: 720px) {
+  .seg-tabs {
+    min-width: 0;
+    max-width: calc(100vw - 32px);
+  }
+}
+
 .comp-desc {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -581,4 +596,177 @@
   color: var(--color-mist);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.comp-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.comp-title-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.board-rank {
+  display: inline-flex;
+  min-width: 26px;
+  justify-content: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background-color: var(--wash-1);
+  font-weight: 600;
+}
+
+.board-rank-1 {
+  background-color: var(--color-mist);
+  color: var(--color-iron);
+  border-color: transparent;
+}
+
+.board-rank-2 {
+  background-color: var(--wash-3);
+  color: var(--color-pure-white);
+}
+
+.board-rank-3 {
+  border-color: var(--color-mist);
+  color: var(--color-mist);
+}
+
+.board-you {
+  display: inline-flex;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background-color: var(--color-mist);
+  color: var(--color-iron);
+  font-size: var(--text-10);
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.comp-detail {
+  display: grid;
+  gap: var(--space-16);
+  margin-top: var(--space-16);
+  min-width: 0;
+}
+
+.comp-detail-title {
+  margin: 0;
+  color: var(--color-pure-white);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+}
+
+.comp-detail-desc {
+  margin: 0;
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+.comp-detail-img {
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-16);
+}
+
+.comp-detail-panel {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.comp-detail-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: var(--space-8);
+  color: var(--color-ash);
+  font-size: var(--text-13);
+  line-height: 1.5;
+}
+
+.comp-detail-steps li::marker {
+  color: var(--color-mist);
+}
+
+@media (max-width: 720px) {
+  .comp-detail-title {
+    font-size: 22px;
+  }
+}
+
+/* Competition achievements (Phase 3A): indicators for achievements this
+   competition's submission genuinely earned. Violet matches the earned
+   achievement cards on the profile page. */
+
+.comp-achievement-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.comp-achievement-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid rgba(167, 139, 250, .45);
+  border-radius: var(--radius-pill);
+  background-color: rgba(124, 58, 237, .16);
+  color: #ddd6fe;
+  font-size: var(--text-11);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.comp-achievement-chip-mark {
+  color: #c4b5fd;
+  font-weight: 700;
+}
+
+.comp-detail-achievements {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.comp-detail-achievements-title {
+  margin: 0;
+  color: var(--color-mist);
+  font-size: var(--text-12);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.comp-detail-achievement-list {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comp-detail-achievement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.comp-detail-achievement-date {
+  color: var(--color-ash);
+  font-size: var(--text-11);
+  line-height: 1.4;
 }
