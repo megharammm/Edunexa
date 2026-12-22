@@ -3,6 +3,18 @@
 
 use super::super::*;
 
+const PROJECT_ICON: &str = "M3 6h7l2 2h9v12H3z M10 12l-2 2 2 2 M14 12l2 2-2 2";
+const PYTHON_HALF: &str = "M14 12V8Q14 2 24 2T34 8V17Q34 23 28 23H19Q12 23 12 30V34H9Q2 34 2 24T9 14H24V12Z M18 7a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0";
+
+fn home_icon(path: &'static str) -> impl IntoView {
+    view! {
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d=path />
+        </svg>
+    }
+}
+
 /// One row of the module trail (a guided lesson or a project host lesson).
 struct HomeRow {
     lesson: LessonData,
@@ -41,6 +53,10 @@ fn continue_label(done_count: usize, total: usize) -> &'static str {
 }
 
 pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyView> {
+    render_home(src, stage, current_student_id().is_some())
+}
+
+fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Option<AnyView> {
     let course = src.course.as_ref()?;
     let detail = src.detail.as_ref()?;
     let course_slug = course_slug_of(course);
@@ -50,7 +66,6 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
         .enrollments
         .iter()
         .any(|enrollment| enrollment.course_id == course.id);
-    let signed_in = current_student_id().is_some();
 
     let mut modules: Vec<(ModuleData, Vec<HomeRow>)> = detail
         .modules
@@ -97,7 +112,9 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
         .count();
     let percent = if total == 0 { 0 } else { done_count * 100 / total };
     let next_row = next_learning_row(&modules);
-    let continue_href = next_row.map(|row| lesson_url(&course_slug, &row.lesson));
+    let selected = stage.and_then(|s| s.parse::<i64>().ok())
+        .filter(|order| modules.iter().any(|(module, _)| module.sort_order == *order));
+    let is_current = |row: &HomeRow| next_row.is_some_and(|next| next.lesson.id == row.lesson.id);
 
     let module_views = modules
         .iter()
@@ -128,14 +145,17 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                     let label = label.clone();
                     view! {
                         <div class="lv-home-row">
-                            <a class="lv-home-project-link" href=href>{label}</a>
+                            <a class="lv-home-project-link" href=href>
+                                {home_icon(PROJECT_ICON)}{label}
+                            </a>
                         </div>
                     }
                 })
                 .collect_view();
-            let is_focus = stage
-                .map(|stage| stage.parse::<i64>().ok() == Some(module.sort_order))
-                .unwrap_or(false);
+            let expanded = selected.map_or_else(
+                || rows.iter().any(is_current),
+                |order| order == module.sort_order,
+            );
             let rows_view = rows
                 .iter()
                 .enumerate()
@@ -143,37 +163,46 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                     let number = format!("{}.{}", module.sort_order, row_index + 1);
                     let state_class = if row.completed {
                         "lv-home-lesson lv-home-lesson-done"
-                    } else if next_row.map(|next| next.lesson.id == row.lesson.id).unwrap_or(false)
-                    {
+                    } else if is_current(row) {
                         "lv-home-lesson lv-home-lesson-next"
                     } else {
                         "lv-home-lesson"
                     };
-                    let kind = if row.is_project {
-                        "Project".to_string()
-                    } else if row.minutes > 0 {
-                        format!("{} min", row.minutes)
+                    let (kind, icon) = if row.title.contains("Assessment") {
+                        ("Assessment", "M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 14l3 3 5-6")
+                    } else if row.is_project {
+                        ("Project", PROJECT_ICON)
                     } else {
-                        "Lesson".to_string()
-                    };
-                    let state_mark = if row.completed {
-                        "✓"
-                    } else if enrolled {
-                        "▶"
-                    } else {
-                        "🔒"
+                        ("Lesson", "M5 3h10l4 4v14H5z M14 3v5h5 M9 12h6 M9 16h4")
                     };
                     let content = view! {
-                        <span class="lv-home-lesson-num">{number}</span>
-                        <span class="lv-home-lesson-title">{row.title.clone()}</span>
-                        <span class="lv-home-lesson-kind">{kind}</span>
-                        <span class="lv-home-lesson-state" aria-hidden="true">{state_mark}</span>
+                        {home_icon(icon)}
+                        <span class="lv-home-copy">
+                            <span class="lv-home-meta">{format!("{kind} {number}")}</span>
+                            <span class="lv-home-lesson-title">{row.title.clone()}</span>
+                        </span>
+                        {(row.minutes > 0).then(|| view! {
+                            <span class="lv-home-meta">{format!("{} min", row.minutes)}</span>
+                        })}
+                        {row.completed.then(|| view! {
+                            <span class="lv-home-check" role="img" aria-label="Completed">
+                                {home_icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6")}
+                            </span>
+                        })}
                     };
                     if enrolled {
                         let lesson_href = lesson_url(&course_slug, &row.lesson);
                         view! {
                             <div class="lv-home-row">
-                                <a class=state_class href=lesson_href>{content}</a>
+                                <a class=state_class href=lesson_href>
+                                    {content}
+                                    {is_current(row).then(|| view! {
+                                        <span class="lv-home-continue">
+                                            {continue_label(done_count, total)}
+                                            {home_icon("M4 12h16m-6-6 6 6-6 6")}
+                                        </span>
+                                    })}
+                                </a>
                             </div>
                         }
                         .into_any()
@@ -187,19 +216,18 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                 })
                 .collect_view();
             view! {
-                <section
-                    class=if is_focus { "lv-home-module lv-home-module-focus" } else { "lv-home-module" }
-                    id=format!("module-{}", module.sort_order)
-                >
-                    <header class="lv-home-module-head">
-                        <div class="lv-home-module-heading">
-                            <h2 class="lv-home-module-title">{format!("Module {}", module.sort_order)}</h2>
-                            <p class="lv-home-module-subtitle">{module.title.clone()}</p>
-                        </div>
-                        <span class="lv-home-module-count">{format!("{module_done}/{}", rows.len())}</span>
-                    </header>
+                <details class="lv-home-module" id=format!("module-{}", module.sort_order) open=expanded>
+                    <summary>
+                        {home_icon("M4 4h16v16H4z M10 8l6 4-6 4z")}
+                        <span class="lv-home-copy">
+                            <strong>{format!("Module {}", module.sort_order)}</strong>
+                            <span>{module.title.clone()}</span>
+                        </span>
+                        <span class="lv-home-meta">{format!("{module_done}/{}", rows.len())}</span>
+                        {home_icon("M6 9l6 6 6-6")}
+                    </summary>
                     <div class="lv-home-lessons">{rows_view}{project_views}</div>
-                </section>
+                </details>
             }
         })
         .collect_view();
@@ -207,32 +235,27 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
     Some(
         view! {
             <div class="learn-v2 lv-home">
-                <header class="lv-header">
-                    <a class="lv-back" href="/courses" aria-label="All courses">"←"</a>
-                    <div class="lv-header-meta">
-                        <span class="lv-header-course">"Python Beginner"</span>
-                        <span class="lv-header-lesson">{course_title.clone()}</span>
-                    </div>
-                    <span class="lv-home-pill">{format!("{done_count}/{total}")}</span>
-                </header>
-                <main class="lv-main">
+                <main class="lv-home-main">
+                    <a class="lv-home-back" href="/courses">{home_icon("M20 12H4m6-6-6 6 6 6")}"All courses"</a>
                     <section class="lv-home-hero">
-                        <p class="lv-eyebrow">"YOUR COURSE"</p>
-                        <h1 class="lv-title">{course_title}</h1>
-                        <p class="lv-body">
+                        <svg class="lv-home-python" viewBox="0 0 48 48" aria-hidden="true">
+                            <path fill="#77b8ff" fill-rule="evenodd" d=PYTHON_HALF />
+                            <path fill="#ffda65" fill-rule="evenodd" transform="rotate(180 24 24)" d=PYTHON_HALF />
+                        </svg>
+                        <h1>{course_title}</h1>
+                        <p>
                             "Three modules, twenty lessons and three projects - short scenes, real animations and a check at the end of each lesson."
                         </p>
                         <div class="lv-home-progress">
-                            <div class="lv-home-bar" role="progressbar" aria-valuenow=percent aria-valuemin="0" aria-valuemax="100">
-                                <span style=format!("width: {percent}%")></span>
-                            </div>
-                            <span class="lv-home-progress-label">
-                                {format!("{done_count} of {total} completed")}
-                            </span>
+                            <span>{format!("{done_count} of {total} completed")}</span>
+                            <strong>{format!("{percent}%")}</strong>
+                        </div>
+                        <div class="lv-home-bar" role="progressbar" aria-label="Course progress" aria-valuenow=percent aria-valuemin="0" aria-valuemax="100">
+                            <span style=format!("width: {percent}%")></span>
                         </div>
                         {if !signed_in {
                             view! {
-                                <a class="lv-btn lv-btn-primary lv-home-continue" href="/login">
+                                <a class="lv-home-continue" href="/login">
                                     "Sign in to start learning"
                                 </a>
                             }
@@ -241,17 +264,10 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                             view! {
                                 <form method="post" action="/courses/enroll" class="lv-home-enroll">
                                     <input type="hidden" name="course_id" value=course.id.clone() />
-                                    <button class="lv-btn lv-btn-primary lv-home-continue" type="submit">
+                                    <button class="lv-home-continue" type="submit">
                                         "Enroll in this course"
                                     </button>
                                 </form>
-                            }
-                            .into_any()
-                        } else if let Some(href) = continue_href {
-                            view! {
-                                <a class="lv-btn lv-btn-primary lv-home-continue" href=href>
-                                    {continue_label(done_count, total)}
-                                </a>
                             }
                             .into_any()
                         } else {
@@ -259,6 +275,27 @@ pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyV
                         }}
                     </section>
                     {module_views}
+                    <footer>
+                        <svg width="132" height="88" viewBox="0 0 132 88" fill="none" aria-hidden="true">
+                            <g transform="rotate(-6 66 44)">
+                                <rect x="14" y="10" width="104" height="66" rx="6" fill="#111214" stroke="#454647"/>
+                                <path d="M21 17h90v52H21z" stroke="#2f3031"/>
+                                <path d="M30 29h40m-40 9h66m-66 6h45" stroke="#6a6b6c" stroke-width="2"/>
+                                <path d="M30 60q18-22 6 0q13-10 10-2l12-1" stroke="#9c9c9d"/>
+                                <path d="M85 60l-4 20 10-6 8 7 1-20" fill="#38639b"/>
+                                <circle cx="93" cy="57" r="12" fill="#02193b" stroke="#77b8ff"/>
+                                <path d="M87 57l4 4 8-9" stroke="#77b8ff" stroke-width="2"/>
+                            </g>
+                        </svg>
+                        <strong>{if total > 0 && done_count == total {
+                            "All lessons completed".to_string()
+                        } else {
+                            match total - done_count {
+                                1 => "1 lesson remaining".to_string(),
+                                remaining => format!("{remaining} lessons remaining"),
+                            }
+                        }}</strong>
+                    </footer>
                 </main>
             </div>
         }
@@ -375,8 +412,21 @@ mod tests {
             catalogue: CatalogueData { enrollments: vec![Enrollment { course_id: course.id.clone() }], ..CatalogueData::default() },
             course: Some(course), detail: Some(detail),
         };
-        let html = leptos::tachys::view::RenderHtml::to_html(build_course_home(&src, None).expect("home"));
+        let html = leptos::tachys::view::RenderHtml::to_html(render_home(&src, None, true).expect("home"));
         assert!(html.contains("2 of 20 completed"));
+        assert_eq!(html.matches("<details").count(), 3);
+        assert_eq!(html.matches("<summary").count(), 3);
+        let opened = |page: &str| page.split("<details").skip(1)
+            .filter_map(|part| part.split('>').next())
+            .filter(|tag| tag.contains(" open"))
+            .map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(opened(&html).len(), 1);
+        assert!(opened(&html)[0].contains("module-1"));
+        let staged = leptos::tachys::view::RenderHtml::to_html(render_home(&src, Some("2"), true).unwrap());
+        assert_eq!(opened(&staged).len(), 1);
+        assert!(opened(&staged)[0].contains("module-2"));
+        assert_eq!(html.matches("Continue learning").count(), 1);
+        assert!(html.split("lv-home-lesson-next").nth(1).unwrap().split("</a>").next().unwrap().contains("Continue learning"));
         assert_eq!(
             html.matches("class=\"lv-home-lesson\"").count()
                 + html.matches("class=\"lv-home-lesson ").count(),
@@ -400,9 +450,18 @@ mod tests {
             completed_ids: ["m1-7".to_string()].into_iter().collect(),
             ..CourseDetail::default()
         };
-        let src = LessonSource { catalogue: CatalogueData::default(), course: Some(course), detail: Some(detail) };
-        let html = leptos::tachys::view::RenderHtml::to_html(build_course_home(&src, None).expect("home"));
+        let src = LessonSource { catalogue: CatalogueData { enrollments: vec![Enrollment { course_id: course.id.clone() }], ..CatalogueData::default() }, course: Some(course), detail: Some(detail) };
+        let html = leptos::tachys::view::RenderHtml::to_html(render_home(&src, None, true).expect("home"));
         assert!(html.contains("1 of 1 completed"));
+        assert!(html.split("href=\"/courses/python-programming-basic/last\"").nth(1).unwrap().split("</a>").next().unwrap().contains("Review lessons"));
+        let mut guest = src;
+        guest.catalogue.enrollments.clear();
+        let page = leptos::tachys::view::RenderHtml::to_html(build_course_home(&guest, None).unwrap());
+        assert!(page.contains("href=\"/login\""));
+        assert!(!page.contains("?project=") && !page.contains("/last\"") && !page.contains("🔒"));
+        let preview = leptos::tachys::view::RenderHtml::to_html(render_home(&guest, None, true).unwrap());
+        assert!(preview.contains("action=\"/courses/enroll\""));
+        assert!(!preview.contains("?project=") && !preview.contains("/last\""));
         assert!(html.contains("Putting It All Together"));
         assert!(!html.contains("m1-project"), "project-only host must not be the review target");
         assert_eq!(continue_label(1, 1), "Review lessons");

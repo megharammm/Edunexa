@@ -15,7 +15,16 @@ Read docs/senior_engineer.md before implementing: investigate first, then produc
 - Verify visual parity at 1440/1120/960/640/420 before deleting a legacy page.
 - Parallel subagents: one workstream = one path set; never edit another stream's files.
 - Never commit tools/rea or tools/archive (gitignored).
-- Before starting any work in this repo: git fetch and pull origin/main first. Work on a feature branch, never push directly to main. When development is finished, ask the user before pushing anything to GitHub; once they approve, push the branch. Do not open a Pull Request unless the user asks.
+- Before starting any work in this repo: git fetch and pull origin/main first. Never push to main — no exceptions, no matter what changed. All work stays on a feature branch; when development is finished, ask the user before pushing anything to GitHub, and only push the feature branch after explicit approval. Do not open a Pull Request unless the user asks.
+
+## Team workflow (two developers, two agents on one repo)
+- One branch = one workstream = one path set. Before starting: `git fetch` and `git pull --ff-only origin/main`, then create a feature branch. Never edit files owned by another active stream; say which files you will touch before starting.
+- Commit in small steps and push the feature branch early (only after the user approves pushing) so the other side can `git fetch` + `git checkout <branch>` and run it. Local servers are not shared — review happens by checking out the branch, or via a PR preview URL when one exists.
+- Pushing different branches in parallel is safe. Two pushes to the same branch are not: the second one must pull/merge first (non-fast-forward).
+- After pushing, report the branch name, a short summary, and the files changed so the other developer knows what to review.
+- Before opening a PR: `git fetch origin && git merge origin/main` into the feature branch, resolve conflicts there, build/verify, then open the PR (only when the user asks). Never push to main; never merge a PR without the user's explicit approval.
+- After a PR merges: both sides `git fetch && git pull --ff-only origin/main` before the next task.
+- Conflicts are normal: resolve them locally, keep both sides' intent, never force-push, reset, or discard the other developer's work. If the same file must change on both sides, agree on it before starting.
 
 ## Rust-first rule (mandatory, overrides all other stack assumptions)
 - All new backend/server code is Rust only (Axum 0.8, Cargo workspace). NO Node/Express, NO Python services, NO JS backend tooling, NO new JS/TS backend dependencies.
@@ -25,7 +34,7 @@ Read docs/senior_engineer.md before implementing: investigate first, then produc
 - Database changes ONLY as migration files under supabase/migrations/, each with: purpose, idempotency, a verification query, and a rollback note. No ad-hoc dashboard-only schema changes without a matching migration file.
 - Secrets (service_role key, DB password, SMTP password, test passwords) are env-only on the developer's machine. NEVER commit them, print them, log them, or ask for them in chat. Check .gitignore coverage before creating any .env file.
 - Before implementing beyond a small fix: read docs/senior_engineer.md and produce Goal / Blocking questions / Assumptions / Plan, then wait for approval.
-- Git: git fetch and fast-forward pull origin/main first; work on a feature branch; NEVER push directly to main; ask the user before pushing anything; no Pull Request unless the user asks. Never commit tools/rea or tools/archive (gitignored).
+- Git: git fetch and fast-forward pull origin/main first; work on a feature branch; NEVER push to main under any circumstances or instruction; ask the user before pushing anything; no Pull Request unless the user asks. Never commit tools/rea or tools/archive (gitignored).
 - Verify per feature, separately: ssr cargo check, hydrate wasm cargo check, and cargo leptos build --release for the final binary. Paste actual command output - never claim a check passed without showing it.
 
 ## Rule enforcement (`correct` log)
