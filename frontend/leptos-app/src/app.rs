@@ -32,6 +32,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="preload" r#as="style" href="/assets/raycast/page-profile.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-settings.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-admin.css" />
+                <script src="/assets/student-username.js" defer=true></script>
                 <script src="/assets/python-practice-ajax.js" defer=true></script>
                 <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
                 <script src="/assets/search-pending.js"></script>
@@ -44,10 +45,103 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
     }
 }
 
+#[derive(Clone, Default)]
+struct StudentIdentity {
+    username: String,
+    announcements: bool,
+}
+
+impl StudentIdentity {
+    fn current() -> Self {
+        use_context::<Self>().unwrap_or_default()
+    }
+
+    fn label(&self) -> String {
+        if self.username.is_empty() { "Student".into() } else { format!("@{}", self.username) }
+    }
+
+    fn load() -> Self {
+        #[cfg(feature = "ssr")]
+        if let Some((username, announcements)) = use_context::<axum::http::request::Parts>()
+            .and_then(|p| p.extensions.get::<(String, bool)>().cloned())
+        {
+            return Self { username, announcements };
+        }
+        #[cfg(feature = "hydrate")]
+        if let Some(el) = document().get_element_by_id("student-identity") {
+            return Self {
+                username: el.get_attribute("data-name").unwrap_or_default(),
+                announcements: el.get_attribute("data-bell").as_deref() == Some("on"),
+            };
+        }
+        Self::default()
+    }
+}
+
+#[component]
+fn UsernameForm(setup: bool) -> impl IntoView {
+    let query = leptos_router::hooks::use_query_map();
+    let next = query.with(|q| q.get("next").unwrap_or_else(|| "/dashboard".into()));
+    let error = query.with(|q| q.get("handle_error").unwrap_or_default());
+    let message = match error.as_str() {
+        "taken" => "That username is taken. Try another.",
+        "failed" => "Couldn’t save your username. Try again.",
+        "invalid" => "Check the length and characters of your username.",
+        _ => "",
+    };
+    let value = query.with(|q| q.get("candidate").filter(|_| !message.is_empty()))
+        .unwrap_or_else(|| StudentIdentity::current().username);
+    view! {
+        <form class="username-form" method="post" action="/username">
+            <input type="hidden" name="account" value=current_student_id().unwrap_or_default() />
+            {setup.then(|| view! { <input type="hidden" name="next" value=next /> })}
+            <label for="student-username"><b>"Username"</b></label>
+            <small id="username-guide">"Use 3–30 letters, numbers, periods or underscores. Saved in lowercase."</small>
+            <div class="username-controls">
+                <div class="username-field">
+                    <span aria-hidden="true">"@"</span>
+                    <input id="student-username" name="username" required=true minlength="3" maxlength="30"
+                        pattern="[A-Za-z0-9_.]{3,30}" autocomplete="off" autocapitalize="none" spellcheck="false"
+                        aria-describedby="username-guide username-status" autofocus=setup value=value />
+                </div>
+                <button class="btn btn-primary btn-sm" type="submit">
+                    {if setup { "Continue" } else { "Save username" }}
+                </button>
+            </div>
+            <small role="status" id="username-status">{message}</small>
+        </form>
+    }
+}
+
+#[component]
+fn UsernamePage() -> impl IntoView {
+    view! {
+        <Title text="Choose your username - EduNexa" />
+        <Stylesheet href="/assets/raycast/tokens.css" />
+        <Stylesheet href="/assets/raycast/base.css" />
+        <Stylesheet href="/assets/raycast/app-ui.css" />
+        <Stylesheet href="/assets/raycast/page-settings.css" />
+        <main class="username-backdrop">
+            <section class="settings-card username-dialog" role="dialog" aria-modal="true" aria-labelledby="username-title">
+                <img src="/assets/logos/whitetext-transparentbg.svg" width="93" height="18" alt="EduNexa" />
+                <h1 id="username-title">"Choose your username"</h1>
+                <p>"This is how other students will see you on EduNexa."</p>
+                <UsernameForm setup=true />
+                <form method="post" action="/logout">
+                    <button class="btn btn-outline btn-sm" type="submit">"Sign out"</button>
+                </form>
+            </section>
+        </main>
+    }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     provide_meta_context();
+    let identity = StudentIdentity::load();
+    provide_context(identity.clone());
     view! {
+        <span hidden=true id="student-identity" data-name=identity.username data-bell=if identity.announcements { "on" } else { "off" }></span>
         <Router>
             <Routes fallback=|| view! { <NotFoundPage /> }>
                 <Route path=StaticSegment("") view=LandingPage />
@@ -67,6 +161,7 @@ pub fn App() -> impl IntoView {
                 <Route path=StaticSegment("profile") view=ProfilePage />
                 <Route path=StaticSegment("terms") view=TermsPage />
                 <Route path=StaticSegment("privacy") view=PrivacyPage />
+                <Route path=StaticSegment("username") view=UsernamePage />
                 <Route path=StaticSegment("settings") view=SettingsPage />
                 <Route path=StaticSegment("login") view=LoginPage />
                 <Route path=StaticSegment("signin") view=LoginPage />
@@ -520,6 +615,7 @@ pub struct AnnouncementItem {
 
 #[cfg(feature = "ssr")]
 async fn load_active_announcements(user: &SessionUser) -> Vec<AnnouncementItem> {
+    if !StudentIdentity::current().announcements { return Vec::new(); }
     let rows: Vec<AnnouncementItem> = sb_post(
         &user.token,
         "/rest/v1/rpc/list_active_announcements",
@@ -951,11 +1047,9 @@ fn Sidebar(active: &'static str) -> impl IntoView {
 
 #[component]
 fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static str, search_value: String) -> impl IntoView {
+    let search_query = leptos_router::hooks::use_query_map();
     let jwt_user = ssr_session_user();
-    let jwt_name = jwt_user
-        .as_ref()
-        .map(display_name_of)
-        .unwrap_or_else(|| "Student".to_string());
+    let jwt_name = StudentIdentity::current().label();
     let jwt_email = jwt_user
         .as_ref()
         .map(|u| u.email.clone())
@@ -1021,6 +1115,10 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
             </div>
             <div class="topbar-tools">
                 <form class="control global-search" method="get" action=search_action>
+                    {(search_action == "/competitions").then(|| view! {
+                        <input type="hidden" name="tab" value=move || search_query.with(|p| p.get("tab").unwrap_or_else(|| "all".into())) />
+                        <input type="hidden" name="sort" value=move || search_query.with(|p| p.get("sort").unwrap_or_default()) />
+                    })}
                     <input id="globalSearch" name="q" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search" value=search_value />
                 </form>
                 <Suspense fallback=|| view! {
@@ -1090,11 +1188,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                         }>
                             {move || {
                                 let data = chip.get().flatten();
-                                let profile_name = data
-                                    .as_ref()
-                                    .map(|c| c.full_name.clone())
-                                    .filter(|n| !n.is_empty())
-                                    .unwrap_or_else(|| jwt_name_for_chip.clone());
+                                let profile_name = jwt_name_for_chip.clone();
                                 let choice = data.as_ref().map(|c| c.avatar.clone()).unwrap_or_default();
                                 view! {
                                     {avatar_view(&choice, &profile_name, "avatar", Some("userAvatar"))}
@@ -18180,24 +18274,7 @@ fn greeting_part() -> &'static str {
     "evening"
 }
 
-#[cfg(feature = "ssr")]
-fn ssr_cookie_value(name: &str) -> Option<String> {
-    let parts = use_context::<axum::http::request::Parts>()?;
-    let cookie = parts.headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
-    for part in cookie.split(';') {
-        let part = part.trim();
-        let Some(eq) = part.find('=') else { continue; };
-        if part[..eq].trim() == name {
-            return Some(percent_decode_str(&part[eq + 1..]));
-        }
-    }
-    None
-}
 
-#[cfg(not(feature = "ssr"))]
-fn ssr_cookie_value(_name: &str) -> Option<String> {
-    None
-}
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CompetitionRow {
@@ -18712,14 +18789,6 @@ fn install_client_effects() {
 
     let Some(window) = web_sys::window() else { return };
     let Some(document) = window.document() else { return };
-    let html_doc: web_sys::HtmlDocument = document.clone().unchecked_into();
-    if let Ok(cookie) = html_doc.cookie() {
-        if cookie.split(';').any(|c| c.trim() == "pref_reduceMotion=1") {
-            if let Some(root) = document.document_element() {
-                let _ = root.class_list().add_1("reduce-motion");
-            }
-        }
-    }
 
     let reduced_motion = window
         .match_media("(prefers-reduced-motion: reduce)")
@@ -20107,7 +20176,49 @@ fn LandingPage() -> impl IntoView {
     }
 }
 
-fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize, usize)>) -> AnyView {
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn competition_sort_keeps_cancelled_separate() {
+    let first = CompetitionRow {
+        status: "live".into(), points_available: 10, registered_count: 5,
+        start_at: "2026-12-01T10:00:00Z".into(), ..Default::default()
+    };
+    let second = CompetitionRow {
+        status: "upcoming".into(), points_available: 20, registered_count: 2,
+        start_at: "2026-12-02T10:00:00Z".into(), ..Default::default()
+    };
+    let cancelled = CompetitionRow { status: "cancelled".into(), ..Default::default() };
+    for (sort, points) in [("points", 20), ("participants", 10), ("newest", 20), ("default", 10)] {
+        let mut rows = vec![&cancelled, &first, &second];
+        let removed = sort_competitions(&mut rows, sort);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].points_available, points);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].status, "cancelled");
+    }
+}
+
+fn sort_competitions<'a>(rows: &mut Vec<&'a CompetitionRow>, sort: &str) -> Vec<&'a CompetitionRow> {
+    use std::cmp::Reverse;
+    match sort {
+        "points" => rows.sort_by_key(|c| Reverse(c.points_available)),
+        "participants" => rows.sort_by_key(|c| Reverse(c.registered_count)),
+        "newest" => rows.sort_by_key(|c| Reverse(comp_epoch(&c.start_at))),
+        _ => rows.sort_by_key(|c| {
+            let phase = match c.status.as_str() {
+                "live" => 0,
+                "upcoming" => 1,
+                _ => 2,
+            };
+            (phase, comp_epoch(&c.start_at))
+        }),
+    }
+    let cancelled = rows.iter().copied().filter(|c| c.status == "cancelled").collect();
+    rows.retain(|c| c.status != "cancelled");
+    cancelled
+}
+
+fn comp_tabs(tab: &str, q: &str, sort: &str, counts: Option<(usize, usize, usize, usize, usize)>) -> AnyView {
     let (all, live, upcoming, past, history) = counts.unwrap_or((0, 0, 0, 0, 0));
     let items: [(&str, String); 5] = [
         ("all", if counts.is_some() { format!("All ({})", all) } else { "All".to_string() }),
@@ -20120,11 +20231,12 @@ fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize, usi
                                 <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
                                 <span class="seg-thumb" aria-hidden="true"></span>
             {items.iter().map(|(f, label)| {
-                let href = if q.is_empty() {
+                let mut href = if q.is_empty() {
                     format!("/competitions?tab={}", f)
                 } else {
                     format!("/competitions?tab={}&q={}", f, pct_encode(q))
                 };
+                if !sort.is_empty() { href.push_str(&format!("&sort={}", pct_encode(sort))); }
                 view! {
                     <a
                         class=if tab == *f { "seg-tab active" } else { "seg-tab" }
@@ -20154,8 +20266,7 @@ fn CompetitionsPage() -> impl IntoView {
             }
         },
     );
-    let tab_for_view = tab.clone();
-    let q_for_view = q.clone();
+    let sort_fb = query.with(|p| p.get("sort").unwrap_or_default());
     let notice_for_view = notice.clone();
     let tab_fb = tab.clone();
     let q_fb = q.clone();
@@ -20176,7 +20287,7 @@ fn CompetitionsPage() -> impl IntoView {
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/competitions" search_value=q.clone() />
                 <main class="content">
                     <Suspense fallback=move || view! {
-                        {comp_tabs(&tab_fb, &q_fb, None)}
+                        {comp_tabs(&tab_fb, &q_fb, &sort_fb, None)}
                         <p class="empty-state" id="compLoading" role="status">"Loading competitions..."</p>
                         <h2 class="sr-only">"Competitions"</h2>
                         <div class="comp-grid" id="compGrid"></div>
@@ -20195,11 +20306,12 @@ fn CompetitionsPage() -> impl IntoView {
                     }>
                         {move || {
                             data.get().map(|data_opt| {
-                                let tab = tab_for_view.clone();
-                                let q = q_for_view.clone();
+                                let tab = query.with(|p| p.get("tab").unwrap_or_else(|| "all".into()));
+                                let q = query.with(|p| p.get("q").unwrap_or_default());
+                                let sort = query.with(|p| p.get("sort").unwrap_or_default());
                                 match data_opt {
                                     None => view! {
-                                        {comp_tabs(&tab, &q, None)}
+                                        {comp_tabs(&tab, &q, &sort, None)}
                                         <p class="empty-state" id="compLoading" role="status">"Competitions could not be loaded."</p>
                                         <h2 class="sr-only">"Competitions"</h2>
                                         <div class="comp-grid" id="compGrid"></div>
@@ -20222,19 +20334,21 @@ fn CompetitionsPage() -> impl IntoView {
                                         #[cfg(not(feature = "ssr"))]
                                         let now = (js_sys::Date::now() / 1000.0) as i64;
                                         let query_lower = q.trim().to_lowercase();
-                                        let visible: Vec<&CompetitionRow> = d
+                                        let mut visible: Vec<&CompetitionRow> = d
                                             .competitions
                                             .iter()
                                             .filter(|c| {
-                                                let status_match = tab == "all"
-                                                    || (tab == "past" && c.status == "completed")
-                                                    || (tab == "history"
-                                                        && competition_attempt(&d.attempts, &c.id).is_some())
-                                                    || c.status == tab;
+                                                let status_match = match tab.as_str() {
+                                                    "history" => c.status != "cancelled" && competition_attempt(&d.attempts, &c.id).is_some(),
+                                                    "past" => c.status == "completed",
+                                                    "live" | "upcoming" => c.status == tab,
+                                                    _ => true,
+                                                };
                                                 let text = format!("{} {}", c.title, c.description.clone().unwrap_or_default()).to_lowercase();
                                                 status_match && (query_lower.is_empty() || text.contains(&query_lower))
                                             })
                                             .collect();
+                                        let cancelled = sort_competitions(&mut visible, &sort);
                                         let q_matches: Vec<&CompetitionRow> = d
                                             .competitions
                                             .iter()
@@ -20250,7 +20364,7 @@ fn CompetitionsPage() -> impl IntoView {
                                             q_matches.iter().filter(|c| c.status == "completed").count(),
                                             q_matches
                                                 .iter()
-                                                .filter(|c| competition_attempt(&d.attempts, &c.id).is_some())
+                                                .filter(|c| c.status != "cancelled" && competition_attempt(&d.attempts, &c.id).is_some())
                                                 .count(),
                                         );
                                         let featured: Option<&CompetitionRow> =
@@ -20262,14 +20376,22 @@ fn CompetitionsPage() -> impl IntoView {
                                             .collect();
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
-                                            {comp_tabs(&tab, &q, Some(counts))}
+                                            {comp_tabs(&tab, &q, &sort, Some(counts))}
+                                            <nav class="comp-search-row" aria-label="Sort competitions">
+                                                <span class="caption">"Sort by:"</span>
+                                                {[("default", "Schedule"), ("newest", "Newest"), ("points", "Points"), ("participants", "Participants")].into_iter().map(|(key, label)| {
+                                                    let active = sort == key || (sort.is_empty() && key == "default");
+                                                    let href = format!("/competitions?tab={}&q={}&sort={}", pct_encode(&tab), pct_encode(&q), key);
+                                                    view! { <a class="comp-clear-search" href=href aria-current=if active { "true" } else { "false" }>{label}</a> }
+                                                }).collect::<Vec<_>>()}
+                                            </nav>
                                             {if q.is_empty() {
                                                 view! { <span></span> }.into_any()
                                             } else {
                                                 view! {
                                                     <div class="comp-search-row">
                                                         <span class="caption">{format!("Showing results for \"{}\"", q.clone())}</span>
-                                                        <a class="comp-clear-search" href=format!("/competitions?tab={}", tab.clone())>"Clear search ×"</a>
+                                                        <a class="comp-clear-search" href=format!("/competitions?tab={}&sort={}", pct_encode(&tab), pct_encode(&sort))>"Clear search ×"</a>
                                                     </div>
                                                 }.into_any()
                                             }}
@@ -20321,14 +20443,26 @@ fn CompetitionsPage() -> impl IntoView {
                                                     })
                                                     .collect::<Vec<_>>()}
                                             </div>
-                                            {if visible.is_empty() {
+                                            {if cancelled.is_empty() {
+                                                view! { <span hidden=true></span> }.into_any()
+                                            } else {
+                                                view! {
+                                                    <section class="competition-section">
+                                                        <h2 class="heading-md">"Cancelled competitions"</h2>
+                                                        <div class="comp-grid">
+                                                            {cancelled.iter().map(|c| competition_card(c, competition_attempt(&d.attempts, &c.id), now, &[])).collect::<Vec<_>>()}
+                                                        </div>
+                                                    </section>
+                                                }.into_any()
+                                            }}
+                                            {if visible.is_empty() && cancelled.is_empty() {
                                                 if d.competitions.is_empty() {
                                                     view! { <p class="empty-state" id="compEmpty">"No competitions are scheduled yet. Check back soon."</p> }.into_any()
                                                 } else if !q.is_empty() {
                                                     view! {
                                                         <p class="empty-state" id="compEmpty">
                                                             {format!("No competitions match \"{}\". ", q.clone())}
-                                                            <a class="comp-empty-link" href=format!("/competitions?tab={}", tab.clone())>"Clear search"</a>
+                                                            <a class="comp-empty-link" href=format!("/competitions?tab={}&sort={}", pct_encode(&tab), pct_encode(&sort))>"Clear search"</a>
                                                         </p>
                                                     }.into_any()
                                                 } else if tab == "history" {
@@ -21119,7 +21253,7 @@ fn ProfilePage() -> impl IntoView {
                         </span>
                         <div class="profile-id">
                             <h2 class="heading-sm" id="profileName">
-                                {"Student"}
+                                {StudentIdentity::current().label()}
                             </h2>
                             <p class="caption" id="profileEmail">
                             </p>
@@ -21316,7 +21450,7 @@ fn ProfilePage() -> impl IntoView {
                                         {avatar_view(&profile_avatar, &name, "avatar avatar-xl", Some("profileAvatar"))}
                                     </button>
                                     <div class="profile-id">
-                                        <h2 class="heading-sm" id="profileName">{name.clone()}</h2>
+                                        <h2 class="heading-sm" id="profileName">{StudentIdentity::current().label()}</h2>
                                         <p class="caption" id="profileEmail">{email.clone()}</p>
                                         <p class="caption profile-meta" id="profileMeta">{meta}</p>
                                     </div>
@@ -21468,26 +21602,16 @@ fn ProfilePage() -> impl IntoView {
 fn SettingsPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
     let notice = query.with(|p| p.get("notice").unwrap_or_default());
-    let pref = |key: &str, default: bool| -> bool {
-        ssr_cookie_value(&format!("pref_{key}"))
-            .map(|v| v == "1")
-            .unwrap_or(default)
-    };
-    let pref_course_updates = pref("courseUpdates", true);
-    let pref_competition_alerts = pref("competitionAlerts", true);
-    let pref_weekly_digest = pref("weeklyDigest", false);
-    let pref_community_replies = pref("communityReplies", true);
-    let pref_product_news = pref("productNews", false);
-    let pref_show_email = pref("showEmail", false);
-    let pref_reduce_motion = pref("reduceMotion", false);
-    let visibility_value = ssr_cookie_value("pref_visibility").unwrap_or_else(|| "public".to_string());
+    let announcements = StudentIdentity::current().announcements;
     let account_email = ssr_session_user().map(|u| u.email.clone()).unwrap_or_default();
     let toast_text = match notice.as_str() {
         "prefs_saved" => "Preferences saved.".to_string(),
         "reset_sent" => format!("Reset link sent to {}.", account_email),
         "delete_disabled" => "Account deletion is disabled in this build.".to_string(),
         "reset_failed" => "Could not send the reset link.".to_string(),
-        other if !other.is_empty() => other.to_string(),
+        "switched" => "Your account changed. Nothing was saved.".to_string(),
+        "username_saved" => "Username saved.".to_string(),
+        "prefs_failed" => "Couldn’t save preferences. Try again.".to_string(),
         _ => String::new(),
     };
     let toast_show = !toast_text.is_empty();
@@ -21513,12 +21637,7 @@ fn SettingsPage() -> impl IntoView {
                             <a class="settings-nav-link" href="#settings-notifications">
                                 {"Notifications"}
                             </a>
-                            <a class="settings-nav-link" href="#settings-privacy">
-                                {"Privacy"}
-                            </a>
-                            <a class="settings-nav-link" href="#settings-appearance">
-                                {"Appearance"}
-                            </a>
+
                             <a class="settings-nav-link" href="#settings-danger">
                                 {"Danger zone"}
                             </a>
@@ -21528,6 +21647,7 @@ fn SettingsPage() -> impl IntoView {
                                 <h2 class="heading-sm">
                                     {"Account"}
                                 </h2>
+                                <div class="settings-row"><UsernameForm setup=false /></div>
                                 <div class="settings-row">
                                     <div>
                                         <b>
@@ -21554,19 +21674,7 @@ fn SettingsPage() -> impl IntoView {
                                         {"Change password"}
                                     </button></form>
                                 </div>
-                                <div class="settings-row">
-                                    <div>
-                                        <b>
-                                            {"Paid course access"}
-                                        </b>
-                                        <small>
-                                            {"Unavailable until payment verification is implemented."}
-                                        </small>
-                                    </div>
-                                    <span class="status">
-                                        {"Unavailable"}
-                                    </span>
-                                </div>
+
                                 <div class="settings-row">
                                     <div>
                                         <b>
@@ -21581,124 +21689,20 @@ fn SettingsPage() -> impl IntoView {
                                     </button></form>
                                 </div>
                             </section>
-                            <form method="post" action="/settings/prefs"><section class="settings-card" id="settings-notifications">
-                                <h2 class="heading-sm">
-                                    {"Notifications"}
-                                </h2>
-                                <label class="toggle-row">
-                                    <span class="toggle-copy">
-                                        <b>
-                                            {"Course updates"}
-                                        </b>
-                                        <small>
-                                            {"New modules and reminders."}
-                                        </small>
-                                    </span>
-                                    <input class="switch" type="checkbox" name="courseUpdates" data-pref="courseUpdates" checked=pref_course_updates />
-                                </label>
-                                <label class="toggle-row">
-                                    <span class="toggle-copy">
-                                        <b>
-                                            {"Competition alerts"}
-                                        </b>
-                                        <small>
-                                            {"Live events and results."}
-                                        </small>
-                                    </span>
-                                    <input class="switch" type="checkbox" name="competitionAlerts" data-pref="competitionAlerts" checked=pref_competition_alerts />
-                                </label>
-                                <label class="toggle-row">
-                                    <span class="toggle-copy">
-                                        <b>
-                                            {"Weekly digest"}
-                                        </b>
-                                        <small>
-                                            {"A summary every Monday."}
-                                        </small>
-                                    </span>
-                                    <input class="switch" type="checkbox" name="weeklyDigest" data-pref="weeklyDigest" checked=pref_weekly_digest />
-                                </label>
-                                <label class="toggle-row">
-                                    <span class="toggle-copy">
-                                        <b>
-                                            {"Community replies"}
-                                        </b>
-                                        <small>
-                                            {"Answers to your posts."}
-                                        </small>
-                                    </span>
-                                    <input class="switch" type="checkbox" name="communityReplies" data-pref="communityReplies" checked=pref_community_replies />
-                                </label>
-                                <label class="toggle-row">
-                                    <span class="toggle-copy">
-                                        <b>
-                                            {"Product news"}
-                                        </b>
-                                        <small>
-                                            {"New features and offers."}
-                                        </small>
-                                    </span>
-                                    <input class="switch" type="checkbox" name="productNews" data-pref="productNews" checked=pref_product_news />
-                                </label>
-                            </section>
-                            <section class="settings-card" id="settings-privacy">
-                                <h2 class="heading-sm">
-                                    {"Privacy"}
-                                </h2>
-                                <div class="settings-row">
-                                    <div>
-                                        <b>
-                                            {"Profile visibility"}
-                                        </b>
-                                        <small>
-                                            {"Who can see your profile."}
-                                        </small>
-                                    </div>
-                                    <select class="select" id="privacyVisibility" name="visibility" aria-label="Profile visibility">
-                                        <option value="public" selected=visibility_value == "public">
-                                            {"Public"}
-                                        </option>
-                                        <option value="college" selected=visibility_value == "college">
-                                            {"College only"}
-                                        </option>
-                                        <option value="private" selected=visibility_value == "private">
-                                            {"Private"}
-                                        </option>
-                                    </select>
-                                </div>
-                                <label class="toggle-row">
-                                    <span class="toggle-copy">
-                                        <b>
-                                            {"Show email on leaderboard"}
-                                        </b>
-                                        <small>
-                                            {"Hide it if you prefer."}
-                                        </small>
-                                    </span>
-                                    <input class="switch" type="checkbox" id="showEmail" name="showEmail" data-pref="showEmail" checked=pref_show_email />
-                                </label>
-                            </section>
-                            <section class="settings-card" id="settings-appearance">
-                                <h2 class="heading-sm">
-                                    {"Appearance"}
-                                </h2>
-                                <label class="toggle-row">
-                                    <span class="toggle-copy">
-                                        <b>
-                                            {"Reduce motion"}
-                                        </b>
-                                        <small>
-                                            {"Turns off animations and transitions."}
-                                        </small>
-                                    </span>
-                                    <input class="switch" type="checkbox" id="reduceMotion" name="reduceMotion" data-pref="reduceMotion" checked=pref_reduce_motion />
-                                </label>
-                                <p class="caption settings-hint">
-                                    {"EduNexa is dark-only. Reduce motion follows your system setting."}
-                                </p>
-                            </section>
-                <button class="btn btn-primary btn-sm" type="submit" style="margin-top: var(--space-12);">"Save preferences"</button>
-                </form>
+                            <form method="post" action="/settings/prefs">
+                                <input type="hidden" name="account" value=current_student_id().unwrap_or_default() />
+                                <section class="settings-card" id="settings-notifications">
+                                    <h2 class="heading-sm">"Notifications"</h2>
+                                    <label class="settings-row">
+                                        <span class="toggle-copy">
+                                            <b>"Announcements"</b>
+                                            <small>"Show EduNexa announcements in the notification bell."</small>
+                                        </span>
+                                        <input class="switch" type="checkbox" name="announcements" checked=announcements />
+                                    </label>
+                                    <button class="btn btn-primary btn-sm" type="submit">"Save preferences"</button>
+                                </section>
+                            </form>
                             <section class="settings-card danger-zone" id="settings-danger">
                                 <h2 class="heading-sm">
                                     {"Danger zone"}

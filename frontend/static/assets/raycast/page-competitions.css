@@ -595,6 +595,11 @@
   text-decoration: none;
 }
 
+.comp-clear-search[aria-current="true"] {
+  background-color: var(--wash-3);
+  text-decoration: underline;
+}
+
 .comp-clear-search:hover {
   background-color: var(--wash-2);
 }
