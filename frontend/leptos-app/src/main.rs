@@ -648,6 +648,29 @@ mod guided_lesson {
             ))
         }
 
+        #[test]
+        fn authenticated_root_target_preserves_query() {
+            assert_eq!(crate::authenticated_root_target(""), "/dashboard");
+            assert_eq!(
+                crate::authenticated_root_target("utm=qa"),
+                "/dashboard?utm=qa"
+            );
+        }
+
+        #[test]
+        fn avatar_save_error_redirect_detects_missing_column() {
+            assert_eq!(
+                crate::avatar_save_error_redirect(
+                    "Could not find the 'avatar_id' column of 'student_profiles' in the schema cache"
+                ),
+                "/profile?err_avatar_schema=1"
+            );
+            assert_eq!(
+                crate::avatar_save_error_redirect("permission denied"),
+                "/profile?err_avatar=1"
+            );
+        }
+
         fn course_payload() -> Value {
             json!([{
                 "id": "course-1",
@@ -1201,6 +1224,25 @@ mod avatar_upload_tests {
         assert_eq!(problem(b"not an image"), Some("bad_type"));
         assert_eq!(problem(&vec![0u8; MAX_BYTES + 1]), Some("too_large"));
         assert_eq!(problem(b"\x89PNG\r\n\x1a\n"), None);
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn authenticated_root_target(query: &str) -> String {
+    if query.is_empty() {
+        "/dashboard".to_string()
+    } else {
+        format!("/dashboard?{query}")
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn avatar_save_error_redirect(message: &str) -> &'static str {
+    let lowered = message.to_lowercase();
+    if lowered.contains("avatar_id") && lowered.contains("column") {
+        "/profile?err_avatar_schema=1"
+    } else {
+        "/profile?err_avatar=1"
     }
 }
 
@@ -2598,7 +2640,7 @@ async fn main() {
                     .map(|v| auth_error_message(&v))
                     .unwrap_or_else(|_| "Could not save the profile picture.".to_string());
                 eprintln!("avatar preset save failed: {msg}");
-                redirect_to("/profile?err_avatar=1")
+                redirect_to(avatar_save_error_redirect(&msg))
             }
             Err(_) => {
                 eprintln!("avatar preset save failed: request error");
@@ -2683,7 +2725,7 @@ async fn main() {
                     .map(|v| auth_error_message(&v))
                     .unwrap_or_else(|_| "Could not save the profile picture.".to_string());
                 eprintln!("avatar photo save failed: {msg}");
-                redirect_to("/profile?err_avatar=1")
+                redirect_to(avatar_save_error_redirect(&msg))
             }
             Err(_) => {
                 eprintln!("avatar photo save failed: request error");
@@ -3574,7 +3616,7 @@ async fn main() {
             return axum::response::Redirect::temporary(&location).into_response();
         }
         if req.method() == axum::http::Method::GET
-            && (path == "/login" || path == "/register")
+            && (path == "/" || path == "/login" || path == "/register")
             && session_from_headers(req.headers()).is_some()
         {
             let query_str = req.uri().query().unwrap_or("");
@@ -3588,6 +3630,8 @@ async fn main() {
                         .map(|(_, v)| percent_decode(v))
                         .unwrap_or_default();
                     validated_redirect(&raw_redirect)
+                } else if path == "/" {
+                    authenticated_root_target(query_str)
                 } else {
                     "/dashboard".to_string()
                 };

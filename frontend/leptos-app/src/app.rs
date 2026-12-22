@@ -19012,7 +19012,7 @@ fn install_client_effects() {
             }
             let Some(file) = input.files().and_then(|files| files.get(0)) else {
                 let _ = preview.set_attribute("hidden", "");
-                let _ = preview_img.remove_attribute("src");
+                let _ = preview_img.set_attribute("src", "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
                 preview_name.set_text_content(Some(""));
                 status.set_text_content(Some("PNG, JPG, WEBP or GIF, up to 2 MB. Pick a file to preview it before saving."));
                 let _ = status.class_list().remove_1("is-error");
@@ -19025,7 +19025,7 @@ fn install_client_effects() {
             let size_ok = size > 0.0 && size <= 2_097_152.0;
             if !kind_ok || !size_ok {
                 let _ = preview.set_attribute("hidden", "");
-                let _ = preview_img.remove_attribute("src");
+                let _ = preview_img.set_attribute("src", "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
                 preview_name.set_text_content(Some(""));
                 status.set_text_content(Some(if !kind_ok {
                     "That file is not a PNG, JPG, WEBP or GIF image."
@@ -19687,30 +19687,24 @@ fn LandingPage() -> impl IntoView {
                             {"Mentorship"}
                         </span>
                     </p>
-                    <div class="palette-wrap" aria-hidden="true">
+                    <div class="palette-wrap">
                         <div class="palette-glow">
                         </div>
                         <div class="palette" data-glass=true>
-                            <div class="palette-search">
+                            <form class="palette-search" method="get" action="/search" role="search">
                                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <circle cx="11" cy="11" r="6.5" />
                                     <path d="m16 16 4 4" />
                                 </svg>
-                                <span class="palette-placeholder">
-                                    {"Search courses, contests, mentors…"}
-                                </span>
-                                <span class="keycap">
-                                    {"⌘"}
-                                </span>
-                                <span class="keycap">
-                                    {"K"}
-                                </span>
-                            </div>
+                                <label class="sr-only" for="landingSearch">{"Search courses, competitions and pages"}</label>
+                                <input id="landingSearch" class="palette-input" name="q" type="search" placeholder="Search courses, contests, mentors…" autocomplete="off" />
+                                <button class="palette-submit" type="submit" aria-label="Search">{"Search"}</button>
+                            </form>
                             <div class="palette-body">
                                 <p class="palette-label">
                                     {"Quick actions"}
                                 </p>
-                                <div class="palette-row is-active">
+                                <a class="palette-row is-active" href="/courses">
                                     <span class="palette-icon">
                                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <path d="m8 8-4 4 4 4" />
@@ -19731,8 +19725,8 @@ fn LandingPage() -> impl IntoView {
                                             {"⏎"}
                                         </span>
                                     </span>
-                                </div>
-                                <div class="palette-row">
+                                </a>
+                                <a class="palette-row" href="/courses">
                                     <span class="palette-icon">
                                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <path d="m12 3 9 5-9 5-9-5 9-5Z" />
@@ -19753,8 +19747,8 @@ fn LandingPage() -> impl IntoView {
                                             {"⏎"}
                                         </span>
                                     </span>
-                                </div>
-                                <div class="palette-row">
+                                </a>
+                                <a class="palette-row" href="/courses">
                                     <span class="palette-icon">
                                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -19775,11 +19769,11 @@ fn LandingPage() -> impl IntoView {
                                             {"⏎"}
                                         </span>
                                     </span>
-                                </div>
+                                </a>
                                 <p class="palette-label">
                                     {"Arena"}
                                 </p>
-                                <div class="palette-row">
+                                <a class="palette-row" href="/competitions">
                                     <span class="palette-icon">
                                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <path d="M8 21h8" />
@@ -19800,29 +19794,17 @@ fn LandingPage() -> impl IntoView {
                                     <span class="mono-tag">
                                         {"Preview"}
                                     </span>
-                                </div>
+                                </a>
                             </div>
                             <div class="palette-foot">
                                 <span>
                                     <span class="keycap">
-                                        {"↑"}
-                                    </span>
-                                    <span class="keycap">
-                                        {"↓"}
-                                    </span>
-                                    {" Navigate"}
-                                </span>
-                                <span>
-                                    <span class="keycap">
                                         {"⏎"}
                                     </span>
-                                    {" Open"}
+                                    {" Search"}
                                 </span>
                                 <span>
-                                    <span class="keycap">
-                                        {"esc"}
-                                    </span>
-                                    {" Close"}
+                                    {"Browse tracks or open the arena to explore"}
                                 </span>
                             </div>
                         </div>
@@ -21083,12 +21065,16 @@ fn ProfilePage() -> impl IntoView {
     let saved_flag = query.with(|p| p.get("saved").as_deref() == Some("1"));
     let avatar_saved = query.with(|p| p.get("avatar_saved").as_deref() == Some("1"));
     let err_avatar = query.with(|p| p.get("err_avatar").as_deref() == Some("1"));
+    let err_avatar_schema =
+        query.with(|p| p.get("err_avatar_schema").as_deref() == Some("1"));
     let v_name = query.with(|p| p.get("name").unwrap_or_default());
     let v_mobile = query.with(|p| p.get("mobile").unwrap_or_default());
     let v_college = query.with(|p| p.get("college").unwrap_or_default());
     let v_degree = query.with(|p| p.get("degree").unwrap_or_default());
     let toast_text = err_auth.clone().unwrap_or_else(|| {
-        if err_avatar {
+        if err_avatar_schema {
+            "Profile pictures are unavailable right now. Your current picture is unchanged — please try again later.".to_string()
+        } else if err_avatar {
             "Could not update your profile picture.".to_string()
         } else if avatar_saved {
             "Profile picture updated.".to_string()
@@ -21098,7 +21084,8 @@ fn ProfilePage() -> impl IntoView {
             String::new()
         }
     });
-    let toast_show = err_auth.is_some() || saved_flag || err_avatar || avatar_saved;
+    let toast_show =
+        err_auth.is_some() || saved_flag || err_avatar || err_avatar_schema || avatar_saved;
     let profile_res = Resource::new(
         || (),
         move |()| async move {
@@ -21450,7 +21437,7 @@ fn ProfilePage() -> impl IntoView {
                                             </div>
                                             <p class="caption avatar-upload-status" id="avatarUploadStatus" role="status">"PNG, JPG, WEBP or GIF, up to 2 MB. Pick a file to preview it before saving."</p>
                                             <div class="avatar-upload-preview" id="avatarUploadPreview" hidden>
-                                                <span class="avatar avatar-xl avatar-preview"><img id="avatarUploadPreviewImg" alt="Selected photo preview" /></span>
+                                                <span class="avatar avatar-xl avatar-preview"><img id="avatarUploadPreviewImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="Selected photo preview" /></span>
                                                 <div class="avatar-upload-preview-text">
                                                     <strong id="avatarUploadPreviewName"></strong>
                                                     <p class="caption">"Preview only — click Upload photo to save this picture."</p>
@@ -22278,7 +22265,7 @@ fn RegisterPage() -> impl IntoView {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum AdminLoad {
     NoSession,
-    Denied(String),
+    Denied,
     Ready(Vec<AdminCourse>),
 }
 
@@ -22306,6 +22293,7 @@ fn AdminCompetitionsPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-admin.css" />
         <div class="dash-layout">
+            <Suspense fallback=|| view! { <span></span> }>{move || access.get().map(|is_admin| if is_admin { view! {
             <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
                 <div class="side-brand">
                     <a href="/dashboard" aria-label="EduNexa dashboard">
@@ -22326,14 +22314,15 @@ fn AdminCompetitionsPage() -> impl IntoView {
                         <button class="side-link" id="logoutBtn" type="submit" style="background:none;border:0;font:inherit;text-align:left;width:100%">"Log out"</button>
                     </form>
                 </div>
-            </aside>
+            </aside> }.into_any() } else { view! { <span></span> }.into_any() })} </Suspense>
             <div class="main">
+            <Suspense fallback=|| view! { <span></span> }>{move || access.get().map(|is_admin| if is_admin { view! {
                 <header class="topbar" data-glass>
                     <div class="page-head">
                         <h1 class="heading-md">"Launch a competition"</h1>
                         <p class="body-sm page-sub">"Set the dates, points and optional prize in rupees, and upload the card image."</p>
                     </div>
-                </header>
+                </header> }.into_any() } else { view! { <header class="topbar" data-glass><div class="page-head"><h1 class="heading-md">"Access denied"</h1><p class="body-sm page-sub">"This area is for administrators."</p></div></header> }.into_any() })} </Suspense>
                 <main class="content">
                     <Suspense fallback=|| view! {
                         <p class="empty-state" role="status">"Verifying administrator access..."</p>
@@ -22415,7 +22404,7 @@ fn AdminCoursesPage() -> impl IntoView {
                 return AdminLoad::NoSession;
             };
             if !sb_is_admin(&user).await {
-                return AdminLoad::Denied(user.sub.clone());
+                return AdminLoad::Denied;
             }
             AdminLoad::Ready(load_admin_courses(&user).await)
         },
@@ -22434,6 +22423,7 @@ fn AdminCoursesPage() -> impl IntoView {
         },
     );
     let q_for_view = q.clone();
+    let q_for_panel_head = q.clone();
     let course_for_dialog = course_param.clone();
     let notice_for_view = notice.clone();
     view! {
@@ -22446,6 +22436,7 @@ fn AdminCoursesPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-admin.css" />
         <div class="dash-layout">
+            <Suspense fallback=|| view! { <span></span> }>{move || data.get().map(|load| if matches!(load, AdminLoad::Ready(_)) { view! {
             <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
                 <div class="side-brand">
                     <a href="/dashboard" aria-label="EduNexa dashboard">
@@ -22466,8 +22457,9 @@ fn AdminCoursesPage() -> impl IntoView {
                         <button class="side-link" id="logoutBtn" type="submit" style="background:none;border:0;font:inherit;text-align:left;width:100%">"Log out"</button>
                     </form>
                 </div>
-            </aside>
+            </aside> }.into_any() } else { view! { <span></span> }.into_any() })} </Suspense>
             <div class="main">
+            <Suspense fallback=|| view! { <span></span> }>{move || data.get().map(|load| if matches!(load, AdminLoad::Ready(_)) { view! {
                 <header class="topbar" data-glass>
                     <div class="page-head">
                         <h1 class="heading-md">"Course administration"</h1>
@@ -22488,9 +22480,10 @@ fn AdminCoursesPage() -> impl IntoView {
                             </div>
                         </details>
                     </div>
-                </header>
+                </header> }.into_any() } else { view! { <header class="topbar" data-glass><div class="page-head"><h1 class="heading-md">"Access denied"</h1><p class="body-sm page-sub">"This area is for administrators."</p></div></header> }.into_any() })} </Suspense>
                 <main class="content">
                     <section class="panel admin-panel" aria-labelledby="adminCoursesTitle">
+                        <Suspense fallback=|| view! { <span></span> }>{move || data.get().map(|load| if matches!(load, AdminLoad::Ready(_)) { view! {
                         <div class="panel-head admin-panel-head">
                             <div>
                                 <h2 class="heading-sm" id="adminCoursesTitle">"Course catalog"</h2>
@@ -22499,10 +22492,10 @@ fn AdminCoursesPage() -> impl IntoView {
                             <form method="get" action="/admin/courses" style="display:contents">
                                 <label class="control admin-search-label">
                                     <span class="sr-only">"Search courses"</span>
-                                    <input id="adminCourseSearch" name="q" type="search" placeholder="Search courses..." autocomplete="off" value=q.clone() />
+                                    <input id="adminCourseSearch" name="q" type="search" placeholder="Search courses..." autocomplete="off" value=q_for_panel_head.clone() />
                                 </label>
                             </form>
-                        </div>
+                        </div> }.into_any() } else { view! { <span></span> }.into_any() })} </Suspense>
                         <Suspense fallback=|| view! {
                             <p class="empty-state" id="adminState" role="status">"Verifying administrator access..."</p>
                             <div class="admin-error" id="adminDenied" role="alert" hidden=true>
@@ -22538,10 +22531,10 @@ fn AdminCoursesPage() -> impl IntoView {
                                                 </div>
                                             </div>
                                         }.into_any(),
-                                        AdminLoad::Denied(sub) => view! {
+                                        AdminLoad::Denied => view! {
                                             <p class="empty-state" id="adminState" role="status" hidden=true>"Verifying administrator access..."</p>
                                             <div class="admin-error" id="adminDenied" role="alert">
-                                                <p id="adminDeniedMessage">{format!("This signed-in account does not have course administrator access. Account ID: {sub}")}</p>
+                                                <p id="adminDeniedMessage">"This signed-in account does not have course administrator access."</p>
                                                 <a class="btn btn-outline btn-sm" href="/dashboard">"Return to dashboard"</a>
                                             </div>
                                             <div id="adminApp" hidden=true>
@@ -22611,7 +22604,7 @@ fn AdminCoursesPage() -> impl IntoView {
         </div>
         <p class=format!("toast{}", if notice_for_view.is_empty() { "" } else { " show" }) data-glass="panel" id="toast" role="status" aria-live="polite">{notice_for_view.clone()}</p>
         {let cid = course_for_dialog.clone(); move || {
-            if cid.is_empty() {
+            if cid.is_empty() || !matches!(data.get(), Some(AdminLoad::Ready(_))) {
                 view! { <span></span> }.into_any()
             } else {
                 let cid_inner = cid.clone();
