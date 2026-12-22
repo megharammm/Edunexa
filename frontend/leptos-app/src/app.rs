@@ -2085,7 +2085,8 @@ fn dash_resume(rows: &[(&Course, (usize, usize))]) -> AnyView {
     };
     let title = course.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled course".into());
     let finished = total > 0 && done >= total;
-    let (action, href) = dash_course_link(course, (done, total));
+    let action = if finished { "Review course" } else { "Continue Learning" };
+    let href = format!("/courses/{}", course_slug_of(course));
     let next = next_target(done, total);
     let percent = dashboard_percent((done, total));
     view! {
@@ -24271,7 +24272,7 @@ mod dashboard_tests {
         let b = Course { slug: Some("beta".into()), ..Default::default() };
         assert!(dash_resume(&[(&a, (1, 1))]).to_html().contains("1 of 1 lesson completed"));
         let rows = [(&a, (2, 2)), (&b, (1, 2))];
-        assert!(dash_resume(&rows).to_html().contains("/courses/beta?resume=1"));
+        assert!(dash_resume(&rows).to_html().contains("href=\"/courses/beta\""));
         assert!(dash_resume(&rows[..1]).to_html().contains("Review course"));
         assert!(dash_resume(&[]).to_html().contains("Browse courses"));
         let mut board = [
