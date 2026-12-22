@@ -951,6 +951,7 @@ fn Sidebar(active: &'static str) -> impl IntoView {
 
 #[component]
 fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static str, search_value: String) -> impl IntoView {
+    let search_query = leptos_router::hooks::use_query_map();
     let jwt_user = ssr_session_user();
     let jwt_name = jwt_user
         .as_ref()
@@ -1021,6 +1022,10 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
             </div>
             <div class="topbar-tools">
                 <form class="control global-search" method="get" action=search_action>
+                    {(search_action == "/competitions").then(|| view! {
+                        <input type="hidden" name="tab" value=move || search_query.with(|p| p.get("tab").unwrap_or_else(|| "all".into())) />
+                        <input type="hidden" name="sort" value=move || search_query.with(|p| p.get("sort").unwrap_or_default()) />
+                    })}
                     <input id="globalSearch" name="q" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search" value=search_value />
                 </form>
                 <Suspense fallback=|| view! {
@@ -20107,7 +20112,49 @@ fn LandingPage() -> impl IntoView {
     }
 }
 
-fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize, usize)>) -> AnyView {
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn competition_sort_keeps_cancelled_separate() {
+    let first = CompetitionRow {
+        status: "live".into(), points_available: 10, registered_count: 5,
+        start_at: "2026-12-01T10:00:00Z".into(), ..Default::default()
+    };
+    let second = CompetitionRow {
+        status: "upcoming".into(), points_available: 20, registered_count: 2,
+        start_at: "2026-12-02T10:00:00Z".into(), ..Default::default()
+    };
+    let cancelled = CompetitionRow { status: "cancelled".into(), ..Default::default() };
+    for (sort, points) in [("points", 20), ("participants", 10), ("newest", 20), ("default", 10)] {
+        let mut rows = vec![&cancelled, &first, &second];
+        let removed = sort_competitions(&mut rows, sort);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].points_available, points);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].status, "cancelled");
+    }
+}
+
+fn sort_competitions<'a>(rows: &mut Vec<&'a CompetitionRow>, sort: &str) -> Vec<&'a CompetitionRow> {
+    use std::cmp::Reverse;
+    match sort {
+        "points" => rows.sort_by_key(|c| Reverse(c.points_available)),
+        "participants" => rows.sort_by_key(|c| Reverse(c.registered_count)),
+        "newest" => rows.sort_by_key(|c| Reverse(comp_epoch(&c.start_at))),
+        _ => rows.sort_by_key(|c| {
+            let phase = match c.status.as_str() {
+                "live" => 0,
+                "upcoming" => 1,
+                _ => 2,
+            };
+            (phase, comp_epoch(&c.start_at))
+        }),
+    }
+    let cancelled = rows.iter().copied().filter(|c| c.status == "cancelled").collect();
+    rows.retain(|c| c.status != "cancelled");
+    cancelled
+}
+
+fn comp_tabs(tab: &str, q: &str, sort: &str, counts: Option<(usize, usize, usize, usize, usize)>) -> AnyView {
     let (all, live, upcoming, past, history) = counts.unwrap_or((0, 0, 0, 0, 0));
     let items: [(&str, String); 5] = [
         ("all", if counts.is_some() { format!("All ({})", all) } else { "All".to_string() }),
@@ -20120,11 +20167,12 @@ fn comp_tabs(tab: &str, q: &str, counts: Option<(usize, usize, usize, usize, usi
                                 <div class="seg-tabs" id="compTabs" role="group" aria-label="Filter competitions">
                                 <span class="seg-thumb" aria-hidden="true"></span>
             {items.iter().map(|(f, label)| {
-                let href = if q.is_empty() {
+                let mut href = if q.is_empty() {
                     format!("/competitions?tab={}", f)
                 } else {
                     format!("/competitions?tab={}&q={}", f, pct_encode(q))
                 };
+                if !sort.is_empty() { href.push_str(&format!("&sort={}", pct_encode(sort))); }
                 view! {
                     <a
                         class=if tab == *f { "seg-tab active" } else { "seg-tab" }
@@ -20154,8 +20202,7 @@ fn CompetitionsPage() -> impl IntoView {
             }
         },
     );
-    let tab_for_view = tab.clone();
-    let q_for_view = q.clone();
+    let sort_fb = query.with(|p| p.get("sort").unwrap_or_default());
     let notice_for_view = notice.clone();
     let tab_fb = tab.clone();
     let q_fb = q.clone();
@@ -20176,7 +20223,7 @@ fn CompetitionsPage() -> impl IntoView {
                 <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/competitions" search_value=q.clone() />
                 <main class="content">
                     <Suspense fallback=move || view! {
-                        {comp_tabs(&tab_fb, &q_fb, None)}
+                        {comp_tabs(&tab_fb, &q_fb, &sort_fb, None)}
                         <p class="empty-state" id="compLoading" role="status">"Loading competitions..."</p>
                         <h2 class="sr-only">"Competitions"</h2>
                         <div class="comp-grid" id="compGrid"></div>
@@ -20195,11 +20242,12 @@ fn CompetitionsPage() -> impl IntoView {
                     }>
                         {move || {
                             data.get().map(|data_opt| {
-                                let tab = tab_for_view.clone();
-                                let q = q_for_view.clone();
+                                let tab = query.with(|p| p.get("tab").unwrap_or_else(|| "all".into()));
+                                let q = query.with(|p| p.get("q").unwrap_or_default());
+                                let sort = query.with(|p| p.get("sort").unwrap_or_default());
                                 match data_opt {
                                     None => view! {
-                                        {comp_tabs(&tab, &q, None)}
+                                        {comp_tabs(&tab, &q, &sort, None)}
                                         <p class="empty-state" id="compLoading" role="status">"Competitions could not be loaded."</p>
                                         <h2 class="sr-only">"Competitions"</h2>
                                         <div class="comp-grid" id="compGrid"></div>
@@ -20222,19 +20270,21 @@ fn CompetitionsPage() -> impl IntoView {
                                         #[cfg(not(feature = "ssr"))]
                                         let now = (js_sys::Date::now() / 1000.0) as i64;
                                         let query_lower = q.trim().to_lowercase();
-                                        let visible: Vec<&CompetitionRow> = d
+                                        let mut visible: Vec<&CompetitionRow> = d
                                             .competitions
                                             .iter()
                                             .filter(|c| {
-                                                let status_match = tab == "all"
-                                                    || (tab == "past" && c.status == "completed")
-                                                    || (tab == "history"
-                                                        && competition_attempt(&d.attempts, &c.id).is_some())
-                                                    || c.status == tab;
+                                                let status_match = match tab.as_str() {
+                                                    "history" => c.status != "cancelled" && competition_attempt(&d.attempts, &c.id).is_some(),
+                                                    "past" => c.status == "completed",
+                                                    "live" | "upcoming" => c.status == tab,
+                                                    _ => true,
+                                                };
                                                 let text = format!("{} {}", c.title, c.description.clone().unwrap_or_default()).to_lowercase();
                                                 status_match && (query_lower.is_empty() || text.contains(&query_lower))
                                             })
                                             .collect();
+                                        let cancelled = sort_competitions(&mut visible, &sort);
                                         let q_matches: Vec<&CompetitionRow> = d
                                             .competitions
                                             .iter()
@@ -20250,7 +20300,7 @@ fn CompetitionsPage() -> impl IntoView {
                                             q_matches.iter().filter(|c| c.status == "completed").count(),
                                             q_matches
                                                 .iter()
-                                                .filter(|c| competition_attempt(&d.attempts, &c.id).is_some())
+                                                .filter(|c| c.status != "cancelled" && competition_attempt(&d.attempts, &c.id).is_some())
                                                 .count(),
                                         );
                                         let featured: Option<&CompetitionRow> =
@@ -20262,14 +20312,22 @@ fn CompetitionsPage() -> impl IntoView {
                                             .collect();
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
-                                            {comp_tabs(&tab, &q, Some(counts))}
+                                            {comp_tabs(&tab, &q, &sort, Some(counts))}
+                                            <nav class="comp-search-row" aria-label="Sort competitions">
+                                                <span class="caption">"Sort by:"</span>
+                                                {[("default", "Schedule"), ("newest", "Newest"), ("points", "Points"), ("participants", "Participants")].into_iter().map(|(key, label)| {
+                                                    let active = sort == key || (sort.is_empty() && key == "default");
+                                                    let href = format!("/competitions?tab={}&q={}&sort={}", pct_encode(&tab), pct_encode(&q), key);
+                                                    view! { <a class="comp-clear-search" href=href aria-current=if active { "true" } else { "false" }>{label}</a> }
+                                                }).collect::<Vec<_>>()}
+                                            </nav>
                                             {if q.is_empty() {
                                                 view! { <span></span> }.into_any()
                                             } else {
                                                 view! {
                                                     <div class="comp-search-row">
                                                         <span class="caption">{format!("Showing results for \"{}\"", q.clone())}</span>
-                                                        <a class="comp-clear-search" href=format!("/competitions?tab={}", tab.clone())>"Clear search ×"</a>
+                                                        <a class="comp-clear-search" href=format!("/competitions?tab={}&sort={}", pct_encode(&tab), pct_encode(&sort))>"Clear search ×"</a>
                                                     </div>
                                                 }.into_any()
                                             }}
@@ -20321,14 +20379,26 @@ fn CompetitionsPage() -> impl IntoView {
                                                     })
                                                     .collect::<Vec<_>>()}
                                             </div>
-                                            {if visible.is_empty() {
+                                            {if cancelled.is_empty() {
+                                                view! { <span hidden=true></span> }.into_any()
+                                            } else {
+                                                view! {
+                                                    <section class="competition-section">
+                                                        <h2 class="heading-md">"Cancelled competitions"</h2>
+                                                        <div class="comp-grid">
+                                                            {cancelled.iter().map(|c| competition_card(c, competition_attempt(&d.attempts, &c.id), now, &[])).collect::<Vec<_>>()}
+                                                        </div>
+                                                    </section>
+                                                }.into_any()
+                                            }}
+                                            {if visible.is_empty() && cancelled.is_empty() {
                                                 if d.competitions.is_empty() {
                                                     view! { <p class="empty-state" id="compEmpty">"No competitions are scheduled yet. Check back soon."</p> }.into_any()
                                                 } else if !q.is_empty() {
                                                     view! {
                                                         <p class="empty-state" id="compEmpty">
                                                             {format!("No competitions match \"{}\". ", q.clone())}
-                                                            <a class="comp-empty-link" href=format!("/competitions?tab={}", tab.clone())>"Clear search"</a>
+                                                            <a class="comp-empty-link" href=format!("/competitions?tab={}&sort={}", pct_encode(&tab), pct_encode(&sort))>"Clear search"</a>
                                                         </p>
                                                     }.into_any()
                                                 } else if tab == "history" {
