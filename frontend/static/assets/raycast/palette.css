@@ -1,7 +1,7 @@
 /* palette.css - Command-palette mockup for the EduNexa home page.
    Owns .palette-wrap, .palette-glow, .palette, .palette-search, .palette-placeholder,
    .palette-body, .palette-label, .palette-row, .palette-icon, .palette-copy,
-   .palette-trail and .palette-foot. Decorative (aria-hidden) product preview.
+   .palette-trail and .palette-foot. Functional search form and quick links.
    All breakpoints for this file live in responsive.css. */
 
 .palette-wrap {
@@ -67,6 +67,52 @@
 
 .palette-search > .keycap {
   flex: none;
+}
+
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-pure-white);
+  font-size: var(--text-14);
+  line-height: 1.4;
+}
+
+.palette-input::placeholder {
+  color: var(--color-ash);
+}
+
+.palette-search:focus-within {
+  background-color: var(--wash-3);
+}
+
+.palette-input:focus-visible {
+  outline: 2px solid var(--color-electric-sky);
+  outline-offset: 2px;
+  border-radius: var(--radius-8);
+}
+
+.palette-submit {
+  flex: none;
+  cursor: pointer;
+  padding: 4px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-8);
+  background-color: var(--wash-3);
+  color: var(--color-pure-white);
+  font-size: var(--text-11);
+  line-height: 1.4;
+}
+
+.palette-submit:focus-visible,
+a.palette-row:focus-visible {
+  outline: 2px solid var(--color-electric-sky);
+  outline-offset: 2px;
+}
+
+a.palette-row {
+  text-decoration: none;
 }
 
 /* Result list */
