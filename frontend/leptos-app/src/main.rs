@@ -1,6 +1,67 @@
 #![recursion_limit = "1024"]
 
 #[cfg(feature = "ssr")]
+fn same_account(rendered: Option<&str>, current: &str) -> bool {
+    rendered == Some(current)
+}
+
+#[cfg(feature = "ssr")]
+fn valid_username(value: &str) -> bool {
+    (3..=30).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+}
+
+#[cfg(feature = "ssr")]
+fn requires_username(section: &str) -> bool {
+    matches!(section, "dashboard" | "courses" | "competitions" | "settings" | "profile" | "search")
+}
+
+#[cfg(feature = "ssr")]
+fn parse_identity(value: &serde_json::Value) -> Result<Option<(String, bool)>, ()> {
+    if value.as_object().is_some_and(|obj| obj.is_empty()) {
+        return Ok(None);
+    }
+    let name = value["username"].as_str().filter(|s| valid_username(s)).ok_or(())?;
+    Ok(Some((name.to_owned(), value["announcements"].as_bool().ok_or(())?)))
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod username_tests {
+    use super::*;
+    #[test]
+    fn username_rejects_switched_account() {
+        assert!(!same_account(Some("student-a"), "student-b"));
+        assert!(!same_account(None, "student-b"));
+        assert!(same_account(Some("student-b"), "student-b"));
+    }
+    #[test]
+    fn username_rules() {
+        assert!(valid_username("A.b_9"));
+        assert!(valid_username(&"x".repeat(30)));
+        for invalid in ["ab", "a@bc", "a b", "éab", &"x".repeat(31)] {
+            assert!(!valid_username(invalid));
+        }
+    }
+    #[test]
+    fn username_gate() {
+        for page in ["dashboard","profile","settings","courses","competitions","search"] {
+            assert!(requires_username(page));
+        }
+        for page in ["username","login","logout","register","assets","admin"] {
+            assert!(!requires_username(page));
+        }
+    }
+    #[test]
+    fn username_lookup() {
+        assert_eq!(parse_identity(&serde_json::json!({})), Ok(None));
+        assert!(parse_identity(&serde_json::json!({"error":"unavailable"})).is_err());
+        assert_eq!(parse_identity(&serde_json::json!({"username":"sam","announcements":false})), Ok(Some(("sam".to_string(),false))));
+    }
+}
+
+
+
+#[cfg(feature = "ssr")]
 fn slugify_main(value: &str) -> String {
     let mut out = String::new();
     let mut last_dash = true;
@@ -1391,7 +1452,7 @@ async fn main() {
             let logout_url = if scope_global {
                 format!("{}/auth/v1/logout?scope=global", supabase_url())
             } else {
-                format!("{}/auth/v1/logout", supabase_url())
+                format!("{}/auth/v1/logout?scope=local", supabase_url())
             };
             let _ = reqwest::Client::new()
                 .post(&logout_url)
@@ -2734,36 +2795,69 @@ async fn main() {
         }
     }
 
-    fn append_pref_cookie(response: &mut axum::response::Response, name: &str, value: &str) {
-        let cookie = format!("{name}={value}; path=/; max-age=31536000; SameSite=Lax");
-        if let Ok(v) = cookie.parse() {
-            response
-                .headers_mut()
-                .append(axum::http::header::SET_COOKIE, v);
-        }
+    async fn account_rpc(token: &str, name: &str, body: serde_json::Value) -> Result<reqwest::Response, reqwest::Error> {
+        static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        CLIENT.get_or_init(reqwest::Client::new)
+            .post(format!("{}/rest/v1/rpc/{name}", supabase_url()))
+            .timeout(std::time::Duration::from_secs(8))
+            .header("apikey", supabase_key())
+            .bearer_auth(token)
+            .json(&body)
+            .send().await?.error_for_status()
     }
 
-    async fn settings_prefs_handler(
-        req: axum::http::Request<axum::body::Body>,
-    ) -> axum::response::Response {
-        let headers = req.headers().clone();
-        let bytes = axum::body::to_bytes(req.into_body(), 65536).await.unwrap_or_default();
-        if session_from_headers(&headers).is_none() {
-            return redirect_to("/login?redirect=/settings");
+    async fn account_form(req: axum::http::Request<axum::body::Body>, action: &str) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        use axum::http::StatusCode;
+        let Some((token, sub, _)) = session_from_headers(req.headers()) else {
+            return redirect_to("/login");
+        };
+        if req.headers().get("sec-fetch-site").is_some_and(|v| v != "same-origin") {
+            return StatusCode::FORBIDDEN.into_response();
         }
+        let Ok(bytes) = axum::body::to_bytes(req.into_body(), 8192).await else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
         let form = parse_form(&String::from_utf8_lossy(&bytes));
-        let mut response = redirect_to("/settings?notice=prefs_saved");
-        for key in ["courseUpdates", "competitionAlerts", "weeklyDigest", "communityReplies", "productNews", "showEmail", "reduceMotion"] {
-            let value = if form.contains_key(key) { "1" } else { "0" };
-            append_pref_cookie(&mut response, &format!("pref_{key}"), value);
+        if action != "check" && !same_account(form.get("account").map(String::as_str), &sub) {
+            return redirect_to("/settings?notice=switched");
         }
-        let visibility = form
-            .get("visibility")
-            .map(|v| v.as_str())
-            .filter(|v| matches!(*v, "public" | "college" | "private"))
-            .unwrap_or("public");
-        append_pref_cookie(&mut response, "pref_visibility", visibility);
-        response
+        if action == "prefs" {
+            let payload = serde_json::json!({"enabled":form.contains_key("announcements")});
+            return redirect_to(if account_rpc(&token, "set_student_announcements", payload).await.is_ok() {
+                "/settings?notice=prefs_saved"
+            } else {
+                "/settings?notice=prefs_failed"
+            });
+        }
+        let name = form.get("username").map(String::as_str).unwrap_or("");
+        let payload = serde_json::json!({"candidate":name});
+        if action == "check" {
+            if !valid_username(name) {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            if let Ok(res) = account_rpc(&token, "student_handle_available", payload).await {
+                if let Ok(available) = res.json::<bool>().await {
+                    return axum::Json(available).into_response();
+                }
+            }
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        let setup = form.contains_key("next");
+        let next = validated_redirect(form.get("next").map(String::as_str).unwrap_or(""));
+        let error = if valid_username(name) {
+            let rpc = if setup { "save_student_handle" } else { "rename_student_handle" };
+            match account_rpc(&token, rpc, payload).await {
+                Ok(_) if setup => return redirect_to(&next),
+                Ok(_) => return redirect_to("/settings?notice=username_saved"),
+                Err(e) if e.status() == Some(StatusCode::CONFLICT) => "taken",
+                Err(_) => "failed",
+            }
+        } else {
+            "invalid"
+        };
+        let page = if setup { "/username" } else { "/settings" };
+        redirect_to(&format!("{page}?handle_error={error}&candidate={}&next={}", percent_encode(name), percent_encode(&next)))
     }
 
     fn jwt_email(token: &str) -> Option<String> {
@@ -3497,7 +3591,7 @@ async fn main() {
     }
 
     async fn legacy_inner(
-        req: axum::http::Request<axum::body::Body>,
+        mut req: axum::http::Request<axum::body::Body>,
         next: middleware::Next,
     ) -> axum::response::Response {
         use axum::response::IntoResponse;
@@ -3533,6 +3627,36 @@ async fn main() {
             return axum::response::Redirect::temporary(&format!("{target}{query_suffix}"))
                 .into_response();
         }
+        let section = segments.first().copied().unwrap_or_default();
+        if requires_username(section) || section == "username" {
+            let target = req.uri().path_and_query().map(|v| v.as_str()).unwrap_or("/dashboard");
+            let Some((token, _, _)) = session_from_headers(req.headers()) else {
+                return redirect_to(&format!("/login?redirect={}", percent_encode(target)));
+            };
+            if path == "/username" && req.method() == axum::http::Method::POST {
+                return account_form(req, "save").await;
+            }
+            if path == "/username/check" && req.method() == axum::http::Method::POST {
+                return account_form(req, "check").await;
+            }
+            let identity = match account_rpc(&token, "student_identity", serde_json::json!({})).await {
+                Ok(res) => res.json::<serde_json::Value>().await.map_err(|_| ()).and_then(|v| parse_identity(&v)),
+                Err(err) if err.status() == Some(axum::http::StatusCode::UNAUTHORIZED) =>
+                    return (axum::http::StatusCode::UNAUTHORIZED, axum::response::Html("<p>Session expired.</p><form method='post' action='/logout'><button>Sign in again</button></form>")).into_response(),
+                Err(_) => Err(()),
+            };
+            match identity {
+                Ok(Some(_)) if section == "username" => return redirect_to("/dashboard"),
+                Ok(Some(account)) => { req.extensions_mut().insert(account); }
+                Ok(None) if section == "username" => {}
+                Ok(None) => {
+                    let dest = if req.method() == axum::http::Method::GET { target } else { "/dashboard" };
+                    return redirect_to(&format!("/username?next={}", percent_encode(dest)));
+                }
+                Err(_) => return (axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    axum::response::Html("<p>We couldn't load your account. Please refresh to try again.</p><form method='post' action='/logout'><button>Sign out</button></form>")).into_response(),
+            }
+        }
         if req.method() == axum::http::Method::POST {
             match segments.as_slice() {
                 ["login"] => {
@@ -3554,7 +3678,7 @@ async fn main() {
                     return profile_handler(req).await;
                 }
                 ["settings", "prefs"] => {
-                    return settings_prefs_handler(req).await;
+                    return account_form(req, "prefs").await;
                 }
                 ["settings", "password"] => {
                     return settings_password_handler(req).await;
@@ -3602,10 +3726,7 @@ async fn main() {
             }
             return next.run(req).await;
         }
-        let protected = matches!(
-            segments.first().copied(),
-            Some("dashboard" | "courses" | "competitions" | "profile" | "settings" | "admin" | "search")
-        );
+        let protected = section == "admin";
         if protected && session_from_headers(req.headers()).is_none() {
             let target = req
                 .uri()

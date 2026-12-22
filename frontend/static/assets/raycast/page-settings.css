@@ -235,3 +235,55 @@
     max-width: none;
   }
 }
+
+/* Shared username editor and first sign-in dialog */
+.username-backdrop {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--wash-2);
+}
+.username-dialog {
+  width: min(100%, 440px);
+  min-width: 0;
+  padding: clamp(20px, 5vw, 32px);
+}
+.username-dialog h1 { font-size: 24px; margin: 24px 0 8px; }
+.username-dialog p, .username-form small { color: var(--color-mist); line-height: 1.5; }
+.username-dialog .username-form { margin: 22px 0 12px; }
+.username-form { display: grid; gap: 6px; width: 100%; min-width: 0; }
+.username-controls { display: flex; gap: 12px; margin-top: 6px; }
+.username-field {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  color: var(--color-mist);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--wash-2);
+}
+.username-field:focus-within { outline: 2px solid var(--color-mist); }
+.username-field input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 2px;
+  color: var(--color-pure-white);
+  background: transparent;
+  border: none;
+  outline: none;
+  font: inherit;
+  text-transform: lowercase;
+}
+.username-dialog .username-controls { flex-direction: column; }
+.username-dialog .btn { width: 100%; min-height: 42px; }
+#username-status:not(:empty) { color: #ffaca6; }
+#username-status[data-state="available"] { color: #7adeae; }
+#username-status:is([data-state="checking"], [data-state="current"]) { color: var(--color-mist); }
+#settings-account, #settings-notifications { scroll-margin-top: 100px; }
+@media (max-width: 640px) {
+  .username-controls { flex-direction: column; }
+  .username-field input { font-size: 16px; }
+}
