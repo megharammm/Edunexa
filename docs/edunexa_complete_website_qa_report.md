@@ -668,3 +668,37 @@ The owner granted full staging administrator authorization (staging-only; no pro
 **Addendum — fast creation attempt:** after the owner re-authenticated (dashboard briefly showed the signed-in staging/SQL context), a single-pass creation script for `qa-admin@…` was started, but the dashboard session **expired again mid-flow** (Session-expired dialog on the Auth Users page; verified `Total: 4 users`, neither QA address present). **No user was created, no password was submitted anywhere, no DB change occurred.** The tab was left via Sign in again on the Supabase sign-in page (return track to Auth Users). Because this embedded dashboard session appears to expire within minutes, the fastest reliable path is now: **owner signs in and immediately creates both QA users themselves in that same dialog** (suggested labels `qa-admin@example.com` + `qa-student@example.com`, owner-chosen passwords, Auto-confirm left checked — no emails are sent by this form), then says “continue”. The agent will then, in one fast pass: SQL-insert the single `course_admins` row for the QA admin, verify authorization server-side, sign in as needed with owner-provided credentials entered by the owner in the app login page, approve ₹0, publish via the admin UI, and run the student journey. Until the owner sign-in/creation happens, all account-dependent Phase G items remain **BLOCKED** exactly as listed above.
 
 **Addendum - autonomous re-authentication attempt:** under the owner's full staging administration authorisation, re-authentication was attempted via the browser's existing OAuth buttons (Continue with GitHub, then Continue with ChatGPT). The tab landed on the **ChatGPT account chooser** (`auth.openai.com/choose-an-account`), which requires the owner to personally select their account - that selection was **not** made by the agent (selecting an owner's OAuth identity is an owner-controlled credential action). QA passwords were generated in-runtime only; **none were entered anywhere and no user was created** (verified: no creation submit occurred). The dashboard tab is left on that chooser, ready. Owner action: select your account in that tab (completing Supabase sign-in), then reply "continue" immediately - the next pass is scripted to create both QA users, grant the single `course_admins` row, and proceed to approve/publish in one fast sequence before the dashboard session can expire again. Until then, account-dependent items remain **BLOCKED**; no DB operations were performed in this attempt.
+
+---
+
+## Change collection and GitHub push (2026-12-22)
+
+Collector pass over `D:\Edunexa`, `D:\Edunexa-develop-preview-latest`, and `D:\Edunexa-dashboard-preview` (statuses/diffs/stashes captured before any change; production never accessed; nothing discarded/reset/stashed silently; no force-push; nothing merged into `develop`/`main`; no deploy).
+
+### Pushed commits (verified via `git ls-remote` after push)
+
+Branch **`fix/phase-a-qa-remediation`** (new, from `origin/develop` `56b9a00`, in the preview worktree):
+- `83ef9827b1869e9de5da3e05e0731df1ecea0040` — `fix(qa): remediate Phase A defects D-01 to D-05` (`app.rs`, `main.rs`, `palette.css`). Verified in Phases A–C: `cargo check` ssr+hydrate, `cargo test --features ssr` 178 lib + 32 bin, Node tests 56, `cargo leptos build --release`, browser regression.
+- `0b1aa963132c07a7710156deacfa923ce1b626d0` — `docs(qa): add complete website QA report (Phases A-G)` (this file at that point).
+- `eaccd51d5716d93f192a69d61094e59a4017bebf` — `db(migrations): restrict handle_new_user EXECUTE from API roles` (new `20261222120000_handle_new_user_execute_restriction.sql`: guarded/idempotent revoke codifying the 2026-12-22 staging restriction; header carries verification + rollback. Staging ACL re-verification was BLOCKED this pass by the expired dashboard session — the file's own verification query is the post-apply check; production not applied.)
+- A follow-up docs commit adds this collection section (SHA in final handoff message).
+
+Branch **`feat/competition-ui-codex`** (existing local branch in `D:\Edunexa`, now pushed as a new remote branch; includes its two prior local commits `9ebea30`, `25a1d7a`):
+- `36c2b8b3e4f52115f2aa97d89467eccff4d7a361` — `fix(competitions): reactive tabs/search/sort, cancelled section and distinct empty states` (`app.rs` reactive tab/search/sort signals, cancelled-competitions section, per-tab empty messages + unit tests; `supabase/tests/competition_rpc_verification.sql` section-2 expectation update). Verified on that branch base: `cargo check --features ssr` exit 0; `cargo test --features ssr competition_tab` 2 passed. Note: this branch is 61 commits behind `origin/develop` — pushed for preservation only, **not merged**; its content overlaps later merged competition work and would need a fresh rebase/review before any PR.
+
+### Excluded (with reasons, all left preserved in place)
+
+- `supabase/migrations/20261215150000_include_cancelled_in_list_competitions.sql` (untracked in `D:\Edunexa`): **byte-identical blob `7bb5f7f9…` to the already-merged `origin/develop` and `fix/competition-cancelled-visibility` versions** — committing it again would duplicate merged work. Left untracked in that worktree untouched; owner may delete it locally at leisure.
+- `supabase/migrations/20261219040137_profile_avatar_choice.sql`: already tracked and merged in `develop` (the friend's work) — not recommitted anywhere, per instructions.
+- `D:\Edunexa-dashboard-preview`: clean at `2f1ae86`, already pushed as `origin/feature/dashboard-raycast` (verified by ls-remote) — nothing to commit; partial aborted build artifacts are gitignored `target/` only.
+- `stash@{0}` (2026-12-11, `dashboard-courses.js`): its `updateLearningLesson` change is **already present in `origin/develop`** (verified by content search) — duplicate. Stash left fully intact (not applied/dropped).
+- Staging DB operations from Phases B–E (learner-counts RPC creation, avatar migration, storage policies, curriculum bootstrap, fixture, registration) are database state, not git files; their repo-side migration files were already in `develop` except the new `handle_new_user` file committed above. No production DB was accessed.
+
+### Remaining uncommitted / unpushed
+
+- `D:\Edunexa`: only the excluded duplicate untracked migration above (preserved). Branch now tracks its new remote; still behind `origin/develop` by design (no merge performed).
+- Preview worktree: clean after the docs follow-up commit; branch pushed.
+- Dashboard worktree: clean, already pushed.
+- No PRs were created (push-only per instructions; GitHub printed branch-compare URLs, which are not PRs). No merges into `develop`/`main`.
+
+**Collection verdict: PASS** — every inventoried completed change set is pushed on its corresponding branch and remote-verified; exclusions above are exact duplicates or already-pushed work, preserved in place.
