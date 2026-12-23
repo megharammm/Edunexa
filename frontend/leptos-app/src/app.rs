@@ -2689,16 +2689,13 @@ pub fn is_python_project_lesson(
     module_sort_order: i64,
     lesson_sort_order: i64,
 ) -> bool {
-    if course_slug != Some(PYTHON_COURSE_SLUG) {
-        return false;
-    }
     let (Ok(module), Ok(lesson)) = (
         u32::try_from(module_sort_order),
         u32::try_from(lesson_sort_order),
     ) else {
         return false;
     };
-    project_def_by_module_lesson(module, lesson).is_some()
+    project_def_for_course_module_lesson(course_slug, module, lesson).is_some()
         && !is_python_guided_lesson(course_slug, module_sort_order, lesson_sort_order)
 }
 
@@ -4045,20 +4042,33 @@ pub fn project_def_by_module_lesson(
         .find(|def| def.module_sort_order == module_sort_order && def.lesson_sort_order == lesson_sort_order)
 }
 
+/// Project definitions belong to Python Basics only. Intermediate module and
+/// lesson numbers must never resolve a Beginner project on a numeric match.
+pub fn project_def_for_course_module_lesson(
+    course_slug: Option<&str>,
+    module_sort_order: u32,
+    lesson_sort_order: u32,
+) -> Option<&'static ProjectDef> {
+    if course_slug != Some(PYTHON_COURSE_SLUG) {
+        return None;
+    }
+    project_def_by_module_lesson(module_sort_order, lesson_sort_order)
+}
+
 pub fn project_def_for_lesson(
     course_slug: Option<&str>,
     module_sort_order: i64,
     lesson_sort_order: i64,
     lesson_content: &str,
 ) -> Option<&'static ProjectDef> {
-    if course_slug != Some(PYTHON_COURSE_SLUG) {
+    let (Ok(module), Ok(lesson)) = (
+        u32::try_from(module_sort_order),
+        u32::try_from(lesson_sort_order),
+    ) else {
         return None;
-    }
-    PROJECT_DEFS.iter().find(|def| {
-        def.module_sort_order as i64 == module_sort_order
-            && def.lesson_sort_order as i64 == lesson_sort_order
-            && lesson_content.contains(def.marker)
-    })
+    };
+    let def = project_def_for_course_module_lesson(course_slug, module, lesson)?;
+    lesson_content.contains(def.marker).then_some(def)
 }
 pub const PROJECT_INITIAL_CODE: &str = "# Personal Introduction Generator\n";
 pub const MAX_STUDENT_CODE_LENGTH: usize = 20000;
@@ -9264,8 +9274,10 @@ pub use crate::python_curriculum::{
     GuidedStep, SourceRule, FINAL_PROJECT_BRIEF as GUIDED_FINAL_PROJECT_BRIEF,
     MODULE_OUTCOMES as GUIDED_MODULE_OUTCOMES, MODULE_REVISION as GUIDED_MODULE_REVISION,
     PYTHON_GUIDED_COURSE_SLUG, PYTHON_GUIDED_MODULE_SORT_ORDER, PYTHON_GUIDED_MODULE_TWO_SORT_ORDER,
-    PYTHON_GUIDED_MODULE_THREE_SORT_ORDER, PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS,
-    PYTHON_MODULE_THREE_LESSONS, MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
+    PYTHON_GUIDED_MODULE_THREE_SORT_ORDER, PYTHON_INTERMEDIATE_COURSE_SLUG,
+    PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS, PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER,
+    PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS, PYTHON_MODULE_THREE_LESSONS,
+    MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
     BEGINNER_FINAL_PROJECT_BRIEF as GUIDED_BEGINNER_FINAL_PROJECT_BRIEF,
 };
 
@@ -9282,19 +9294,56 @@ pub fn is_python_guided_lesson(
     module_sort_order: i64,
     lesson_sort_order: i64,
 ) -> bool {
-    course_slug == Some(PYTHON_GUIDED_COURSE_SLUG)
-        && guided_lesson_in_module(module_sort_order as u32, lesson_sort_order as u32).is_some()
+    let (Ok(module), Ok(lesson)) = (
+        u32::try_from(module_sort_order),
+        u32::try_from(lesson_sort_order),
+    ) else {
+        return false;
+    };
+    guided_lesson_for_course(course_slug, module, lesson).is_some()
 }
 
-pub fn guided_lesson(sort_order: u32) -> Option<&'static GuidedLesson> {
-    crate::python_curriculum::lesson_by_sort_order(sort_order)
+pub fn is_guided_course_slug(course_slug: Option<&str>) -> bool {
+    matches!(
+        course_slug,
+        Some(PYTHON_GUIDED_COURSE_SLUG) | Some(PYTHON_INTERMEDIATE_COURSE_SLUG)
+    )
 }
 
-pub fn guided_lesson_in_module(
+/// Every guided lesson lookup carries the course slug. The two Python courses
+/// reuse module and lesson numbers, so a lookup without the course is refused.
+pub fn guided_lesson_for_course(
+    course_slug: Option<&str>,
     module_sort_order: u32,
     lesson_sort_order: u32,
 ) -> Option<&'static GuidedLesson> {
-    crate::python_curriculum::lesson_by_module(module_sort_order, lesson_sort_order)
+    let course_slug = course_slug?;
+    crate::python_curriculum::lesson_by_course_module(
+        course_slug,
+        module_sort_order,
+        lesson_sort_order,
+    )
+}
+
+pub fn guided_lessons_for_course(course_slug: &str) -> Vec<&'static GuidedLesson> {
+    match course_slug {
+        PYTHON_GUIDED_COURSE_SLUG => PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .chain(PYTHON_MODULE_TWO_LESSONS.iter())
+            .chain(PYTHON_MODULE_THREE_LESSONS.iter())
+            .collect(),
+        PYTHON_INTERMEDIATE_COURSE_SLUG => PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn guided_lesson_by_route_slug(
+    course_slug: &str,
+    lesson_slug: &str,
+) -> Option<&'static GuidedLesson> {
+    guided_lessons_for_course(course_slug)
+        .into_iter()
+        .find(|lesson| slugify_rust(lesson.title) == lesson_slug)
 }
 
 pub fn guided_storage_key(student_id: Option<&str>, lesson_id: &str) -> Option<String> {
@@ -11166,7 +11215,13 @@ pub fn validate_guided_choice(step: &GuidedStep, answer: &str) -> (bool, String)
     )
 }
 
-pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -> (bool, String) {
+pub fn validate_guided_text_for_course(
+    course_slug: Option<&str>,
+    _module_sort_order: u32,
+    lesson_sort: u32,
+    step: &GuidedStep,
+    answer: &str,
+) -> (bool, String) {
     let normalized = normalize_guided_answer(answer);
     if normalized.is_empty() {
         let feedback = if step.empty_feedback.is_empty() {
@@ -11176,7 +11231,7 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
         };
         return (false, feedback.to_string());
     }
-    if step.custom_validator {
+    if step.custom_validator && course_slug == Some(PYTHON_GUIDED_COURSE_SLUG) {
         if let Some(outcome) = custom_text_validator(lesson_sort, step, &normalized, answer) {
             return match outcome {
                 Ok(true) => (true, with_correct_prefix(step.explanation)),
@@ -11234,7 +11289,9 @@ fn has_accumulator_update(source: &str) -> bool {
         || regex_search(r"\b\w+\s*=\s*\w+\s*\+\s*\w+", "", source)
 }
 
-pub fn validate_guided_code(
+pub fn validate_guided_code_for_course(
+    course_slug: Option<&str>,
+    module_sort_order: u32,
     lesson_sort: u32,
     step: &GuidedStep,
     source: &str,
@@ -11243,7 +11300,8 @@ pub fn validate_guided_code(
     if !run.error.is_empty() {
         return (false, python_error_feedback(&run.error, source));
     }
-    if step.custom_check {
+    let is_basic_course = course_slug == Some(PYTHON_GUIDED_COURSE_SLUG);
+    if step.custom_check && is_basic_course {
         let custom_minimum = match (lesson_sort, step.id) {
             (9, "guided") => Some(1),
             (9, "independent") => Some(2),
@@ -11258,7 +11316,10 @@ pub fn validate_guided_code(
     let Some(check) = &step.check else {
         return (false, "This activity has no checker.".to_string());
     };
-    if m3_behavior_step_is_configured(lesson_sort, step.id) {
+    if is_basic_course
+        && module_sort_order == PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32
+        && m3_behavior_step_is_configured(lesson_sort, step.id)
+    {
         let source_requires: Vec<SourceRule> = check
             .source_requires
             .iter()
@@ -11996,7 +12057,9 @@ fn validate_code_check_with_source_rules(
     (true, with_correct_prefix(explanation))
 }
 
-pub fn validate_guided_activity(
+pub fn validate_guided_activity_for_course(
+    course_slug: Option<&str>,
+    module_sort_order: u32,
     lesson_sort: u32,
     step: &GuidedStep,
     answer: &str,
@@ -12005,8 +12068,12 @@ pub fn validate_guided_activity(
 ) -> (bool, String) {
     match step.kind {
         GuidedKind::Choice => validate_guided_choice(step, answer),
-        GuidedKind::Text => validate_guided_text(lesson_sort, step, answer),
-        GuidedKind::Code | GuidedKind::Debug => validate_guided_code(lesson_sort, step, source, run),
+        GuidedKind::Text => {
+            validate_guided_text_for_course(course_slug, module_sort_order, lesson_sort, step, answer)
+        }
+        GuidedKind::Code | GuidedKind::Debug => {
+            validate_guided_code_for_course(course_slug, module_sort_order, lesson_sort, step, source, run)
+        }
         _ => (false, "This activity has no checker.".to_string()),
     }
 }
@@ -12470,7 +12537,8 @@ fn m3_behavior_cases(lesson_sort: u32, step_id: &str) -> Vec<BehaviorCase> {
 }
 
 #[cfg(feature = "ssr")]
-pub async fn validate_guided_activity_with_behavior(
+pub async fn validate_guided_activity_with_behavior_for_course(
+    course_slug: Option<&str>,
     module_sort_order: u32,
     lesson_sort: u32,
     step: &GuidedStep,
@@ -12478,8 +12546,19 @@ pub async fn validate_guided_activity_with_behavior(
     source: &str,
     run: &RunResult,
 ) -> (bool, String) {
-    let base = validate_guided_activity(lesson_sort, step, answer, source, run);
-    if !base.0 || module_sort_order != PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32 {
+    let base = validate_guided_activity_for_course(
+        course_slug,
+        module_sort_order,
+        lesson_sort,
+        step,
+        answer,
+        source,
+        run,
+    );
+    if !base.0
+        || course_slug != Some(PYTHON_GUIDED_COURSE_SLUG)
+        || module_sort_order != PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32
+    {
         return base;
     }
     let cases = m3_behavior_cases(lesson_sort, step.id);
@@ -12726,7 +12805,7 @@ mod guided_tests {
         assert!(m3_behavior_cases(4, "client-invented-step").is_empty());
         assert!(m3_behavior_cases(99, "guided-function").is_empty());
 
-        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries")
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2, "test-score-bands-at-boundaries")
             .expect("authored activity");
         match activity.output_rule {
             AuthoredOutputRule::InputCases { cases } => {
@@ -12735,7 +12814,7 @@ mod guided_tests {
             }
             _ => panic!("expected server-owned changed-input cases"),
         }
-        assert!(authored_code_activity(2, 2, "client-invented-activity").is_none());
+        assert!(authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2, "client-invented-activity").is_none());
     }
 
     fn typed_behavior_cases_reject_hardcoded_output_and_nonliteral_inputs() {
@@ -12805,7 +12884,7 @@ mod guided_tests {
 
     #[test]
     fn authored_plan_to_program_check_requires_the_algorithm_and_runs_changed_input() {
-        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1, "plan-to-program-profile-total").unwrap();
         for (source, expected) in [
             ("number = 6\nnumber = number + 2\nprint(number)\n", "8\n"),
             ("number = 10\nnumber = number + 2\nprint(number)\n", "12\n"),
@@ -12845,7 +12924,7 @@ mod guided_tests {
 
     #[test]
     fn batch_two_authored_output_and_end_activities_check_the_real_behavior() {
-        let open_output = authored_code_activity(1, 2, "say-something-with-print").unwrap();
+        let open_output = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 2, "say-something-with-print").unwrap();
         let message = RunResult {
             ok: true,
             stdout: "I want to build a game!\n".into(),
@@ -12864,7 +12943,7 @@ mod guided_tests {
         assert!(!passed);
         assert!(feedback.contains("console is empty"));
 
-        let end_activity = authored_code_activity(1, 4, "join-output-with-end").unwrap();
+        let end_activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, "join-output-with-end").unwrap();
         let joined = RunResult {
             ok: true,
             stdout: "Loading... done\n".into(),
@@ -12889,7 +12968,7 @@ mod guided_tests {
 
     #[test]
     fn comparison_and_decision_activities_require_all_changed_value_cases() {
-        let comparison = authored_code_activity(1, 5, "compare-a-score-at-the-boundary").unwrap();
+        let comparison = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 5, "compare-a-score-at-the-boundary").unwrap();
         let comparison_source = "score = 60\nprint(score >= 60)\n";
         let cases = authored_code_test_sources(comparison, comparison_source).unwrap();
         assert_eq!(cases.len(), 3);
@@ -12927,7 +13006,7 @@ mod guided_tests {
         assert!(!passed);
         assert!(feedback.contains("59"));
 
-        let decision = authored_code_activity(1, 7, "write-a-score-decision").unwrap();
+        let decision = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 7, "write-a-score-decision").unwrap();
         let decision_source = concat!(
             "score = 60\n",
             "if score >= 60:\n",
@@ -12971,7 +13050,7 @@ mod guided_tests {
     #[cfg(feature = "ssr")]
     #[test]
     fn authored_plan_to_program_executes_for_both_starting_values() {
-        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1, "plan-to-program-profile-total").unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("create test runtime");
@@ -13009,7 +13088,7 @@ mod guided_tests {
             ),
         ];
         for (lesson, activity_id, source, expected_cases, expected_base) in scenarios {
-            let activity = authored_code_activity(1, lesson, activity_id).unwrap();
+            let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, lesson, activity_id).unwrap();
             let base_run = runtime.block_on(run_python_sandbox(source));
             assert!(base_run.ok, "base program failed: {}", base_run.error);
             assert_eq!(base_run.stdout, expected_base);
@@ -13109,7 +13188,7 @@ mod guided_tests {
         ];
 
         for (lesson, activity_id, source, expected_base, expected_cases) in scenarios {
-            let activity = authored_code_activity(2, *lesson, activity_id).unwrap();
+            let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, *lesson, activity_id).unwrap();
             let base_run = runtime.block_on(run_python_sandbox(source));
             assert!(base_run.ok, "base program failed: {}", base_run.error);
             assert_eq!(base_run.stdout, *expected_base, "{activity_id} base output");
@@ -13143,7 +13222,7 @@ mod guided_tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("create test runtime");
-        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2, "test-score-bands-at-boundaries").unwrap();
         let source = "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Pass\")\n";
         let base_run = runtime.block_on(run_python_sandbox(source));
         assert!(base_run.ok, "base program failed: {}", base_run.error);
@@ -13169,7 +13248,7 @@ mod guided_tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("create test runtime");
-        let activity = authored_code_activity(2, 4, "repair-while-loop-progress").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 4, "repair-while-loop-progress").unwrap();
         let broken = "count = 0\nlimit = 3\nwhile count < limit:\n    count -= 1\n";
         let run = runtime.block_on(run_python_sandbox(broken));
         assert!(!run.ok, "the broken loop must not run forever");
@@ -13255,6 +13334,244 @@ mod guided_tests {
         assert_eq!(GUIDED_FINAL_PROJECT_BRIEF.self_review.len(), 7);
         assert!(GUIDED_FINAL_PROJECT_BRIEF.sample_output.contains("MY INTRODUCTION"));
         assert!(!GUIDED_FINAL_PROJECT_BRIEF.no_solution_note.is_empty());
+    }
+
+    #[test]
+    fn intermediate_module_two_is_registered_under_its_own_course() {
+        assert_eq!(PYTHON_INTERMEDIATE_COURSE_SLUG, "python-programming-intermediate");
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER, 2);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.len(), 6);
+        let mut steps = 0usize;
+        for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().enumerate() {
+            assert_eq!(lesson.module_sort_order, 2);
+            assert_eq!(lesson.sort_order, index as u32 + 1);
+            assert!(!lesson.title.is_empty());
+            assert!(!lesson.steps.is_empty());
+            assert!(!lesson.objectives.is_empty());
+            steps += lesson.steps.len();
+        }
+        assert_eq!(steps, 60);
+        assert_eq!(guided_lessons_for_course(PYTHON_GUIDED_COURSE_SLUG).len(), 20);
+        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 6);
+        assert!(guided_lessons_for_course("python-programming-advanced").is_empty());
+
+        assert!(is_guided_course_slug(Some(PYTHON_GUIDED_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(PYTHON_INTERMEDIATE_COURSE_SLUG)));
+        assert!(!is_guided_course_slug(Some("python-programming-advanced")));
+        assert!(!is_guided_course_slug(None));
+
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 6));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 1));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), -2, 1));
+
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1).map(|l| l.title),
+            Some("Classes and Objects")
+        );
+        assert!(guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 6).is_none());
+        assert!(guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1).is_none());
+        assert!(guided_lesson_for_course(None, 2, 1).is_none());
+        assert!(guided_lesson_for_course(Some("python-programming-advanced"), 2, 1).is_none());
+
+        // The same route slug and module number belong to different lessons
+        // in the two courses and must resolve within the selected course.
+        assert_eq!(
+            guided_lesson_by_route_slug(PYTHON_GUIDED_COURSE_SLUG, "module-2-assessment")
+                .map(|lesson| (lesson.module_sort_order, lesson.sort_order)),
+            Some((2, 5))
+        );
+        assert_eq!(
+            guided_lesson_by_route_slug(PYTHON_INTERMEDIATE_COURSE_SLUG, "module-2-assessment")
+                .map(|lesson| (lesson.module_sort_order, lesson.sort_order)),
+            Some((2, 6))
+        );
+        assert!(guided_lesson_by_route_slug(
+            PYTHON_INTERMEDIATE_COURSE_SLUG,
+            "what-is-programming"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn intermediate_course_never_borrows_basic_projects_validators_or_v2_content() {
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5).is_none());
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 10).is_none());
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 8).is_none());
+        assert!(project_def_for_course_module_lesson(Some("python-programming-advanced"), 2, 5).is_none());
+        assert!(is_python_project_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 10));
+        assert!(!is_python_project_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5));
+        assert!(project_def_for_lesson(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            2,
+            5,
+            "# Module 2 Project -- Study Session Tracker"
+        )
+        .is_some());
+        assert!(project_def_for_lesson(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            5,
+            "# Module 2 Project -- Study Session Tracker"
+        )
+        .is_none());
+
+        assert!(learn_v2::lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
+        assert!(learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1).is_none());
+        assert!(learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5).is_none());
+        assert!(learn_v2::lesson_spec_for(None, 2, 1).is_none());
+        assert!(learn_v2::lesson_minutes(PYTHON_GUIDED_COURSE_SLUG, 2, 1).is_some());
+        assert!(learn_v2::lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_none());
+        assert!(authored_code_activity(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            2,
+            2,
+            "test-score-bands-at-boundaries"
+        )
+        .is_some());
+        assert!(authored_code_activity(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            2,
+            "test-score-bands-at-boundaries"
+        )
+        .is_none());
+        assert!(authored_code_activity(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            5,
+            "assessment-loop-accumulator"
+        )
+        .is_none());
+
+        // Beginner custom text rules apply only to Python Basics, never to a
+        // non-Beginner course that happens to share the module/lesson number.
+        let text_step = PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .flat_map(|lesson| lesson.steps.iter())
+            .find(|step| step.id == "independent-language")
+            .expect("independent-language step");
+        let reasoned = "I would choose Python because pandas and matplotlib make CSV analysis and charts straightforward, and the syntax is readable for beginners. The trade-off is that it can be slower than C for heavy computation.";
+        let (passed, feedback) = validate_guided_text_for_course(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            1,
+            4,
+            text_step,
+            reasoned,
+        );
+        assert!(passed, "{feedback}");
+        assert!(!validate_guided_text_for_course(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            1,
+            4,
+            text_step,
+            reasoned,
+        )
+        .0);
+        assert!(!validate_guided_text_for_course(None, 1, 4, text_step, reasoned).0);
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn intermediate_module_two_exercises_match_runner_and_validate_except_known_content_blocker() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let mut checked = 0usize;
+        let mut validated = 0usize;
+        let mut known_content_blockers = 0usize;
+        let mut debug_checked = 0usize;
+        for lesson in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                assert!(
+                    run.ok && run.error.is_empty(),
+                    "M2 L{} {} solution failed to run: {}",
+                    lesson.sort_order,
+                    step.id,
+                    run.error
+                );
+                let expected = step.expected_output.unwrap_or_else(|| {
+                    panic!("M2 L{} {} has no expected output", lesson.sort_order, step.id)
+                });
+                assert_eq!(
+                    normalize_guided_output(&run.stdout),
+                    normalize_guided_output(expected),
+                    "M2 L{} {} output mismatch",
+                    lesson.sort_order,
+                    step.id
+                );
+                let (passed, feedback) = runtime.block_on(
+                    validate_guided_activity_with_behavior_for_course(
+                        Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                        2,
+                        lesson.sort_order,
+                        step,
+                        "",
+                        step.solution_code,
+                        &run,
+                    ),
+                );
+                // Authored content is read-only. Assessment step
+                // assess-shapes-loop prints twice at runtime through one
+                // print() call in its loop, while its check declares
+                // minPrintCalls: 2. Keep the checker unchanged and pin that
+                // known content blocker here so every other authored solution
+                // must still validate.
+                if (lesson.sort_order, step.id) == (6, "assess-shapes-loop") {
+                    assert!(
+                        !passed,
+                        "the known minPrintCalls blocker must stay visible until content changes"
+                    );
+                    assert!(
+                        feedback.contains("Use print() at least 2 times"),
+                        "unexpected blocker feedback: {feedback}"
+                    );
+                    known_content_blockers += 1;
+                } else {
+                    assert!(
+                        passed,
+                        "M2 L{} {} solution must validate: {feedback}",
+                        lesson.sort_order,
+                        step.id
+                    );
+                    validated += 1;
+                }
+                if step.kind == GuidedKind::Debug {
+                    let starter_run = runtime.block_on(run_python_sandbox(step.starter_code));
+                    let (starter_passed, _) =
+                        runtime.block_on(validate_guided_activity_with_behavior_for_course(
+                            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                            2,
+                            lesson.sort_order,
+                            step,
+                            "",
+                            step.starter_code,
+                            &starter_run,
+                        ));
+                    assert!(
+                        !starter_passed,
+                        "M2 L{} {} debug starter must fail validation",
+                        lesson.sort_order,
+                        step.id
+                    );
+                    debug_checked += 1;
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 19, "all 19 Intermediate Module 2 exercises must be exercised");
+        assert_eq!(validated, 18, "18 authored solutions must pass their authored checks");
+        assert_eq!(
+            known_content_blockers, 1,
+            "the one known authored check blocker must stay tracked"
+        );
+        assert_eq!(debug_checked, 6, "all 6 Intermediate debug exercises must be exercised");
     }
 
     #[test]
@@ -13536,14 +13853,16 @@ mod guided_tests {
             .find(|step| step.id == "independent-language")
             .expect("independent-language step");
         let labelled = "I would choose Python because pandas and matplotlib make CSV analysis and charts straightforward, and the syntax is readable for beginners. The trade-off is that it can be slower than C for heavy computation.";
-        let (passed, feedback) = validate_guided_text(4, step, labelled);
+        let (passed, feedback) = validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, step, labelled);
         assert!(passed, "{feedback}");
         let prose = "Python is my pick. Its data libraries handle the CSV and chart work, the syntax stays beginner-readable, though it is slower than C for heavy number crunching.";
-        let (passed, feedback) = validate_guided_text(4, step, prose);
+        let (passed, feedback) = validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, step, prose);
         assert!(passed, "{feedback}");
-        let (passed, feedback) = validate_guided_text(4, step, "Python is good.");
+        let (passed, feedback) = validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, step, "Python is good.");
         assert!(!passed, "a bare preference must not pass: {feedback}");
-        let (passed, feedback) = validate_guided_text(
+        let (passed, feedback) = validate_guided_text_for_course(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            1,
             4,
             step,
             "I would choose Python because pandas is convenient and the syntax is readable.",
@@ -13805,7 +14124,7 @@ Great work, keep learning!",
                     GuidedKind::Text => {
                         if !step.solution_answer.is_empty() {
                             let (passed, feedback) =
-                                validate_guided_text(lesson.sort_order, step, step.solution_answer);
+                                validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), lesson.module_sort_order, lesson.sort_order, step, step.solution_answer);
                             assert!(
                                 passed,
                                 "{}:{} text solution failed: {}",
@@ -13831,7 +14150,9 @@ Great work, keep learning!",
                                 stderr: String::new(),
                                 error: String::new(),
                             };
-                            let (passed, feedback) = validate_guided_code(
+                            let (passed, feedback) = validate_guided_code_for_course(
+                                Some(PYTHON_GUIDED_COURSE_SLUG),
+                                lesson.module_sort_order,
                                 lesson.sort_order,
                                 step,
                                 step.solution_code,
@@ -14447,7 +14768,7 @@ Great work, keep learning!",
                 }
                 let run = run_sandbox_blocking(step.starter_code);
                 let (passed, _feedback) =
-                    validate_guided_code(lesson.sort_order, step, step.starter_code, &run);
+                    validate_guided_code_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), lesson.module_sort_order, lesson.sort_order, step, step.starter_code, &run);
                 assert!(
                     !passed,
                     "{}:{} debug starter must fail validation",
@@ -14612,7 +14933,8 @@ Great work, keep learning!",
                 }
                 let run = runtime.block_on(run_python_sandbox(step.solution_code));
                 assert!(run.ok, "lesson {} step {} sample failed: {}", lesson.sort_order, step.id, run.error);
-                let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+                let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior_for_course(
+                    Some(PYTHON_GUIDED_COURSE_SLUG),
                     3,
                     lesson.sort_order,
                     step,
@@ -14671,7 +14993,8 @@ Great work, keep learning!",
                 .expect("activity step");
             let run = runtime.block_on(run_python_sandbox(source));
             assert!(run.ok, "{} should run: {}", step_id, run.error);
-            let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+            let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior_for_course(
+                Some(PYTHON_GUIDED_COURSE_SLUG),
                 3,
                 lesson_sort,
                 step,
@@ -14889,7 +15212,9 @@ Great work, keep learning!",
                     && step.check.is_some()
                 {
                     let solved = run_sandbox_blocking(step.solution_code);
-                    let (passed, _) = validate_guided_activity(
+                    let (passed, _) = validate_guided_activity_for_course(
+                        Some(PYTHON_GUIDED_COURSE_SLUG),
+                        lesson.module_sort_order,
                         lesson.sort_order,
                         step,
                         "",
@@ -14909,7 +15234,9 @@ Great work, keep learning!",
                         stderr: String::new(),
                         error: "NameError: name 'Print' is not defined".to_string(),
                     };
-                    let (failed, _) = validate_guided_activity(
+                    let (failed, _) = validate_guided_activity_for_course(
+                        Some(PYTHON_GUIDED_COURSE_SLUG),
+                        lesson.module_sort_order,
                         lesson.sort_order,
                         step,
                         "",
@@ -14929,7 +15256,9 @@ Great work, keep learning!",
                     && !step.starter_code.is_empty()
                 {
                     let starter = run_sandbox_blocking(step.starter_code);
-                    let (failed, _) = validate_guided_code(
+                    let (failed, _) = validate_guided_code_for_course(
+                        Some(PYTHON_GUIDED_COURSE_SLUG),
+                        lesson.module_sort_order,
                         lesson.sort_order,
                         step,
                         step.starter_code,
@@ -14943,7 +15272,9 @@ Great work, keep learning!",
 
                     if !step.solution_code.is_empty() {
                         let solved = run_sandbox_blocking(step.solution_code);
-                        let (passed, _) = validate_guided_code(
+                        let (passed, _) = validate_guided_code_for_course(
+                            Some(PYTHON_GUIDED_COURSE_SLUG),
+                            lesson.module_sort_order,
                             lesson.sort_order,
                             step,
                             step.solution_code,
@@ -18578,11 +18909,11 @@ fn build_lesson_dialog(
             Some((module, lesson)) => {
                 let lesson_index = all_lessons.iter().position(|(_, l)| l.id == lesson.id).unwrap_or(0);
                 let is_completed = detail.completed_ids.contains(&lesson.id);
-                let guided = if is_python_guided_lesson(course.slug.as_deref(), module.sort_order, lesson.sort_order) {
-                    guided_lesson_in_module(module.sort_order as u32, lesson.sort_order as u32)
-                } else {
-                    None
-                };
+                let guided = guided_lesson_for_course(
+                    course.slug.as_deref(),
+                    module.sort_order as u32,
+                    lesson.sort_order as u32,
+                );
                 let practice = if course.slug.as_deref() == Some(PYTHON_COURSE_SLUG) && module.sort_order == 1 {
                     python_practice(lesson.sort_order as u32)
                 } else {

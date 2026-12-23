@@ -1,0 +1,28 @@
+// Python Intermediate course registration for the existing curriculum pipeline.
+//
+// The lessons keep their own directory and never enter the Python Basics course.
+import { lesson as module2Lesson01 } from "./module2-lesson-01.mjs";
+import { lesson as module2Lesson02 } from "./module2-lesson-02.mjs";
+import { lesson as module2Lesson03 } from "./module2-lesson-03.mjs";
+import { lesson as module2Lesson04 } from "./module2-lesson-04.mjs";
+import { lesson as module2Lesson05 } from "./module2-lesson-05.mjs";
+import { lesson as module2Lesson06 } from "./module2-lesson-06.mjs";
+
+export const PYTHON_INTERMEDIATE_COURSE_SLUG = "python-programming-intermediate";
+
+export const PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS = [
+  module2Lesson01,
+  module2Lesson02,
+  module2Lesson03,
+  module2Lesson04,
+  module2Lesson05,
+  module2Lesson06
+];
+
+export const INTERMEDIATE_MODULE_TWO_OUTCOMES = [
+  "Define classes, create instances and explain what self refers to.",
+  "Distinguish instance state from class-level state and protect values with properties.",
+  "Implement the supported dunder methods and explain when Python calls them.",
+  "Reuse a class through single inheritance and resolve behaviour with super().",
+  "Choose composition or inheritance deliberately and describe what @dataclass generates."
+];

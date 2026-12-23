@@ -80,6 +80,46 @@ fn slugify_main(value: &str) -> String {
     out
 }
 
+/// Resolves a published lesson within the selected course only. Progress
+/// rows are keyed by lesson_id, so each course's own lesson row separates
+/// progress even when two courses share module numbers or lesson titles.
+#[cfg(feature = "ssr")]
+fn resolve_lesson_from_payloads(
+    courses: &serde_json::Value,
+    modules: &serde_json::Value,
+    course_slug: &str,
+    lesson_slug: &str,
+) -> Option<(String, String, i64, i64)> {
+    let course = courses.as_array()?.iter().find(|c| {
+        let source = c
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| c.get("title").and_then(|v| v.as_str()).unwrap_or(""));
+        slugify_main(source) == course_slug
+    })?;
+    let course_id = course.get("id")?.as_str()?.to_string();
+    for module in modules.as_array()? {
+        let Some(module_sort) = module.get("sort_order").and_then(|v| v.as_i64()) else {
+            continue;
+        };
+        if let Some(lessons) = module.get("lessons").and_then(|v| v.as_array()) {
+            for lesson in lessons {
+                if lesson.get("is_published").and_then(|v| v.as_bool()) != Some(true) {
+                    continue;
+                }
+                let title = lesson.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                if slugify_main(title) == lesson_slug {
+                    let lesson_id = lesson.get("id")?.as_str()?.to_string();
+                    let lesson_sort = lesson.get("sort_order").and_then(|v| v.as_i64())?;
+                    return Some((course_id, lesson_id, module_sort, lesson_sort));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Old lesson slugs map to the current lessons so bookmarks and shared
 /// links keep working. New slugs return None and load normally.
 #[cfg(feature = "ssr")]
@@ -239,7 +279,7 @@ mod guided_lesson {
         courses: &Value,
         course_slug: &str,
     ) -> Result<String, GuidedLessonError> {
-        if course_slug != edunexa::app::PYTHON_GUIDED_COURSE_SLUG {
+        if !edunexa::app::is_guided_course_slug(Some(course_slug)) {
             return Err(GuidedLessonError::NotFound);
         }
         let courses = courses.as_array().ok_or(GuidedLessonError::NotFound)?;
@@ -252,7 +292,7 @@ mod guided_lesson {
                     .filter(|slug| !slug.is_empty())
                     .or_else(|| course.get("title").and_then(Value::as_str))
                     .unwrap_or("");
-                slugify_main(source) == edunexa::app::PYTHON_GUIDED_COURSE_SLUG
+                slugify_main(source) == course_slug
             })
             .ok_or(GuidedLessonError::NotFound)?;
         course
@@ -280,6 +320,7 @@ mod guided_lesson {
     fn guided_lesson_sort(
         modules: &Value,
         lesson_slug: &str,
+        course_slug: &str,
     ) -> Result<(u32, u32), GuidedLessonError> {
         let modules = modules.as_array().ok_or(GuidedLessonError::NotFound)?;
         for module in modules {
@@ -313,9 +354,18 @@ mod guided_lesson {
                 // A project host may not be a guided lesson (Module 1's
                 // project sits on lesson 10). The project-run endpoint needs
                 // to resolve it; guided-run validates the kind again later.
-                if edunexa::app::guided_lesson_in_module(module_sort, sort_order).is_none()
-                    && edunexa::app::project_def_by_module_lesson(module_sort, sort_order).is_none()
-                {
+                // Projects belong to Python Basics only, so an Intermediate
+                // lesson at the same module/lesson numbers is never a host.
+                let is_guided = edunexa::app::guided_lesson_for_course(
+                    Some(course_slug),
+                    module_sort,
+                    sort_order,
+                )
+                .is_some();
+                let is_project_host = course_slug == edunexa::app::PYTHON_GUIDED_COURSE_SLUG
+                    && edunexa::app::project_def_by_module_lesson(module_sort, sort_order)
+                        .is_some();
+                if !is_guided && !is_project_host {
                     return Err(GuidedLessonError::NotFound);
                 }
                 return Ok((module_sort, sort_order));
@@ -333,7 +383,7 @@ mod guided_lesson {
         F: Fn(String) -> Fut,
         Fut: std::future::Future<Output = Option<Value>>,
     {
-        if course_slug != edunexa::app::PYTHON_GUIDED_COURSE_SLUG {
+        if !edunexa::app::is_guided_course_slug(Some(course_slug)) {
             return Err(GuidedLessonError::NotFound);
         }
         let courses = fetch(
@@ -355,7 +405,7 @@ mod guided_lesson {
         ))
         .await
         .ok_or(GuidedLessonError::Unavailable)?;
-        guided_lesson_sort(&modules, lesson_slug)
+        guided_lesson_sort(&modules, lesson_slug, course_slug)
     }
 
     fn error_body(error: &str, feedback: &str, include_failed_step: bool) -> Value {
@@ -410,7 +460,9 @@ mod guided_lesson {
             Ok(parsed) => parsed,
             Err(response) => return response,
         };
-        let Some(lesson) = edunexa::app::guided_lesson_in_module(module_sort, lesson_sort) else {
+        let Some(lesson) =
+            edunexa::app::guided_lesson_for_course(Some(course_slug), module_sort, lesson_sort)
+        else {
             return json_response(
                 StatusCode::NOT_FOUND,
                 &error_body(
@@ -421,6 +473,7 @@ mod guided_lesson {
             );
         };
         if let Some(activity) = edunexa::app::authored_code_activity(
+            Some(course_slug),
             module_sort,
             lesson_sort,
             &parsed.step_id,
@@ -474,15 +527,17 @@ mod guided_lesson {
                     };
                     (run, false, feedback.to_string())
                 } else {
-                    let (passed, feedback) = edunexa::app::validate_guided_activity_with_behavior(
-                        module_sort,
-                        lesson_sort,
-                        step,
-                        &parsed.answer,
-                        &parsed.source,
-                        &run,
-                    )
-                    .await;
+                    let (passed, feedback) =
+                        edunexa::app::validate_guided_activity_with_behavior_for_course(
+                            Some(course_slug),
+                            module_sort,
+                            lesson_sort,
+                            step,
+                            &parsed.answer,
+                            &parsed.source,
+                            &run,
+                        )
+                        .await;
                     (run, passed, feedback)
                 }
             }
@@ -493,7 +548,9 @@ mod guided_lesson {
                     stderr: String::new(),
                     error: String::new(),
                 };
-                let (passed, feedback) = edunexa::app::validate_guided_activity(
+                let (passed, feedback) = edunexa::app::validate_guided_activity_for_course(
+                    Some(course_slug),
+                    module_sort,
                     lesson_sort,
                     step,
                     &parsed.answer,
@@ -528,7 +585,9 @@ mod guided_lesson {
             Ok(pair) => pair,
             Err(error) => return lesson_error_response(error, true),
         };
-        let Some(project) = edunexa::app::project_def_by_module_lesson(module_sort, lesson_sort) else {
+        let Some(project) =
+            edunexa::app::project_def_for_course_module_lesson(Some(course_slug), module_sort, lesson_sort)
+        else {
             return json_response(
                 StatusCode::NOT_FOUND,
                 &error_body(
@@ -1217,6 +1276,224 @@ mod guided_lesson {
             assert_eq!(body["ok"], Value::Bool(true));
             assert_eq!(body["passed"], Value::Bool(false));
         }
+
+        fn intermediate_course_payload() -> Value {
+            json!([{
+                "id": "course-intermediate",
+                "title": "Python Intermediate",
+                "slug": "python-programming-intermediate"
+            }])
+        }
+
+        fn intermediate_enrollment_payload(status: &str) -> Value {
+            json!([{ "course_id": "course-intermediate", "status": status }])
+        }
+
+        fn titled_module_payload(
+            sort_order: i64,
+            lesson_sort: i64,
+            title: &str,
+            published: bool,
+        ) -> Value {
+            json!([{
+                "sort_order": sort_order,
+                "lessons": [{
+                    "id": format!("lesson-{sort_order}-{lesson_sort}"),
+                    "title": title,
+                    "sort_order": lesson_sort,
+                    "is_published": published
+                }]
+            }])
+        }
+
+        #[test]
+        fn resolves_intermediate_guided_lesson_in_its_own_course() {
+            let result = run(resolve_with(
+                "python-programming-intermediate",
+                "classes-and-objects",
+                fake_fetch(
+                    intermediate_course_payload(),
+                    intermediate_enrollment_payload("active"),
+                    titled_module_payload(2, 1, "Classes and Objects", true),
+                ),
+            ));
+            assert_eq!(result, Ok((2, 1)));
+        }
+
+        #[test]
+        fn resolves_shared_module_two_assessment_slug_in_each_course() {
+            let intermediate = run(resolve_with(
+                "python-programming-intermediate",
+                "module-2-assessment",
+                fake_fetch(
+                    intermediate_course_payload(),
+                    intermediate_enrollment_payload("active"),
+                    titled_module_payload(2, 6, "Module 2 Assessment", true),
+                ),
+            ));
+            assert_eq!(intermediate, Ok((2, 6)));
+
+            let basic = run(resolve_with(
+                "python-programming-basic",
+                "module-2-assessment",
+                fake_fetch(
+                    course_payload(),
+                    enrollment_payload("active"),
+                    titled_module_payload(2, 5, "Module 2 Assessment", true),
+                ),
+            ));
+            assert_eq!(basic, Ok((2, 5)));
+        }
+
+        #[test]
+        fn intermediate_course_does_not_resolve_basic_only_module_positions() {
+            let result = run(resolve_with(
+                "python-programming-intermediate",
+                "understanding-programming-and-algorithms",
+                fake_fetch(
+                    intermediate_course_payload(),
+                    intermediate_enrollment_payload("active"),
+                    titled_module_payload(
+                        1,
+                        1,
+                        "Understanding Programming and Algorithms",
+                        true,
+                    ),
+                ),
+            ));
+            assert_eq!(result, Err(GuidedLessonError::NotFound));
+
+            let unpublished = run(resolve_with(
+                "python-programming-intermediate",
+                "classes-and-objects",
+                fake_fetch(
+                    intermediate_course_payload(),
+                    intermediate_enrollment_payload("active"),
+                    titled_module_payload(2, 1, "Classes and Objects", false),
+                ),
+            ));
+            assert_eq!(unpublished, Err(GuidedLessonError::NotFound));
+        }
+
+        #[test]
+        fn project_endpoint_rejects_intermediate_lesson_at_basic_project_numbers() {
+            let response = run(project_run_with_session(
+                post(r#"{"action":"run","step_index":0,"code":"print(1)"}"#),
+                session(),
+                "python-programming-intermediate",
+                "composition-and-dataclasses",
+                ok_resolver_for(2, 5),
+            ));
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            let body = run(response_json(response));
+            assert_eq!(body["error"], "project lesson not found");
+        }
+
+        #[test]
+        fn guided_endpoint_runs_intermediate_code_with_server_runner() {
+            let lesson = edunexa::app::PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS
+                .iter()
+                .find(|lesson| lesson.sort_order == 1)
+                .expect("intermediate lesson");
+            let step = lesson
+                .steps
+                .iter()
+                .find(|step| step.id == "guided-rectangle")
+                .expect("guided-rectangle step");
+            let payload = json!({
+                "action": "check",
+                "step_id": "guided-rectangle",
+                "answer": "",
+                "source": step.solution_code,
+            })
+            .to_string();
+            let response = run(guided_run_with_session(
+                post(&payload),
+                session(),
+                "python-programming-intermediate",
+                "classes-and-objects",
+                ok_resolver_for(2, 1),
+            ));
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = run(response_json(response));
+            assert_eq!(body["ok"], Value::Bool(true));
+            assert_eq!(body["passed"], Value::Bool(true));
+            assert_eq!(
+                body["stdout"]
+                    .as_str()
+                    .map(edunexa::app::normalize_guided_output),
+                Some("12".to_string())
+            );
+        }
+
+        #[test]
+        fn lesson_resolution_uses_each_courses_own_lesson_id_for_progress_keys() {
+            let courses = json!([
+                {
+                    "id": "course-basic",
+                    "title": "Python Beginner",
+                    "slug": "python-programming-basic"
+                },
+                {
+                    "id": "course-intermediate",
+                    "title": "Python Intermediate",
+                    "slug": "python-programming-intermediate"
+                }
+            ]);
+            let basic_modules = json!([{
+                "sort_order": 2,
+                "lessons": [{
+                    "id": "basic-m2-l5",
+                    "title": "Module 2 Assessment",
+                    "sort_order": 5,
+                    "is_published": true
+                }]
+            }]);
+            let intermediate_modules = json!([{
+                "sort_order": 2,
+                "lessons": [{
+                    "id": "intermediate-m2-l6",
+                    "title": "Module 2 Assessment",
+                    "sort_order": 6,
+                    "is_published": true
+                }]
+            }]);
+            assert_eq!(
+                crate::resolve_lesson_from_payloads(
+                    &courses,
+                    &basic_modules,
+                    "python-programming-basic",
+                    "module-2-assessment",
+                ),
+                Some((
+                    "course-basic".to_string(),
+                    "basic-m2-l5".to_string(),
+                    2,
+                    5,
+                ))
+            );
+            assert_eq!(
+                crate::resolve_lesson_from_payloads(
+                    &courses,
+                    &intermediate_modules,
+                    "python-programming-intermediate",
+                    "module-2-assessment",
+                ),
+                Some((
+                    "course-intermediate".to_string(),
+                    "intermediate-m2-l6".to_string(),
+                    2,
+                    6,
+                ))
+            );
+            assert!(crate::resolve_lesson_from_payloads(
+                &courses,
+                &intermediate_modules,
+                "python-programming-intermediate",
+                "understanding-programming-and-algorithms",
+            )
+            .is_none());
+        }
     }
 }
 
@@ -1564,6 +1841,7 @@ async fn main() {
             "/rest/v1/courses?select=id,title,slug&is_published=eq.true",
         )
         .await?;
+        // Look up the selected course's id first, then load only its modules.
         let course = courses.as_array()?.iter().find(|c| {
             let source = c
                 .get("slug")
@@ -1580,25 +1858,7 @@ async fn main() {
             ),
         )
         .await?;
-        for module in modules.as_array()? {
-            let Some(module_sort) = module.get("sort_order").and_then(|v| v.as_i64()) else {
-                continue;
-            };
-            if let Some(lessons) = module.get("lessons").and_then(|v| v.as_array()) {
-                for lesson in lessons {
-                    if lesson.get("is_published").and_then(|v| v.as_bool()) != Some(true) {
-                        continue;
-                    }
-                    let title = lesson.get("title").and_then(|v| v.as_str()).unwrap_or("");
-                    if slugify_main(title) == lesson_slug {
-                        let lesson_id = lesson.get("id")?.as_str()?.to_string();
-                        let lesson_sort = lesson.get("sort_order").and_then(|v| v.as_i64())?;
-                        return Some((course_id, lesson_id, module_sort, lesson_sort));
-                    }
-                }
-            }
-        }
-        None
+        resolve_lesson_from_payloads(&courses, &modules, course_slug, lesson_slug)
     }
 
     fn parse_form(body: &str) -> std::collections::HashMap<String, String> {
@@ -1930,9 +2190,16 @@ async fn main() {
         else {
             return redirect_to("/courses");
         };
-        let Some(project) = edunexa::app::project_def_by_module_lesson(
-            module_sort as u32,
-            lesson_sort as u32,
+        let (Ok(module_sort), Ok(lesson_sort)) = (
+            u32::try_from(module_sort),
+            u32::try_from(lesson_sort),
+        ) else {
+            return redirect_to("/courses");
+        };
+        let Some(project) = edunexa::app::project_def_for_course_module_lesson(
+            Some(course_slug),
+            module_sort,
+            lesson_sort,
         ) else {
             return redirect_to("/courses");
         };
@@ -2202,19 +2469,8 @@ async fn main() {
     /// Resolves a lesson slug against the compiled curriculum for the local
     /// draft preview. It performs no database lookup at all.
     fn resolve_local_draft_lesson(course_slug: &str, lesson_slug: &str) -> Option<(u32, u32)> {
-        if course_slug != edunexa::app::PYTHON_GUIDED_COURSE_SLUG {
-            return None;
-        }
-        for module in 1..=3u32 {
-            for sort_order in 1..=13u32 {
-                if let Some(lesson) = edunexa::app::guided_lesson_in_module(module, sort_order) {
-                    if slugify_main(lesson.title) == lesson_slug {
-                        return Some((module, sort_order));
-                    }
-                }
-            }
-        }
-        None
+        let lesson = edunexa::app::guided_lesson_by_route_slug(course_slug, lesson_slug)?;
+        Some((lesson.module_sort_order, lesson.sort_order))
     }
 
     /// Resolves a draft lesson for the admin preview using the
@@ -2247,7 +2503,13 @@ async fn main() {
                 }
                 let module_sort = u32::try_from(module.sort_order).ok()?;
                 let lesson_sort = u32::try_from(lesson.sort_order).ok()?;
-                if edunexa::app::guided_lesson_in_module(module_sort, lesson_sort).is_none() {
+                if edunexa::app::guided_lesson_for_course(
+                    Some(course_slug),
+                    module_sort,
+                    lesson_sort,
+                )
+                .is_none()
+                {
                     return None;
                 }
                 return Some((module_sort, lesson_sort));
