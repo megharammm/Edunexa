@@ -19,6 +19,7 @@ import {
 } from "../frontend/static/assets/python-curriculum/index.mjs";
 import {
   PYTHON_INTERMEDIATE_COURSE_SLUG,
+  PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS,
   PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS,
 } from "../frontend/static/assets/python-intermediate-curriculum/index.mjs";
 
@@ -172,6 +173,18 @@ for (const [name, lessons, expectedLessons, expectedSteps] of [
 }
 
 {
+  const steps = PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.length !== 7 || steps !== 70) {
+    throw new Error(
+      "expected 7 Intermediate Module 1 lessons with 70 steps, got " +
+        PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.length +
+        "/" +
+        steps
+    );
+  }
+}
+
+{
   const steps = PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.flatMap((lesson) => lesson.steps).length;
   if (PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.length !== 6 || steps === 0) {
     throw new Error(
@@ -313,7 +326,12 @@ for (const lesson of PYTHON_MODULE_THREE_LESSONS) lines.push("    " + lessonRust
 lines.push("];");
 lines.push("");
 lines.push("pub const PYTHON_INTERMEDIATE_COURSE_SLUG: &str = \"" + PYTHON_INTERMEDIATE_COURSE_SLUG + "\";");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER: i64 = 1;");
 lines.push("pub const PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER: i64 = 2;");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS) lines.push("    " + lessonRust(lesson, 1, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
 lines.push("");
 lines.push("pub const PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS: &[GuidedLesson] = &[");
 for (const lesson of PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS) lines.push("    " + lessonRust(lesson, 2, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
@@ -337,9 +355,15 @@ lines.push("/// module and lesson numbers, so callers must always pass the cours
 lines.push("pub fn lesson_by_course_module(course_slug: &str, module_sort_order: u32, sort_order: u32) -> Option<&'static GuidedLesson> {");
 lines.push("    match course_slug {");
 lines.push("        PYTHON_GUIDED_COURSE_SLUG => lesson_by_module(module_sort_order, sort_order),");
-lines.push("        PYTHON_INTERMEDIATE_COURSE_SLUG => PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS");
-lines.push("            .iter()");
-lines.push("            .find(|l| l.module_sort_order == module_sort_order && l.sort_order == sort_order),");
+lines.push("        PYTHON_INTERMEDIATE_COURSE_SLUG => match module_sort_order {");
+lines.push("            1 => PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            2 => PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            _ => None,");
+lines.push("        },");
 lines.push("        _ => None,");
 lines.push("    }");
 lines.push("}");

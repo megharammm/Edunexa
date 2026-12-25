@@ -240,7 +240,7 @@ print(sorted(words, key=len))`,
       check: {
         exactOutput: "['a', 'cc', 'bbb']",
         sourceRequires: [
-          { pattern: /key\s*=\s*len\b(?!\s*\()/, message: "Pass len itself: key=len." }
+          { pattern: /key\s*=\s*len\b/, message: "Pass len itself: key=len." }
         ],
         sourceForbids: [
           { pattern: /len\s*\(\s*\)/, message: "len() with no argument is an error. Remove the brackets." }

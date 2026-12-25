@@ -4897,6 +4897,15 @@ enum PyVal {
     /// The restricted result of super(): the class to start searching after,
     /// plus the original instance. It exposes no class internals.
     Super(SuperRef),
+    /// A first-class function value (lambda, nested function, or any
+    /// function used as a value). Carries its definition plus a snapshot
+    /// of the scopes visible where it was created, so it stays callable
+    /// after the defining call has returned.
+    Closure(ClosureRef),
+    /// A generator object. Generators are collected eagerly under the
+    /// sandbox step cap and consumed through a shared cursor, matching
+    /// exhaustion semantics (a second list() yields nothing).
+    Generator(GeneratorRef),
 }
 
 /// The only data super() carries: where to continue lookup and which instance
@@ -4912,6 +4921,45 @@ struct SuperRef {
 impl PartialEq for SuperRef {
     fn eq(&self, other: &Self) -> bool {
         self.class == other.class && self.instance == other.instance
+    }
+}
+
+/// A callable function value: its definition plus the lexical scopes
+/// captured where the value was created.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct ClosureData {
+    function: UserFunction,
+    captured_scopes: Vec<std::collections::HashMap<String, PyVal>>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct ClosureRef(std::sync::Arc<ClosureData>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for ClosureRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Generator state: eagerly collected values plus a consumption cursor.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct GeneratorData {
+    items: Vec<PyVal>,
+    index: usize,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct GeneratorRef(std::sync::Arc<std::sync::Mutex<GeneratorData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for GeneratorRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -5124,7 +5172,8 @@ struct BehaviorCase {
 const SAFE_BUILTINS: &[&str] = &[
     "print", "str", "int", "float", "bool", "isinstance", "len", "abs", "round", "range", "list",
     "tuple",
-    "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed",
+    "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed", "map",
+    "filter",
 ];
 
 #[cfg(feature = "ssr")]
@@ -5155,6 +5204,25 @@ const MAX_OOP_CALL_DEPTH: usize = 15;
 const MAX_INHERITANCE_DEPTH: usize = 5;
 
 #[cfg(feature = "ssr")]
+fn builtin_isinstance(value: &PyVal, type_name: &str) -> Result<bool, String> {
+    let matched = match type_name {
+        "int" => matches!(value, PyVal::Int(_) | PyVal::Bool(_)),
+        "float" => matches!(value, PyVal::Float(_)),
+        "bool" => matches!(value, PyVal::Bool(_)),
+        "str" => matches!(value, PyVal::Str(_)),
+        "list" => matches!(value, PyVal::List(_)),
+        "dict" => matches!(value, PyVal::Dict(_)),
+        "tuple" => matches!(value, PyVal::Tuple(_)),
+        _ => {
+            return Err(
+                "TypeError: isinstance() arg 2 must be a class in this workspace".to_string(),
+            )
+        }
+    };
+    Ok(matched)
+}
+
+#[cfg(feature = "ssr")]
 fn py_type_name(value: &PyVal) -> &'static str {
     match value {
         PyVal::None => "NoneType",
@@ -5170,6 +5238,8 @@ fn py_type_name(value: &PyVal) -> &'static str {
         PyVal::Class(_) => "type",
         PyVal::Instance(_) => "object",
         PyVal::Super(_) => "super",
+        PyVal::Closure(_) => "function",
+        PyVal::Generator(_) => "generator",
     }
 }
 
@@ -5184,7 +5254,7 @@ fn py_truthy(value: &PyVal) -> bool {
         PyVal::List(items) => !items.is_empty(),
         PyVal::Tuple(items) => !items.is_empty(),
         PyVal::Dict(pairs) => !pairs.is_empty(),
-        PyVal::Builtin(_) | PyVal::Func(_) => true,
+        PyVal::Builtin(_) | PyVal::Func(_) | PyVal::Closure(_) | PyVal::Generator(_) => true,
         // Instances are truthy by default; __len__ is not consulted for truthiness.
         PyVal::Class(_) | PyVal::Instance(_) => true,
         PyVal::Super(_) => true,
@@ -5247,6 +5317,8 @@ fn py_to_str(value: &PyVal) -> String {
         },
         // Never show the wrapped class or instance: no internals leak.
         PyVal::Super(_) => "<super object>".to_string(),
+        PyVal::Closure(closure) => format!("<function {}>", closure.0.function.name),
+        PyVal::Generator(_) => "<generator object>".to_string(),
     }
 }
 
@@ -5335,10 +5407,168 @@ fn iterable_to_vec(value: &PyVal) -> Result<Vec<PyVal>, String> {
         PyVal::Tuple(items) => Ok(items.clone()),
         PyVal::Str(s) => Ok(s.chars().map(|c| PyVal::Str(c.to_string())).collect()),
         PyVal::Dict(pairs) => Ok(pairs.iter().map(|(k, _)| k.clone()).collect()),
+        PyVal::Generator(generator) => {
+            let mut state = generator.0.lock().map_err(|_| "PermissionError: generator state is unavailable".to_string())?;
+            let remaining: Vec<PyVal> = state.items[state.index..].to_vec();
+            state.index = state.items.len();
+            Ok(remaining)
+        }
         other => Err(format!(
             "TypeError: '{}' object is not iterable",
             py_type_name(other)
         )),
+    }
+}
+
+/// True when a statement suite yields (without descending into nested
+/// function or class definitions, whose yields belong to them).
+#[cfg(feature = "ssr")]
+fn suite_contains_yield(stmts: &[ast::Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        ast::Stmt::Expr(s) => expr_contains_yield(&s.value),
+        ast::Stmt::Assign(s) => expr_contains_yield(&s.value),
+        ast::Stmt::AnnAssign(s) => s.value.as_ref().is_some_and(|v| expr_contains_yield(v)),
+        ast::Stmt::AugAssign(s) => expr_contains_yield(&s.value),
+        ast::Stmt::Return(s) => s.value.as_ref().is_some_and(|v| expr_contains_yield(v)),
+        ast::Stmt::If(s) => {
+            expr_contains_yield(&s.test)
+                || suite_contains_yield(&s.body)
+                || suite_contains_yield(&s.orelse)
+        }
+        ast::Stmt::For(s) => {
+            expr_contains_yield(&s.iter)
+                || suite_contains_yield(&s.body)
+                || suite_contains_yield(&s.orelse)
+        }
+        ast::Stmt::While(s) => {
+            expr_contains_yield(&s.test)
+                || suite_contains_yield(&s.body)
+                || suite_contains_yield(&s.orelse)
+        }
+        ast::Stmt::With(s) => {
+            s.items.iter().any(|item| expr_contains_yield(&item.context_expr))
+                || suite_contains_yield(&s.body)
+        }
+        ast::Stmt::Try(s) => {
+            suite_contains_yield(&s.body)
+                || s.handlers.iter().any(|handler| match handler {
+                    ast::ExceptHandler::ExceptHandler(h) => suite_contains_yield(&h.body),
+                })
+                || suite_contains_yield(&s.orelse)
+                || suite_contains_yield(&s.finalbody)
+        }
+        _ => false,
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn comprehension_contains_yield(generators: &[ast::Comprehension]) -> bool {
+    generators.iter().any(|gen| {
+        expr_contains_yield(&gen.iter)
+            || gen.ifs.iter().any(expr_contains_yield)
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn expr_contains_yield(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) => true,
+        // A lambda body is a new scope; yields there are not the outer yield.
+        ast::Expr::Lambda(_) => false,
+        ast::Expr::BinOp(e) => expr_contains_yield(&e.left) || expr_contains_yield(&e.right),
+        ast::Expr::UnaryOp(e) => expr_contains_yield(&e.operand),
+        ast::Expr::BoolOp(e) => e.values.iter().any(expr_contains_yield),
+        ast::Expr::Compare(e) => {
+            expr_contains_yield(&e.left) || e.comparators.iter().any(expr_contains_yield)
+        }
+        ast::Expr::IfExp(e) => {
+            expr_contains_yield(&e.test)
+                || expr_contains_yield(&e.body)
+                || expr_contains_yield(&e.orelse)
+        }
+        ast::Expr::Call(e) => {
+            expr_contains_yield(&e.func)
+                || e.args.iter().any(expr_contains_yield)
+                || e.keywords.iter().any(|kw| expr_contains_yield(&kw.value))
+        }
+        ast::Expr::List(e) => e.elts.iter().any(expr_contains_yield),
+        ast::Expr::Tuple(e) => e.elts.iter().any(expr_contains_yield),
+        ast::Expr::Set(e) => e.elts.iter().any(expr_contains_yield),
+        ast::Expr::Dict(e) => {
+            e.keys.iter().flatten().any(expr_contains_yield)
+                || e.values.iter().any(expr_contains_yield)
+        }
+        ast::Expr::Subscript(e) => {
+            expr_contains_yield(&e.value) || expr_contains_yield(&e.slice)
+        }
+        ast::Expr::Slice(e) => {
+            e.lower.as_ref().is_some_and(|v| expr_contains_yield(v))
+                || e.upper.as_ref().is_some_and(|v| expr_contains_yield(v))
+                || e.step.as_ref().is_some_and(|v| expr_contains_yield(v))
+        }
+        ast::Expr::Attribute(e) => expr_contains_yield(&e.value),
+        ast::Expr::Starred(e) => expr_contains_yield(&e.value),
+        ast::Expr::JoinedStr(e) => e.values.iter().any(expr_contains_yield),
+        ast::Expr::FormattedValue(e) => {
+            expr_contains_yield(&e.value)
+                || e.format_spec.as_ref().is_some_and(|v| expr_contains_yield(v))
+        }
+        ast::Expr::ListComp(e) => {
+            expr_contains_yield(&e.elt) || comprehension_contains_yield(&e.generators)
+        }
+        ast::Expr::DictComp(e) => {
+            expr_contains_yield(&e.key)
+                || expr_contains_yield(&e.value)
+                || comprehension_contains_yield(&e.generators)
+        }
+        ast::Expr::SetComp(e) => {
+            expr_contains_yield(&e.elt) || comprehension_contains_yield(&e.generators)
+        }
+        ast::Expr::GeneratorExp(e) => {
+            expr_contains_yield(&e.elt) || comprehension_contains_yield(&e.generators)
+        }
+        _ => false,
+    }
+}
+
+/// Collects every nonlocal name declared in a suite, without descending
+/// into nested function or class definitions.
+#[cfg(feature = "ssr")]
+fn collect_nonlocal_names(stmts: &[ast::Stmt], names: &mut Vec<String>) {
+    for stmt in stmts {
+        match stmt {
+            ast::Stmt::Nonlocal(s) => {
+                for name in &s.names {
+                    names.push(name.to_string());
+                }
+            }
+            ast::Stmt::If(s) => {
+                collect_nonlocal_names(&s.body, names);
+                collect_nonlocal_names(&s.orelse, names);
+            }
+            ast::Stmt::For(s) => {
+                collect_nonlocal_names(&s.body, names);
+                collect_nonlocal_names(&s.orelse, names);
+            }
+            ast::Stmt::While(s) => {
+                collect_nonlocal_names(&s.body, names);
+                collect_nonlocal_names(&s.orelse, names);
+            }
+            ast::Stmt::With(s) => collect_nonlocal_names(&s.body, names),
+            ast::Stmt::Try(s) => {
+                collect_nonlocal_names(&s.body, names);
+                for handler in &s.handlers {
+                    match handler {
+                        ast::ExceptHandler::ExceptHandler(h) => {
+                            collect_nonlocal_names(&h.body, names)
+                        }
+                    }
+                }
+                collect_nonlocal_names(&s.orelse, names);
+                collect_nonlocal_names(&s.finalbody, names);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -5368,6 +5598,9 @@ struct UserFunction {
     kwonly: Vec<Param>,
     kwarg: Option<String>,
     body: Vec<ast::Stmt>,
+    is_generator: bool,
+    nonlocal_cells: Vec<(String, std::sync::Arc<std::sync::Mutex<PyVal>>)>,
+    lambda_body: Option<Box<ast::Expr>>,
 }
 
 #[cfg(feature = "ssr")]
@@ -5388,6 +5621,10 @@ struct Interp {
     /// (defining class, bound instance) for each active method-like call.
     /// super() reads the top entry and nothing else.
     method_context: Vec<(ClassRef, InstanceRef)>,
+    /// Shared nonlocal cells for the active call chain, innermost last.
+    active_cells: Vec<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<PyVal>>>>,
+    /// Yield collection sink while a generator function body executes.
+    yield_sink: Option<Vec<PyVal>>,
 }
 
 #[cfg(feature = "ssr")]
@@ -5417,6 +5654,8 @@ impl Interp {
             call_depth: 0,
             oop_depth: 0,
             method_context: Vec::new(),
+            active_cells: Vec::new(),
+            yield_sink: None,
         }
     }
 
@@ -5519,10 +5758,25 @@ impl Interp {
     }
 
     fn get_var(&self, name: &str) -> Option<PyVal> {
+        for cells in self.active_cells.iter().rev() {
+            if let Some(cell) = cells.get(name) {
+                if let Ok(value) = cell.lock() {
+                    return Some(value.clone());
+                }
+            }
+        }
         self.scopes.iter().rev().find_map(|scope| scope.get(name).cloned())
     }
 
     fn set_var(&mut self, name: &str, value: PyVal) {
+        for cells in self.active_cells.iter().rev() {
+            if let Some(cell) = cells.get(name) {
+                if let Ok(mut slot) = cell.lock() {
+                    *slot = value;
+                    return;
+                }
+            }
+        }
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), value);
         }
@@ -5660,12 +5914,6 @@ impl Interp {
                 }
             }
             ast::Stmt::FunctionDef(fd) => {
-                if !fd.decorator_list.is_empty() {
-                    return Err(
-                        "PermissionError: Decorators are not supported in this workspace yet."
-                            .to_string(),
-                    );
-                }
                 let fname = fd.name.to_string();
                 if fname.starts_with("__") {
                     return Err(
@@ -5675,7 +5923,15 @@ impl Interp {
                 }
                 let function = self.build_user_function(fd)?;
                 if let Some(frame) = self.funcs.last_mut() {
-                    frame.insert(fname, function);
+                    frame.insert(fname.clone(), function.clone());
+                }
+                if !fd.decorator_list.is_empty() {
+                    let mut current = self.closure_value(function);
+                    for decorator in fd.decorator_list.iter().rev() {
+                        let decorator_value = self.eval(decorator)?;
+                        current = self.call_callable(decorator_value, vec![current], Vec::new())?;
+                    }
+                    self.set_var(&fname, current);
                 }
                 Ok(Flow::Normal)
             }
@@ -5689,6 +5945,7 @@ impl Interp {
             }
             ast::Stmt::Break(_) => Ok(Flow::Break),
             ast::Stmt::Continue(_) => Ok(Flow::Continue),
+            ast::Stmt::Nonlocal(_) => Ok(Flow::Normal),
             ast::Stmt::Pass(_) => Ok(Flow::Normal),
             ast::Stmt::Delete(d) => {
                 for target in &d.targets {
@@ -5700,11 +5957,39 @@ impl Interp {
         }
     }
 
-    /// Builds a callable from a function definition. Shared by plain functions
-    /// and by class methods so both get identical argument handling.
-    fn build_user_function(&mut self, fd: &ast::StmtFunctionDef) -> Result<UserFunction, String> {
+    /// Creates shared cells for every nonlocal name declared in a function
+    /// body, seeded from the enclosing scopes visible at definition time.
+    fn collect_nonlocal_cells(
+        &mut self,
+        body: &[ast::Stmt],
+    ) -> Result<Vec<(String, std::sync::Arc<std::sync::Mutex<PyVal>>)>, String> {
+        let mut names: Vec<String> = Vec::new();
+        collect_nonlocal_names(body, &mut names);
+        let mut cells = Vec::new();
+        for name in names {
+            if self.scopes.len() < 2 {
+                return Err(format!(
+                    "SyntaxError: no binding for nonlocal '{name}' found"
+                ));
+            }
+            let value = self.scopes[1..]
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(&name).cloned())
+                .ok_or_else(|| format!("SyntaxError: no binding for nonlocal '{name}' found"))?;
+            if !cells.iter().any(|(existing, _)| existing == &name) {
+                cells.push((name, std::sync::Arc::new(std::sync::Mutex::new(value))));
+            }
+        }
+        Ok(cells)
+    }
+
+    fn build_param_sets(
+        &mut self,
+        args: &ast::Arguments,
+    ) -> Result<(Vec<Param>, Vec<Param>, Option<String>, Option<String>), String> {
         let mut params: Vec<Param> = Vec::new();
-        for argw in fd.args.posonlyargs.iter().chain(fd.args.args.iter()) {
+        for argw in args.posonlyargs.iter().chain(args.args.iter()) {
             let has_default = argw.default.is_some();
             let default_value = match &argw.default {
                 Some(expr) => self.eval(expr)?,
@@ -5717,7 +6002,7 @@ impl Interp {
             });
         }
         let mut kwonly: Vec<Param> = Vec::new();
-        for argw in &fd.args.kwonlyargs {
+        for argw in &args.kwonlyargs {
             let has_default = argw.default.is_some();
             let default_value = match &argw.default {
                 Some(expr) => self.eval(expr)?,
@@ -5729,13 +6014,30 @@ impl Interp {
                 default_value,
             });
         }
+        Ok((
+            params,
+            kwonly,
+            args.vararg.as_ref().map(|a| a.arg.to_string()),
+            args.kwarg.as_ref().map(|a| a.arg.to_string()),
+        ))
+    }
+
+    /// Builds a callable from a function definition. Shared by plain functions
+    /// and by class methods so both get identical argument handling.
+    fn build_user_function(&mut self, fd: &ast::StmtFunctionDef) -> Result<UserFunction, String> {
+        let (params, kwonly, vararg, kwarg) = self.build_param_sets(&fd.args)?;
+        let is_generator = suite_contains_yield(&fd.body);
+        let nonlocal_cells = self.collect_nonlocal_cells(&fd.body)?;
         Ok(UserFunction {
             name: fd.name.to_string(),
             params,
-            vararg: fd.args.vararg.as_ref().map(|a| a.arg.to_string()),
+            vararg,
             kwonly,
-            kwarg: fd.args.kwarg.as_ref().map(|a| a.arg.to_string()),
+            kwarg,
             body: fd.body.clone(),
+            is_generator,
+            nonlocal_cells,
+            lambda_body: None,
         })
     }
 
@@ -6134,8 +6436,8 @@ impl Interp {
                 if let Some(v) = self.get_var(&id) {
                     return Ok(v);
                 }
-                if self.lookup_function(&id).is_some() {
-                    return Ok(PyVal::Func(id));
+                if let Some(function) = self.lookup_function(&id) {
+                    return Ok(self.closure_value(function));
                 }
                 if SAFE_BUILTINS.contains(&id.as_str()) {
                     return Ok(PyVal::Builtin(id));
@@ -6305,6 +6607,44 @@ impl Interp {
                 };
                 Ok(PyVal::Str(format_value(&value, &spec, fv.conversion.to_byte())?))
             }
+            ast::Expr::Lambda(l) => {
+                let (params, kwonly, vararg, kwarg) = self.build_param_sets(&l.args)?;
+                let function = UserFunction {
+                    name: "<lambda>".to_string(),
+                    params,
+                    vararg,
+                    kwonly,
+                    kwarg,
+                    body: Vec::new(),
+                    is_generator: false,
+                    nonlocal_cells: Vec::new(),
+                    lambda_body: Some(l.body.clone()),
+                };
+                Ok(self.closure_value(function))
+            }
+            ast::Expr::Yield(y) => {
+                let value = match &y.value {
+                    Some(expr) => self.eval(expr)?,
+                    None => PyVal::None,
+                };
+                match &mut self.yield_sink {
+                    Some(sink) => {
+                        sink.push(value);
+                        Ok(PyVal::None)
+                    }
+                    None => Err("SyntaxError: 'yield' outside function".to_string()),
+                }
+            }
+            ast::Expr::YieldFrom(y) => {
+                let items = iterable_to_vec(&self.eval(&y.value)?)?;
+                match &mut self.yield_sink {
+                    Some(sink) => {
+                        sink.extend(items);
+                        Ok(PyVal::None)
+                    }
+                    None => Err("SyntaxError: 'yield' outside function".to_string()),
+                }
+            }
             ast::Expr::ListComp(c) => {
                 let mut items = Vec::new();
                 self.eval_comprehension_list(&c.generators, 0, &c.elt, &mut items)?;
@@ -6317,6 +6657,17 @@ impl Interp {
             }
             ast::Expr::Attribute(attr) => {
                 let name = attr.attr.to_string();
+                if name == "__name__" {
+                    let base = self.eval(&attr.value)?;
+                    match &base {
+                        PyVal::Closure(closure) => {
+                            return Ok(PyVal::Str(closure.0.function.name.clone()))
+                        }
+                        PyVal::Func(function) => return Ok(PyVal::Str(function.clone())),
+                        PyVal::Builtin(function) => return Ok(PyVal::Str(function.clone())),
+                        _ => {}
+                    }
+                }
                 if name.starts_with("__") {
                     return Err(
                         "PermissionError: Access to double-underscore attributes is reserved in this workspace."
@@ -6629,6 +6980,10 @@ impl Interp {
             }
             ast::Expr::Name(func) => {
                 let fn_name = func.id.to_string();
+                if let Some(PyVal::Closure(closure)) = self.get_var(&fn_name) {
+                    let (args, kwargs) = self.collect_call_args(call)?;
+                    return self.call_closure(closure, args, kwargs);
+                }
                 let (args, kwargs) = self.collect_call_args(call)?;
                 if let Some(function) = self.lookup_function(&fn_name) {
                     return self.call_user_function(function, args, kwargs);
@@ -6666,12 +7021,54 @@ impl Interp {
                         None => Err(self.name_error(&name)),
                     },
                     PyVal::Class(class) => self.construct_instance(class, args, kwargs),
+                    PyVal::Closure(closure) => self.call_closure(closure, args, kwargs),
                     other => Err(format!(
                         "TypeError: '{}' object is not callable",
                         py_type_name(&other)
                     )),
                 }
             }
+        }
+    }
+
+    fn closure_value(&self, function: UserFunction) -> PyVal {
+        PyVal::Closure(ClosureRef(std::sync::Arc::new(ClosureData {
+            function,
+            captured_scopes: self.scopes.clone(),
+        })))
+    }
+
+    fn call_closure(
+        &mut self,
+        closure: ClosureRef,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        let saved_scopes =
+            std::mem::replace(&mut self.scopes, closure.0.captured_scopes.clone());
+        let result = self.call_user_function(closure.0.function.clone(), args, kwargs);
+        self.scopes = saved_scopes;
+        result
+    }
+
+    fn call_callable(
+        &mut self,
+        target: PyVal,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        match target {
+            PyVal::Builtin(name) => self.call_builtin(&name, args, kwargs),
+            PyVal::Func(name) => match self.lookup_function(&name) {
+                Some(function) => self.call_user_function(function, args, kwargs),
+                None => Err(self.name_error(&name)),
+            },
+            PyVal::Closure(closure) => self.call_closure(closure, args, kwargs),
+            PyVal::Class(class) => self.construct_instance(class, args, kwargs),
+            other => Err(format!(
+                "TypeError: '{}' object is not callable",
+                py_type_name(&other)
+            )),
         }
     }
 
@@ -6758,6 +7155,19 @@ impl Interp {
                 ));
             }
         }
+        let cells_map: std::collections::HashMap<
+            String,
+            std::sync::Arc<std::sync::Mutex<PyVal>>,
+        > = function.nonlocal_cells.iter().cloned().collect();
+        self.active_cells.push(cells_map);
+        let saved_sink = if function.is_generator {
+            self.yield_sink.take()
+        } else {
+            None
+        };
+        if function.is_generator {
+            self.yield_sink = Some(Vec::new());
+        }
         self.scopes.push(std::collections::HashMap::new());
         self.funcs.push(std::collections::HashMap::new());
         self.call_depth += 1;
@@ -6767,7 +7177,24 @@ impl Interp {
         for (name, value) in bound {
             self.set_var(&name, value);
         }
-        let outcome = if let Some(kwarg) = &function.kwarg {
+        let outcome = if let Some(lambda_body) = &function.lambda_body {
+            if function.kwarg.is_some() {
+                let kwarg_name = function.kwarg.clone().expect("checked above");
+                let mut pairs: Vec<(PyVal, PyVal)> = Vec::new();
+                for (key, value) in remaining_kwargs.drain(..) {
+                    pairs.push((PyVal::Str(key), value));
+                }
+                self.set_var(&kwarg_name, PyVal::Dict(pairs));
+                self.eval(lambda_body).map(|value| Flow::Return(Some(value)))
+            } else if !remaining_kwargs.is_empty() {
+                Err(format!(
+                    "TypeError: {}() got an unexpected keyword argument '{}'",
+                    function.name, remaining_kwargs[0].0
+                ))
+            } else {
+                self.eval(lambda_body).map(|value| Flow::Return(Some(value)))
+            }
+        } else if let Some(kwarg) = &function.kwarg {
             let mut pairs: Vec<(PyVal, PyVal)> = Vec::new();
             for (key, value) in remaining_kwargs.drain(..) {
                 pairs.push((PyVal::Str(key), value));
@@ -6782,10 +7209,24 @@ impl Interp {
         } else {
             self.exec_suite(&function.body)
         };
+        self.active_cells.pop();
+        let collected = if function.is_generator {
+            let items = self.yield_sink.take().unwrap_or_default();
+            self.yield_sink = saved_sink;
+            Some(items)
+        } else {
+            None
+        };
         self.scopes.pop();
         self.funcs.pop();
         self.call_depth -= 1;
-        match outcome? {
+        let flow = outcome?;
+        if let Some(items) = collected {
+            return Ok(PyVal::Generator(GeneratorRef(std::sync::Arc::new(
+                std::sync::Mutex::new(GeneratorData { items, index: 0 }),
+            ))));
+        }
+        match flow {
             Flow::Return(value) => Ok(value.unwrap_or(PyVal::None)),
             Flow::Normal => Ok(PyVal::None),
             Flow::Break => Err("SyntaxError: 'break' outside loop".to_string()),
@@ -7248,15 +7689,42 @@ impl Interp {
                         args.len()
                     ));
                 }
-                let PyVal::Class(class) = &args[1] else {
-                    return Err(
-                        "TypeError: isinstance() arg 2 must be a class in this workspace"
-                            .to_string(),
-                    );
-                };
-                let matched = match &args[0] {
-                    PyVal::Instance(instance) => is_instance_of(instance, class)?,
-                    _ => false,
+                let matched = match &args[1] {
+                    PyVal::Builtin(type_name) => builtin_isinstance(&args[0], type_name)?,
+                    PyVal::Tuple(type_names) => {
+                        let mut any = false;
+                        for type_value in type_names {
+                            let hit = match type_value {
+                                PyVal::Builtin(type_name) => {
+                                    builtin_isinstance(&args[0], type_name)?
+                                }
+                                PyVal::Class(class) => match &args[0] {
+                                    PyVal::Instance(instance) => {
+                                        is_instance_of(instance, class)?
+                                    }
+                                    _ => false,
+                                },
+                                _ => {
+                                    return Err("TypeError: isinstance() arg 2 must be a class in this workspace".to_string())
+                                }
+                            };
+                            if hit {
+                                any = true;
+                                break;
+                            }
+                        }
+                        any
+                    }
+                    PyVal::Class(class) => match &args[0] {
+                        PyVal::Instance(instance) => is_instance_of(instance, class)?,
+                        _ => false,
+                    },
+                    _ => {
+                        return Err(
+                            "TypeError: isinstance() arg 2 must be a class in this workspace"
+                                .to_string(),
+                        )
+                    }
                 };
                 Ok(PyVal::Bool(matched))
             }
@@ -7478,6 +7946,7 @@ impl Interp {
                     return Err(format!("TypeError: sorted expected exactly 1 argument, got {}", args.len()));
                 }
                 let mut reverse = false;
+                let mut key_function: Option<PyVal> = None;
                 for (key, value) in &kwargs {
                     match (key.as_str(), value) {
                         ("reverse", PyVal::Bool(b)) => reverse = *b,
@@ -7487,6 +7956,7 @@ impl Interp {
                                 py_type_name(other)
                             ))
                         }
+                        ("key", callable) => key_function = Some(callable.clone()),
                         _ => {
                             return Err(format!(
                                 "TypeError: sorted() got an unexpected keyword argument '{key}'"
@@ -7494,9 +7964,82 @@ impl Interp {
                         }
                     }
                 }
-                let mut items = iterable_to_vec(&args[0])?;
-                sort_values(&mut items, reverse)?;
-                Ok(PyVal::List(items))
+                let items = iterable_to_vec(&args[0])?;
+                match key_function {
+                    None => {
+                        let mut items = items;
+                        sort_values(&mut items, reverse)?;
+                        Ok(PyVal::List(items))
+                    }
+                    Some(key) => {
+                        let mut decorated: Vec<(PyVal, PyVal)> =
+                            Vec::with_capacity(items.len());
+                        for item in items {
+                            let sort_key = self.call_callable(
+                                key.clone(),
+                                vec![item.clone()],
+                                Vec::new(),
+                            )?;
+                            decorated.push((sort_key, item));
+                        }
+                        for pair in decorated.windows(2) {
+                            if ordering_values(&pair[0].0, &pair[1].0).is_none() {
+                                return Err(format!(
+                                    "TypeError: '<' not supported between instances of '{}' and '{}'",
+                                    py_type_name(&pair[1].0),
+                                    py_type_name(&pair[0].0)
+                                ));
+                            }
+                        }
+                        decorated.sort_by(|a, b| {
+                            let ordering =
+                                ordering_values(&a.0, &b.0).unwrap_or(std::cmp::Ordering::Equal);
+                            if reverse { ordering.reverse() } else { ordering }
+                        });
+                        Ok(PyVal::List(
+                            decorated.into_iter().map(|(_, item)| item).collect(),
+                        ))
+                    }
+                }
+            }
+            "map" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "TypeError: map expected 2 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let function = args[0].clone();
+                let items = iterable_to_vec(&args[1])?;
+                let mut mapped = Vec::with_capacity(items.len());
+                for item in items {
+                    mapped.push(self.call_callable(function.clone(), vec![item], Vec::new())?);
+                }
+                Ok(PyVal::List(mapped))
+            }
+            "filter" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "TypeError: filter expected 2 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let function = args[0].clone();
+                let items = iterable_to_vec(&args[1])?;
+                let mut kept = Vec::new();
+                for item in items {
+                    let keep = if matches!(&function, PyVal::None) {
+                        py_truthy(&item)
+                    } else {
+                        py_truthy(
+                            &self.call_callable(function.clone(), vec![item.clone()], Vec::new())?,
+                        )
+                    };
+                    if keep {
+                        kept.push(item);
+                    }
+                }
+                Ok(PyVal::List(kept))
             }
             "enumerate" => {
                 if args.is_empty() || args.len() > 2 {
@@ -8803,11 +9346,8 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             validate_suite(&w.orelse, count)
         }
         ast::Stmt::FunctionDef(fd) => {
-            if !fd.decorator_list.is_empty() {
-                return Err(
-                    "PermissionError: Decorators are not supported in this workspace yet."
-                        .to_string(),
-                );
+            for decorator in &fd.decorator_list {
+                validate_expr(decorator, count)?;
             }
             if fd.name.to_string().starts_with("__") {
                 return Err(
@@ -8847,6 +9387,17 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             Some(v) => validate_expr(v, count),
             None => Ok(()),
         },
+        ast::Stmt::Nonlocal(n) => {
+            for name in &n.names {
+                if name.to_string().starts_with("__") {
+                    return Err(
+                        "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                            .to_string(),
+                    );
+                }
+            }
+            Ok(())
+        }
         ast::Stmt::Break(_) | ast::Stmt::Continue(_) | ast::Stmt::Pass(_) => Ok(()),
         ast::Stmt::Delete(d) => {
             for target in &d.targets {
@@ -9070,6 +9621,25 @@ fn validate_expr(expr: &ast::Expr, count: &mut usize) -> Result<(), String> {
             }
             Ok(())
         }
+        ast::Expr::Lambda(l) => {
+            for argw in l
+                .args
+                .posonlyargs
+                .iter()
+                .chain(l.args.args.iter())
+                .chain(l.args.kwonlyargs.iter())
+            {
+                if let Some(default) = &argw.default {
+                    validate_expr(default, count)?;
+                }
+            }
+            validate_expr(&l.body, count)
+        }
+        ast::Expr::Yield(y) => match &y.value {
+            Some(value) => validate_expr(value, count),
+            None => Ok(()),
+        },
+        ast::Expr::YieldFrom(y) => validate_expr(&y.value, count),
         _ => Err(PERMISSION_NODE_MSG.to_string()),
     }
 }
@@ -9169,6 +9739,56 @@ fn behavior_value_to_py(value: &BehaviorInputValue) -> PyVal {
 
 #[cfg(feature = "ssr")]
 fn run_python_behavior_case(
+    source: &str,
+    inputs: &[BehaviorInput],
+    range_values: &[Vec<i64>],
+    call_overrides: &[BehaviorCallOverride],
+    list_values: Option<&[BehaviorInputValue]>,
+    test_source: &str,
+) -> (RunResult, RunResult) {
+    // The interpreter uses several native frames per Python call, so deep
+    // (but bounded) recursion can overflow a default thread stack before
+    // MAX_CALL_DEPTH trips. Run every case on a large-stack thread; the
+    // depth, step and output caps still apply inside.
+    let owned_source = source.to_string();
+    let owned_inputs: Vec<BehaviorInput> = inputs.to_vec();
+    let owned_ranges: Vec<Vec<i64>> = range_values.to_vec();
+    let owned_overrides: Vec<BehaviorCallOverride> = call_overrides.to_vec();
+    let owned_list: Option<Vec<BehaviorInputValue>> = list_values.map(|values| values.to_vec());
+    let owned_test = test_source.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("python-sandbox".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            run_python_behavior_case_inner(
+                &owned_source,
+                &owned_inputs,
+                &owned_ranges,
+                &owned_overrides,
+                owned_list.as_deref(),
+                &owned_test,
+            )
+        });
+    match spawned {
+        Ok(handle) => handle.join().unwrap_or_else(|_| {
+            (
+                sandbox_failure("PermissionError: Sandbox execution panicked."),
+                RunResult::default(),
+            )
+        }),
+        Err(_) => run_python_behavior_case_inner(
+            source,
+            inputs,
+            range_values,
+            call_overrides,
+            list_values,
+            test_source,
+        ),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn run_python_behavior_case_inner(
     source: &str,
     inputs: &[BehaviorInput],
     range_values: &[Vec<i64>],
@@ -9285,6 +9905,7 @@ pub use crate::python_curriculum::{
     MODULE_OUTCOMES as GUIDED_MODULE_OUTCOMES, MODULE_REVISION as GUIDED_MODULE_REVISION,
     PYTHON_GUIDED_COURSE_SLUG, PYTHON_GUIDED_MODULE_SORT_ORDER, PYTHON_GUIDED_MODULE_TWO_SORT_ORDER,
     PYTHON_GUIDED_MODULE_THREE_SORT_ORDER, PYTHON_INTERMEDIATE_COURSE_SLUG,
+    PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS, PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER,
     PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS, PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER,
     PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS, PYTHON_MODULE_THREE_LESSONS,
     MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
@@ -9342,7 +9963,10 @@ pub fn guided_lessons_for_course(course_slug: &str) -> Vec<&'static GuidedLesson
             .chain(PYTHON_MODULE_TWO_LESSONS.iter())
             .chain(PYTHON_MODULE_THREE_LESSONS.iter())
             .collect(),
-        PYTHON_INTERMEDIATE_COURSE_SLUG => PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().collect(),
+        PYTHON_INTERMEDIATE_COURSE_SLUG => PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS
+            .iter()
+            .chain(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -13349,7 +13973,9 @@ mod guided_tests {
     #[test]
     fn intermediate_module_two_is_registered_under_its_own_course() {
         assert_eq!(PYTHON_INTERMEDIATE_COURSE_SLUG, "python-programming-intermediate");
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER, 1);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER, 2);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.len(), 7);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.len(), 6);
         let mut steps = 0usize;
         for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().enumerate() {
@@ -13361,8 +13987,18 @@ mod guided_tests {
             steps += lesson.steps.len();
         }
         assert_eq!(steps, 60);
+        let mut module_one_steps = 0usize;
+        for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.iter().enumerate() {
+            assert_eq!(lesson.module_sort_order, 1);
+            assert_eq!(lesson.sort_order, index as u32 + 1);
+            assert!(!lesson.title.is_empty());
+            assert!(!lesson.steps.is_empty());
+            assert!(!lesson.objectives.is_empty());
+            module_one_steps += lesson.steps.len();
+        }
+        assert_eq!(module_one_steps, 70);
         assert_eq!(guided_lessons_for_course(PYTHON_GUIDED_COURSE_SLUG).len(), 20);
-        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 6);
+        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 13);
         assert!(guided_lessons_for_course("python-programming-advanced").is_empty());
 
         assert!(is_guided_course_slug(Some(PYTHON_GUIDED_COURSE_SLUG)));
@@ -13372,7 +14008,9 @@ mod guided_tests {
 
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1));
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 6));
-        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 7));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 8));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 1));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), -2, 1));
 
@@ -13381,7 +14019,14 @@ mod guided_tests {
             Some("Classes and Objects")
         );
         assert!(guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 6).is_none());
-        assert!(guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1).is_none());
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1).map(|l| l.title),
+            Some("Functions Are Values")
+        );
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 7).map(|l| l.title),
+            Some("Module 1 Assessment")
+        );
         assert!(guided_lesson_for_course(None, 2, 1).is_none());
         assert!(guided_lesson_for_course(Some("python-programming-advanced"), 2, 1).is_none());
 
@@ -13584,7 +14229,119 @@ mod guided_tests {
         assert_eq!(debug_checked, 6, "all 6 Intermediate debug exercises must be exercised");
     }
 
-    #[test]
+            #[test]
+    fn intermediate_module_one_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M1 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M1 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M1 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                1,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M1 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    1,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M1 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M1 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 23, "all 23 Intermediate Module 1 exercises must be exercised");
+        assert_eq!(debug_checked, 7, "all 7 Intermediate Module 1 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 1 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
     fn choice_option_labels_are_nonempty_and_exactly_distinct() {
         for lesson in all_guided_lessons() {
             for step in lesson.steps {

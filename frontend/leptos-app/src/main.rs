@@ -1355,21 +1355,29 @@ mod guided_lesson {
 
         #[test]
         fn intermediate_course_does_not_resolve_basic_only_module_positions() {
+            // Module 3 is Python Basics only; Intermediate has no module 3.
             let result = run(resolve_with(
                 "python-programming-intermediate",
-                "understanding-programming-and-algorithms",
+                "functions-and-return-values",
                 fake_fetch(
                     intermediate_course_payload(),
                     intermediate_enrollment_payload("active"),
-                    titled_module_payload(
-                        1,
-                        1,
-                        "Understanding Programming and Algorithms",
-                        true,
-                    ),
+                    titled_module_payload(3, 1, "Functions and Return Values", true),
                 ),
             ));
             assert_eq!(result, Err(GuidedLessonError::NotFound));
+
+            // Intermediate Module 1 ends at lesson 7.
+            let beyond = run(resolve_with(
+                "python-programming-intermediate",
+                "module-1-extra",
+                fake_fetch(
+                    intermediate_course_payload(),
+                    intermediate_enrollment_payload("active"),
+                    titled_module_payload(1, 8, "Module 1 Extra", true),
+                ),
+            ));
+            assert_eq!(beyond, Err(GuidedLessonError::NotFound));
 
             let unpublished = run(resolve_with(
                 "python-programming-intermediate",

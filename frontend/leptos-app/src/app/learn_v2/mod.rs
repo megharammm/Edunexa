@@ -628,7 +628,16 @@ mod tests {
                 .map(|lesson| lesson.title),
             Some("Classes and Objects")
         );
-        assert!(guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1).is_none());
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1)
+                .map(|lesson| lesson.title),
+            Some("Functions Are Values")
+        );
+        assert_ne!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1)
+                .map(|lesson| lesson.title),
+            Some("Understanding Programming and Algorithms")
+        );
         assert!(lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_none());
     }
 
