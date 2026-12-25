@@ -555,3 +555,81 @@ nothing was published or approved, and production was not touched.
 - Python Advanced has not been started: per the agreed sequencing it
   follows a passing browser gate, which is outstanding for the reasons
   above - not for any code defect found.
+
+---
+
+## 11. Authenticated acceptance addendum (2026-12-25) - staging inventory proven, Intermediate rows absent
+
+### 11.1 Authenticated session established
+
+The owner signed in on the staging server (in-app browser tab). The
+session is administrator-capable: it landed on `/admin/courses` and can
+reach both student and admin surfaces. No credentials were read, printed
+or entered by the agent.
+
+### 11.2 Staging inventory (Revision 9 preflight, UI-equivalent evidence)
+
+Admin catalog (`admin_list_courses` UI) contains exactly **one** course:
+
+- Python Programming - Basic - 3 modules, 30 lessons, Free,
+  Price approved, Published.
+
+There is **no** `python-programming-intermediate` course row, module or
+lesson in staging at all - the repository seed was never applied to the
+staging project. The student catalogue likewise lists only Python Basic,
+and `/courses/python-programming-intermediate` falls back to the courses
+list. Mapped to the Revision 9 preflight:
+
+- P1 (course/modules): course absent -> the insert-if-absent path in
+  17.3 is the operative one; planned course UUID is free for use.
+- P2 (lessons/progress): zero Intermediate lessons, placeholders,
+  progress or learning-state rows exist -> nothing to archive, nothing
+  at risk; the archive branches of 17.3 will correctly no-op/abort per
+  their guards when the owner runs them (execution-time SQL preflight
+  still required - UUIDs are not visible in the admin UI, so P3
+  collision checks can only be completed in SQL).
+- P4 (enrollments): none possible without the course row.
+
+### 11.3 Python Basics V2 spot-check (signed-in, read-only)
+
+`/courses/python-programming-basic/understanding-programming-and-algorithms`
+renders Scene 1 (FirstRun editor, expected output, Run/Reset, console,
+scene progress buttons) with **zero console errors**
+(`docs/intermediate-acceptance/basics-v2-lesson.png`). At 390px width
+(same-origin iframe probe, measured then removed): `scrollWidth ==
+clientWidth == 390`, no horizontal overflow. No interaction was performed
+that writes progress; Basics content and behavior are untouched.
+
+### 11.4 Intermediate authenticated acceptance - BLOCKED by absent staging rows
+
+All-six-module navigation, V2 interactions, coding workspace, exercise
+validation, assessments, progress persistence/refresh-resume and
+final-project gating could not be exercised live because no Intermediate
+rows exist in staging to render. This is a data-provisioning blocker,
+not a code defect: the same V2 player renders Basics correctly (11.3),
+and Intermediate rendering, exercise execution and endpoint gating are
+covered by the Rust suites (sections 8-10: 36-lesson spec coverage test,
+119 exercises executed through the real runner, endpoint tests).
+Defects found in the reachable authenticated surface: none. No code was
+changed in this pass, so the section 9/10 gates stand unchanged
+(lib 197 + bin 43, Node 56, hydrate exit 0, release exit 0).
+
+### 11.5 Exact unblock sequence
+
+1. Owner executes Revision 9 (`docs/python-intermediate-staging-registration-plan.md`
+   section 17) on staging `xdamlrvffgywbxwhacsv` only, after its SQL
+   preflight (17.2) - insert-if-absent paths are now known to be the
+   operative ones; placeholder archives should find zero rows.
+2. Restart the staging server (the in-memory catalogue cache is
+   per-process; PID recorded in the session report) or wait out its TTL,
+   then reload `/admin/courses`: Intermediate should appear unpublished,
+   price unapproved, 6 modules / 37 lesson rows (36 guided + host).
+3. Continue this acceptance in the same signed-in tab: Intermediate
+   home, one V2 lesson per module end-to-end (quiz + code check),
+   assessment lesson, final-project workspace checkpoint 1, refresh/
+   resume, and 390px mobile widths.
+4. Only then: price approval + publication through the admin workflow,
+   followed by Python Advanced.
+
+Production was not contacted or modified at any point; no database
+writes, publications or approvals were performed by the agent.
