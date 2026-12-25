@@ -262,3 +262,117 @@ The restricted OOP runner remains unchanged and retains its security invariants 
 - All work is uncommitted and unpushed. No PR, merge, deployment, rebase or reset was performed.
 - Other worktrees (`D:\Edunexa` and `D:\Edunexa-oop-phase3`) were not modified.
 - Next step requires explicit user approval before staging/committing/pushing the feature branch. Do not open a PR unless requested.
+
+---
+
+## 8. Completion addendum (2026-12-25) - full Intermediate course
+
+Supersedes section 6.3 and the status line above. Work continued on
+`feat/complete-course-catalogue` (based on this branch merged with
+`origin/develop` @ `3e37612`, PRs #36/#37; merge commit `4a0a1f0`) after
+explicit owner authorization to author content for the eight non-Basics
+courses and to extend the restricted runners under security review.
+Python Basics content, UI and progress behavior are unchanged
+(`git diff` over `frontend/static/assets/python-curriculum/` is empty).
+
+### 8.1 Completed Intermediate content
+
+| Module | Lessons | Guided steps | Exercises executed + validated | Debug starters correctly rejected |
+|---|---|---|---|---|
+| 1 Advanced Functions and Functional Programming | 7 | 70 | 23/23 | 7/7 |
+| 2 Object-Oriented Programming (pre-existing) | 6 | 60 | 19/19 run + output; 18/19 authored checks (known `assess-shapes-loop` blocker, section 6.1) | 6/6 |
+| 3 File Handling and Exception Handling | 6 | 53 | 20/20 | 6/6 |
+| 4 Modules and Packages | 5 | 44 | 17/17 | 5/5 |
+| 5 Data Structures and Algorithms | 6 | 53 | 20/20 | 6/6 |
+| 6 Databases and SQL | 6 | 53 | 20/20 | 6/6 |
+| Final project: Personal Finance Manager (host M6L7) | 1 project, 7 checkpoints | - | Cumulative validation passes all 7 steps; step-1-only code fails the final step; endpoint gating tested for Intermediate (pass) and Basics (404) | n/a |
+
+Total registered Intermediate guided lessons: 36 (333 steps) plus the
+final project workspace. Every exercise solution was executed through
+the real server runner (`run_python_sandbox` via
+`validate_guided_activity_with_behavior_for_course`) and compared with
+`normalize_guided_output`; no validator was weakened.
+
+### 8.2 Runner extensions delivered (all security-reviewed in place)
+
+- Functional subset: lambda + first-class closures with captured scopes,
+  nonlocal shared cells, decorator application, eager generators with
+  shared consumption cursor, `sorted(key=...)`, `map`/`filter`,
+  builtin-type `isinstance`, function `__name__`.
+- Exceptions/files/JSON: try/except/else/finally with typed builtin and
+  custom exceptions, bare-raise reraise, `with` protocol
+  (`__enter__`/`__exit__`), in-memory text files behind `open()`,
+  `import json` only (dumps/loads; `preserve_order` enabled).
+- Proper `set` values: literals, comprehensions, `set()` builtin,
+  membership, add/discard/remove/clear/copy/union/intersection/difference.
+- Hardening: every sandbox case now runs on a 64 MB-stack thread so
+  bounded deep recursion (MAX_CALL_DEPTH = 100) cannot overflow a
+  worker stack; depth/step/output caps unchanged.
+- Validator accepts exactly the constructs the interpreter now executes
+  (decorators on plain functions, lambda/yield expressions, Try/Raise/
+  With, whitelisted json imports). Class decorators and imports other
+  than json remain rejected.
+
+Known runner limitations: eager (not lazy) generator evaluation;
+snapshot closure capture for non-nonlocal reads; custom regex engine
+has no lookahead (one authored check pattern was corrected to drop it -
+the separate forbids rule covers the case); set equality is
+order-insensitive via `values_equal`, display order is insertion order;
+file positions are char indices (identical for ASCII lesson data).
+
+### 8.3 Content corrections made for demonstrated defects
+
+- Module 1 `debug-key-call` check pattern dropped the unsupported
+  lookahead; the existing `source_forbids` rule for `len()` preserves the intent.
+- Module 5 `debug-sort-mutates` expected output corrected from
+  space-separated numbers to the actual list reprs.
+- Module 6 Lessons 3/6 mutation exercises rewritten to the
+  validate-copy-return pattern (helper functions return the new table;
+  callers assign it), matching the transactional model taught there.
+  The interpreter clones list/dict parameters, so in-place helper
+  mutation cannot reach the caller's table.
+- Module 6 Lessons 5/6 injection forbids patterns narrowed to call
+  sites (`print(db.execute_raw(...))`) so the FakeDB method definition
+  in starter code no longer false-positives.
+
+### 8.4 Verification at completion
+
+- Node suites: 56/56 pass.
+- Rust: lib 196 passed, bin 43 passed, 0 failed (`cargo test --features ssr`).
+- SSR check and hydrate/WASM check: exit 0 (run per increment).
+- Release build (`cargo leptos build --release`): exit 0 for the
+  Module 1 increment; re-run required after the final-project commit
+  before any deployment decision.
+- Generator deterministic; Basics generated lines unchanged except the
+  Intermediate lookup additions.
+
+### 8.5 Remaining before Intermediate is publication-ready
+
+1. **V2 lesson specs:** Intermediate still renders through the legacy
+   slide player (`GuidedLessonView`), not authored V2 `LessonSpec`
+   scenes like Basics. Authoring 36 V2 specs is the next chunk; until
+   then the learning experience is functionally complete but not the
+   approved V2 presentation.
+2. **Database registration:** staging rows per
+   `docs/python-intermediate-staging-registration-plan.md` (revision 8,
+   untracked in this worktree): 6 modules with planned UUIDs, 36 lesson
+   rows with fixed UUIDs plus the final-project host row (M6 sort 7,
+   marker `# Final Project -- Personal Finance Manager`), published
+   only through the admin price-approval workflow. Nothing was executed
+   against Supabase by this programme.
+3. **Known content blocker (unchanged):** Module 2 `assess-shapes-loop`
+   authored check (`minPrintCalls: 2` vs one print in a loop). Needs a
+   content-owner decision; the test pins the behaviour.
+4. **Browser acceptance:** nine-route browser pass (desktop/mobile,
+   progress persistence) requires a signed-in staging session with the
+   rows above; not performed in this environment.
+
+### 8.6 Programme status beyond Intermediate
+
+- Python Advanced: not yet authored (no files exist).
+- C / Java runners: not implemented (security-reviewed design required
+  before any subprocess execution infrastructure is exposed).
+- C Basic/Intermediate/Advanced, Java Basic/Intermediate/Advanced:
+  not yet authored.
+- No course is published or price-approved by this work; production
+  Supabase was never touched.
