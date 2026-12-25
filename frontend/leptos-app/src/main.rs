@@ -1355,14 +1355,14 @@ mod guided_lesson {
 
         #[test]
         fn intermediate_course_does_not_resolve_basic_only_module_positions() {
-            // Module 5 is not registered for Intermediate (or Basics).
+            // Module 6 is not registered for Intermediate (or Basics).
             let result = run(resolve_with(
                 "python-programming-intermediate",
                 "functions-and-return-values",
                 fake_fetch(
                     intermediate_course_payload(),
                     intermediate_enrollment_payload("active"),
-                    titled_module_payload(5, 1, "Functions and Return Values", true),
+                    titled_module_payload(6, 1, "Functions and Return Values", true),
                 ),
             ));
             assert_eq!(result, Err(GuidedLessonError::NotFound));

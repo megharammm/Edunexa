@@ -4884,6 +4884,7 @@ enum PyVal {
     Float(f64),
     Str(String),
     List(Vec<PyVal>),
+    Set(Vec<PyVal>),
     Tuple(Vec<PyVal>),
     Dict(Vec<(PyVal, PyVal)>),
     Builtin(String),
@@ -5205,7 +5206,7 @@ const SAFE_BUILTINS: &[&str] = &[
     "print", "str", "int", "float", "bool", "isinstance", "len", "abs", "round", "range", "list",
     "tuple",
     "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed", "map",
-    "filter", "open",
+    "filter", "open", "set",
 ];
 
 #[cfg(feature = "ssr")]
@@ -5243,6 +5244,7 @@ fn builtin_isinstance(value: &PyVal, type_name: &str) -> Result<bool, String> {
         "bool" => matches!(value, PyVal::Bool(_)),
         "str" => matches!(value, PyVal::Str(_)),
         "list" => matches!(value, PyVal::List(_)),
+        "set" => matches!(value, PyVal::Set(_)),
         "dict" => matches!(value, PyVal::Dict(_)),
         "tuple" => matches!(value, PyVal::Tuple(_)),
         _ => {
@@ -5353,6 +5355,7 @@ fn py_type_name(value: &PyVal) -> &'static str {
         PyVal::Float(_) => "float",
         PyVal::Str(_) => "str",
         PyVal::List(_) => "list",
+        PyVal::Set(_) => "set",
         PyVal::Tuple(_) => "tuple",
         PyVal::Dict(_) => "dict",
         PyVal::Builtin(_) => "builtin_function_or_method",
@@ -5375,7 +5378,7 @@ fn py_truthy(value: &PyVal) -> bool {
         PyVal::Int(i) => *i != 0,
         PyVal::Float(f) => *f != 0.0,
         PyVal::Str(s) => !s.is_empty(),
-        PyVal::List(items) => !items.is_empty(),
+        PyVal::List(items) | PyVal::Set(items) => !items.is_empty(),
         PyVal::Tuple(items) => !items.is_empty(),
         PyVal::Dict(pairs) => !pairs.is_empty(),
         PyVal::Builtin(_) | PyVal::Func(_) | PyVal::Closure(_) | PyVal::Generator(_) | PyVal::File(_) | PyVal::Module(_) => true,
@@ -5413,6 +5416,16 @@ fn py_to_str(value: &PyVal) -> String {
             "[{}]",
             items.iter().map(py_repr).collect::<Vec<String>>().join(", ")
         ),
+        PyVal::Set(items) => {
+            if items.is_empty() {
+                "set()".to_string()
+            } else {
+                format!(
+                    "{{{}}}",
+                    items.iter().map(py_repr).collect::<Vec<String>>().join(", ")
+                )
+            }
+        }
         PyVal::Tuple(items) => {
             if items.len() == 1 {
                 format!("({},)", py_repr(&items[0]))
@@ -5603,6 +5616,7 @@ fn py_to_int(value: &PyVal) -> Option<i64> {
 fn check_hashable(value: &PyVal) -> Result<(), String> {
     match value {
         PyVal::List(_) => Err("TypeError: unhashable type: 'list'".to_string()),
+        PyVal::Set(_) => Err("TypeError: unhashable type: 'set'".to_string()),
         PyVal::Dict(_) => Err("TypeError: unhashable type: 'dict'".to_string()),
         PyVal::Tuple(items) => {
             for item in items {
@@ -5635,6 +5649,7 @@ fn dict_set(pairs: &mut Vec<(PyVal, PyVal)>, key: PyVal, value: PyVal) {
 fn iterable_to_vec(value: &PyVal) -> Result<Vec<PyVal>, String> {
     match value {
         PyVal::List(items) => Ok(items.clone()),
+        PyVal::Set(items) => Ok(items.clone()),
         PyVal::Tuple(items) => Ok(items.clone()),
         PyVal::Str(s) => Ok(s.chars().map(|c| PyVal::Str(c.to_string())).collect()),
         PyVal::Dict(pairs) => Ok(pairs.iter().map(|(k, _)| k.clone()).collect()),
@@ -6901,7 +6916,7 @@ impl Interp {
                         items.push(v);
                     }
                 }
-                Ok(PyVal::List(items))
+                Ok(PyVal::Set(items))
             }
             ast::Expr::Dict(d) => {
                 let mut pairs: Vec<(PyVal, PyVal)> = Vec::new();
@@ -7008,6 +7023,18 @@ impl Interp {
                     }
                     None => Err("SyntaxError: 'yield' outside function".to_string()),
                 }
+            }
+            ast::Expr::SetComp(c) => {
+                let mut collected = Vec::new();
+                self.eval_comprehension_list(&c.generators, 0, &c.elt, &mut collected)?;
+                let mut unique_items: Vec<PyVal> = Vec::new();
+                for item in collected {
+                    check_hashable(&item)?;
+                    if !unique_items.iter().any(|existing| values_equal(existing, &item)) {
+                        unique_items.push(item);
+                    }
+                }
+                Ok(PyVal::Set(unique_items))
             }
             ast::Expr::ListComp(c) => {
                 let mut items = Vec::new();
@@ -8503,6 +8530,7 @@ impl Interp {
                     PyVal::List(items) => Ok(PyVal::Int(items.len() as i64)),
                     PyVal::Tuple(items) => Ok(PyVal::Int(items.len() as i64)),
                     PyVal::Dict(pairs) => Ok(PyVal::Int(pairs.len() as i64)),
+                    PyVal::Set(items) => Ok(PyVal::Int(items.len() as i64)),
                     PyVal::Instance(instance) => {
                         let class = instance.class()?;
                         let Some((owner, entry)) = find_method(&class, "__len__") else {
@@ -8733,6 +8761,29 @@ impl Interp {
                     current += step as i128;
                 }
                 Ok(PyVal::List(items))
+            }
+            "set" => {
+                if args.len() > 1 {
+                    return Err(format!(
+                        "TypeError: set expected at most 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let mut items: Vec<PyVal> = Vec::new();
+                if let Some(value) = args.first() {
+                    for item in iterable_to_vec(value)? {
+                        check_hashable(&item)?;
+                        if items.len() >= MAX_COLLECTION_ITEMS {
+                            return Err(
+                                "OverflowError: set is too large for this workspace".to_string(),
+                            );
+                        }
+                        if !items.iter().any(|existing| values_equal(existing, &item)) {
+                            items.push(item);
+                        }
+                    }
+                }
+                Ok(PyVal::Set(items))
             }
             "list" => {
                 if args.len() > 1 {
@@ -9538,6 +9589,95 @@ fn call_method_on(
             let mutated = !values_equal(&PyVal::List(original), &PyVal::List(items.clone()));
             Ok((PyVal::List(items), result, mutated))
         }
+        PyVal::Set(mut items) => {
+            let original = items.clone();
+            let result = match method {
+                "add" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    check_hashable(&args[0])?;
+                    if items.len() >= MAX_COLLECTION_ITEMS
+                        && !items.iter().any(|i| values_equal(i, &args[0]))
+                    {
+                        return Err(
+                            "OverflowError: set is too large for this workspace".to_string(),
+                        );
+                    }
+                    if !items.iter().any(|i| values_equal(i, &args[0])) {
+                        items.push(args[0].clone());
+                    }
+                    PyVal::None
+                }
+                "discard" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    items.retain(|i| !values_equal(i, &args[0]));
+                    PyVal::None
+                }
+                "remove" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    if items.iter().any(|i| values_equal(i, &args[0])) {
+                        items.retain(|i| !values_equal(i, &args[0]));
+                        PyVal::None
+                    } else {
+                        return Err(format!("KeyError: {}", py_repr(&args[0])));
+                    }
+                }
+                "clear" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 0)?;
+                    items.clear();
+                    PyVal::None
+                }
+                "copy" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 0)?;
+                    return Ok((PyVal::Set(original), PyVal::Set(items), false));
+                }
+                "union" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    let mut merged = items.clone();
+                    for item in iterable_to_vec(&args[0])? {
+                        check_hashable(&item)?;
+                        if !merged.iter().any(|i| values_equal(i, &item)) {
+                            merged.push(item);
+                        }
+                    }
+                    return Ok((PyVal::Set(original), PyVal::Set(merged), false));
+                }
+                "intersection" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    let others = iterable_to_vec(&args[0])?;
+                    let kept: Vec<PyVal> = items
+                        .iter()
+                        .filter(|i| others.iter().any(|o| values_equal(i, o)))
+                        .cloned()
+                        .collect();
+                    return Ok((PyVal::Set(original), PyVal::Set(kept), false));
+                }
+                "difference" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    let others = iterable_to_vec(&args[0])?;
+                    let kept: Vec<PyVal> = items
+                        .iter()
+                        .filter(|i| !others.iter().any(|o| values_equal(i, o)))
+                        .cloned()
+                        .collect();
+                    return Ok((PyVal::Set(original), PyVal::Set(kept), false));
+                }
+                _ => {
+                    return Err(format!(
+                        "AttributeError: 'set' object has no attribute '{method}'"
+                    ))
+                }
+            };
+            let mutated = !values_equal(&PyVal::Set(original), &PyVal::Set(items.clone()));
+            Ok((PyVal::Set(items), result, mutated))
+        }
         PyVal::Tuple(items) => {
             reject_kwargs(&kwargs)?;
             let result = match method {
@@ -10193,6 +10333,7 @@ fn compare_values(op: &ast::CmpOp, left: &PyVal, right: &PyVal) -> Result<bool, 
             (PyVal::Str(needle), PyVal::Str(haystack)) => Ok(haystack.contains(needle.as_str())),
             (needle, PyVal::List(items)) => Ok(items.iter().any(|item| values_equal(item, needle))),
             (needle, PyVal::Tuple(items)) => Ok(items.iter().any(|item| values_equal(item, needle))),
+            (needle, PyVal::Set(items)) => Ok(items.iter().any(|item| values_equal(item, needle))),
             (needle, PyVal::Dict(pairs)) => Ok(pairs.iter().any(|(k, _)| values_equal(k, needle))),
             (_, PyVal::Str(_)) => Err(format!(
                 "TypeError: 'in <string>' requires string as left operand, not {}",
@@ -10251,6 +10392,9 @@ fn values_equal(left: &PyVal, right: &PyVal) -> bool {
         }
         (PyVal::Tuple(a), PyVal::Tuple(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| values_equal(x, y))
+        }
+        (PyVal::Set(a), PyVal::Set(b)) => {
+            a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| values_equal(x, y)))
         }
         (PyVal::Dict(a), PyVal::Dict(b)) => {
             a.len() == b.len()
@@ -10669,6 +10813,13 @@ fn validate_expr(expr: &ast::Expr, count: &mut usize) -> Result<(), String> {
             }
             Ok(())
         }
+        ast::Expr::SetComp(c) => {
+            validate_expr(&c.elt, count)?;
+            for gen in &c.generators {
+                validate_comprehension(gen, count)?;
+            }
+            Ok(())
+        }
         ast::Expr::DictComp(c) => {
             validate_expr(&c.key, count)?;
             validate_expr(&c.value, count)?;
@@ -10965,6 +11116,7 @@ pub use crate::python_curriculum::{
     PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS, PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER,
     PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS, PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER,
     PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS, PYTHON_INTERMEDIATE_MODULE_FOUR_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS, PYTHON_INTERMEDIATE_MODULE_FIVE_SORT_ORDER,
     PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS, PYTHON_MODULE_THREE_LESSONS,
     MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
     BEGINNER_FINAL_PROJECT_BRIEF as GUIDED_BEGINNER_FINAL_PROJECT_BRIEF,
@@ -11026,6 +11178,7 @@ pub fn guided_lessons_for_course(course_slug: &str) -> Vec<&'static GuidedLesson
             .chain(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
             .chain(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
             .chain(PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
+            .chain(PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.iter())
             .collect(),
         _ => Vec::new(),
     }
@@ -15041,6 +15194,8 @@ mod guided_tests {
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.len(), 6);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_FOUR_SORT_ORDER, 4);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.len(), 5);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FIVE_SORT_ORDER, 5);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.len(), 6);
         let mut steps = 0usize;
         for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().enumerate() {
             assert_eq!(lesson.module_sort_order, 2);
@@ -15062,7 +15217,7 @@ mod guided_tests {
         }
         assert_eq!(module_one_steps, 70);
         assert_eq!(guided_lessons_for_course(PYTHON_GUIDED_COURSE_SLUG).len(), 20);
-        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 24);
+        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 30);
         assert!(guided_lessons_for_course("python-programming-advanced").is_empty());
 
         assert!(is_guided_course_slug(Some(PYTHON_GUIDED_COURSE_SLUG)));
@@ -15081,6 +15236,9 @@ mod guided_tests {
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 1));
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 5));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 6));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 5, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 5, 6));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 5, 7));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), -2, 1));
 
         assert_eq!(
@@ -15630,6 +15788,118 @@ mod guided_tests {
         assert!(
             failures.is_empty(),
             "Intermediate Module 4 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
+    fn intermediate_module_five_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M5 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M5 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M5 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                5,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M5 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    5,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M5 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M5 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 20, "all 20 Intermediate Module 5 exercises must be exercised");
+        assert_eq!(debug_checked, 6, "all 6 Intermediate Module 5 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 5 failures:\n{}",
             failures.join("\n")
         );
     }

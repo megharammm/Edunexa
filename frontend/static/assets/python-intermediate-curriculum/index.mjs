@@ -8,6 +8,12 @@ import { lesson as module1Lesson04 } from "./module1-lesson-04.mjs";
 import { lesson as module1Lesson05 } from "./module1-lesson-05.mjs";
 import { lesson as module1Lesson06 } from "./module1-lesson-06.mjs";
 import { lesson as module1Lesson07 } from "./module1-lesson-07.mjs";
+import { lesson as module5Lesson01 } from "./module5-lesson-01.mjs";
+import { lesson as module5Lesson02 } from "./module5-lesson-02.mjs";
+import { lesson as module5Lesson03 } from "./module5-lesson-03.mjs";
+import { lesson as module5Lesson04 } from "./module5-lesson-04.mjs";
+import { lesson as module5Lesson05 } from "./module5-lesson-05.mjs";
+import { lesson as module5Lesson06 } from "./module5-lesson-06.mjs";
 import { lesson as module4Lesson01 } from "./module4-lesson-01.mjs";
 import { lesson as module4Lesson02 } from "./module4-lesson-02.mjs";
 import { lesson as module4Lesson03 } from "./module4-lesson-03.mjs";
@@ -53,6 +59,15 @@ export const PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS = [
   module4Lesson03,
   module4Lesson04,
   module4Lesson05
+];
+
+export const PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS = [
+  module5Lesson01,
+  module5Lesson02,
+  module5Lesson03,
+  module5Lesson04,
+  module5Lesson05,
+  module5Lesson06
 ];
 
 export const PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS = [
