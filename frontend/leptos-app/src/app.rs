@@ -15527,11 +15527,22 @@ mod guided_tests {
         .is_none());
 
         assert!(learn_v2::lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
-        assert!(learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1).is_none());
-        assert!(learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5).is_none());
+        let intermediate_spec =
+            learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1).expect("own V2 spec");
+        assert_eq!(intermediate_spec.title, "Classes and Objects");
+        assert_ne!(
+            intermediate_spec.id,
+            learn_v2::lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 1)
+                .expect("basics spec")
+                .id
+        );
+        let intermediate_assessment =
+            learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5)
+                .expect("own V2 assessment spec");
+        assert_eq!(intermediate_assessment.title, "Composition and Dataclasses");
         assert!(learn_v2::lesson_spec_for(None, 2, 1).is_none());
         assert!(learn_v2::lesson_minutes(PYTHON_GUIDED_COURSE_SLUG, 2, 1).is_some());
-        assert!(learn_v2::lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_none());
+        assert!(learn_v2::lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_some());
         assert!(authored_code_activity(
             Some(PYTHON_GUIDED_COURSE_SLUG),
             2,
@@ -24072,7 +24083,11 @@ fn CoursesPage() -> impl IntoView {
                                     src.course
                                         .as_ref()
                                         .filter(|course| {
-                                            course_slug_of(course) == PYTHON_GUIDED_COURSE_SLUG
+                                            matches!(
+                                                course_slug_of(course).as_str(),
+                                                PYTHON_GUIDED_COURSE_SLUG
+                                                    | PYTHON_INTERMEDIATE_COURSE_SLUG
+                                            )
                                         })
                                         .and_then(|_| {
                                             learn_v2::build_course_home(

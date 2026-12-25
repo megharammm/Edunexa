@@ -9,6 +9,7 @@
 use super::*;
 
 mod home;
+mod intermediate_specs;
 mod lesson_one;
 mod model;
 mod module_one;
@@ -49,22 +50,25 @@ pub fn authored_code_activity(
 }
 
 /// Returns the V2 lesson for a curriculum position, if one is authored.
-/// Authored V2 scenes currently exist for Python Basics only, so another
-/// guided course at the same module and lesson numbers returns None and keeps
-/// the slide player instead of borrowing Beginner scenes.
+/// Each guided course resolves only its own specs: another course at the
+/// same module and lesson numbers returns None (or its own spec), never a
+/// borrowed Beginner scene.
 pub fn lesson_spec_for(
     course_slug: Option<&str>,
     module_sort: u32,
     lesson_sort: u32,
 ) -> Option<&'static LessonSpec> {
-    if course_slug != Some(PYTHON_GUIDED_COURSE_SLUG) {
-        return None;
-    }
-    match (module_sort, lesson_sort) {
-        (1, 1) => Some(&lesson_one::LESSON),
-        (1, sort) => module_one::lesson(sort),
-        (2, sort) => module_two::lesson(sort),
-        (3, sort) => module_three::lesson(sort),
+    match course_slug {
+        Some(PYTHON_GUIDED_COURSE_SLUG) => match (module_sort, lesson_sort) {
+            (1, 1) => Some(&lesson_one::LESSON),
+            (1, sort) => module_one::lesson(sort),
+            (2, sort) => module_two::lesson(sort),
+            (3, sort) => module_three::lesson(sort),
+            _ => None,
+        },
+        Some(PYTHON_INTERMEDIATE_COURSE_SLUG) => {
+            intermediate_specs::lesson(module_sort, lesson_sort)
+        }
         _ => None,
     }
 }
@@ -591,11 +595,23 @@ mod tests {
 
     #[test]
     fn intermediate_course_never_resolves_basic_v2_specs_or_activities() {
-        for (module, lesson) in [(1u32, 1u32), (2, 1), (2, 5), (3, 1)] {
-            assert!(
-                lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), module, lesson).is_none(),
-                "Intermediate M{module} L{lesson} must not borrow a Basic V2 spec"
-            );
+        for (module, lesson, title) in [
+            (1u32, 1u32, "Functions Are Values"),
+            (2, 1, "Classes and Objects"),
+            (2, 5, "Composition and Dataclasses"),
+            (3, 1, "Reading and Writing Text Files"),
+        ] {
+            let spec = lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), module, lesson)
+                .unwrap_or_else(|| panic!("missing Intermediate V2 spec M{module} L{lesson}"));
+            assert_eq!(spec.title, title);
+            if let Some(basic) =
+                lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson)
+            {
+                assert_ne!(
+                    spec.id, basic.id,
+                    "Intermediate M{module} L{lesson} must not borrow a Basic V2 spec"
+                );
+            }
         }
         assert!(lesson_spec_for(None, 2, 2).is_none());
         assert!(lesson_spec_for(Some("python-programming-advanced"), 2, 2).is_none());
@@ -638,7 +654,66 @@ mod tests {
                 .map(|lesson| lesson.title),
             Some("Understanding Programming and Algorithms")
         );
-        assert!(lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_none());
+        assert!(lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_some());
+    }
+
+    #[test]
+    fn every_intermediate_lesson_has_a_valid_v2_spec() {
+        for (module, count) in [(1u32, 7u32), (2, 6), (3, 6), (4, 5), (5, 6), (6, 6)] {
+            for lesson in 1..=count {
+                let guided = guided_lesson_for_course(
+                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                    module,
+                    lesson,
+                )
+                .unwrap_or_else(|| panic!("missing Intermediate guided M{module} L{lesson}"));
+                let spec = lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), module, lesson)
+                    .unwrap_or_else(|| panic!("missing Intermediate V2 spec M{module} L{lesson}"));
+                assert_eq!(spec.title, guided.title);
+                assert!(
+                    (3..=8).contains(&spec.scenes.len()),
+                    "M{module} L{lesson} has {} scenes",
+                    spec.scenes.len()
+                );
+                assert!(!spec.takeaways.is_empty());
+                assert!(
+                    spec.scenes
+                        .iter()
+                        .any(|scene| matches!(scene.kind, model::SceneKind::Quiz(_))),
+                    "M{module} L{lesson} must include a knowledge check"
+                );
+                let embedded: Vec<&str> = spec
+                    .scenes
+                    .iter()
+                    .filter_map(|scene| match scene.kind {
+                        model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) => {
+                            Some(step_id)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let practice = player::practice_steps(spec, guided);
+                for step in guided
+                    .steps
+                    .iter()
+                    .filter(|step| matches!(step.kind, GuidedKind::Code | GuidedKind::Debug))
+                {
+                    assert!(
+                        embedded.contains(&step.id)
+                            || practice.iter().any(|practice_step| practice_step.id == step.id),
+                        "M{module} L{lesson} step {} unreachable in V2",
+                        step.id
+                    );
+                }
+                let ids = player::activity_ids(spec, guided);
+                let mut seen = std::collections::BTreeSet::new();
+                for id in &ids {
+                    assert!(seen.insert(id.clone()), "duplicate activity id {id}");
+                }
+            }
+        }
+        assert!(lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 7).is_none());
+        assert!(lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 7, 1).is_none());
     }
 
     #[test]
