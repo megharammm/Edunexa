@@ -633,3 +633,61 @@ changed in this pass, so the section 9/10 gates stand unchanged
 
 Production was not contacted or modified at any point; no database
 writes, publications or approvals were performed by the agent.
+
+---
+
+## 12. Registration execution addendum (2026-12-25) - Revision 9 executed on staging
+
+Executed under explicit owner authorization for the staging project
+`xdamlrvffgywbxwhacsv` only, via the Supabase Dashboard SQL Editor
+(signed-in owner session; project identity double-checked by URL ref and
+in-DB staging marker). The exact executed script is committed at
+`docs/python-intermediate-rev9-registration.sql`
+(SHA-256 `FB25424DB12DBEC7CCC26DE14AE0D0E6F8E7EF8D93884C75D3ED9BA322E9E04D`). Production was never contacted.
+
+### 12.1 Preflight (section 17.2, each statement run and read back)
+
+- Identity: `current_database() = postgres`, staging marker tables = 1.
+- All courses: exactly one row - `python-programming-basic`
+  (`f7b751ab-...`), published, price-approved, price 0.
+- P1 modules for Intermediate: 0 rows (seed never applied to staging).
+- P2 lessons/progress: 0 rows; no placeholders, progress or state at risk.
+- P3 UUID collisions for all 44 planned literals: 0 rows.
+- P4 enrollments for Intermediate: 0.
+Every precondition passed; the insert-if-absent paths were operative.
+
+### 12.2 Execution - first attempt rolled back safely, second committed
+
+First execution failed inside the transaction at the final whole-course
+assertion (`expected 36 matching authored lessons, found 0`) due to a
+sign error in the generated assertion (`content IS DISTINCT FROM ''`
+instead of `IS NOT DISTINCT FROM ''`). Re-query confirmed complete
+rollback (0 courses / 0 modules / 0 lessons) - atomicity worked as
+designed. The one-line correction (+4 chars) was applied, the script
+reloaded byte-exact (75,550 chars, head/tail verified), and re-executed
+successfully.
+
+### 12.3 Verification (independent re-queries + signed-in UI)
+
+- Counts: 1 course / 6 modules / 37 lessons (36 guided + host).
+- Course row: `38e9a3bc-214b-57cb-82d9-4890bf8ad141|Intermediate|0|false|false`
+  (planned UUID, Intermediate level, free, price unapproved, unpublished).
+- Per-module lessons (published count 0 everywhere): M1 7, M2 6, M3 6,
+  M4 5, M5 6, M6 7 (6 guided + host), titles exactly as authored.
+- Host row: `933205b4-...`, Final Project, sort 7, unpublished, marker
+  present. No duplicate (module, sort) rows. M1 titles/order spot-checked.
+- Admin UI after server restart: Intermediate card present -
+  "Price not approved", "Unpublished", 6 modules, 37 lessons.
+- Student route while unpublished: lesson shows
+  "This lesson is not available right now" (correct unpublished gate).
+
+### 12.4 State now
+
+Intermediate is registered on staging, free, price-unapproved and
+unpublished. Student-facing authenticated acceptance (all-module
+navigation, V2 interactions, workspace, assessments, progress, final
+project) remains gated on the owner's separate publish decision; the
+staging server was restarted after registration (new PID in the session
+report) with the signed-in tab preserved. No price approval or
+publication was performed. Python Advanced is the next phase once the
+publish decision is made.
