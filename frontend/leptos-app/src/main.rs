@@ -17,12 +17,17 @@ fn requires_username(section: &str) -> bool {
 }
 
 #[cfg(feature = "ssr")]
-fn parse_identity(value: &serde_json::Value) -> Result<Option<(String, bool)>, ()> {
+fn parse_identity(value: &serde_json::Value) -> Result<Option<(String, bool, i64)>, ()> {
     if value.as_object().is_some_and(|obj| obj.is_empty()) {
         return Ok(None);
     }
     let name = value["username"].as_str().filter(|s| valid_username(s)).ok_or(())?;
-    Ok(Some((name.to_owned(), value["announcements"].as_bool().ok_or(())?)))
+    // Only an explicit zero permits a rename. Older databases omit the deadline.
+    let unlock_at_ms = match value.get("unlock_at_ms") {
+        None => -1,
+        Some(time) => time.as_i64().filter(|t| *t >= 0).ok_or(())?,
+    };
+    Ok(Some((name.to_owned(), value["announcements"].as_bool().ok_or(())?, unlock_at_ms)))
 }
 
 #[cfg(all(test, feature = "ssr"))]
@@ -53,9 +58,12 @@ mod username_tests {
     }
     #[test]
     fn username_lookup() {
+        let locked = serde_json::json!({"username":"sam","announcements":true,"unlock_at_ms":1800000000000_i64});
+        assert_eq!(parse_identity(&locked), Ok(Some(("sam".into(), true, 1800000000000))));
         assert_eq!(parse_identity(&serde_json::json!({})), Ok(None));
         assert!(parse_identity(&serde_json::json!({"error":"unavailable"})).is_err());
-        assert_eq!(parse_identity(&serde_json::json!({"username":"sam","announcements":false})), Ok(Some(("sam".to_string(),false))));
+        assert_eq!(parse_identity(&serde_json::json!({"username":"sam","announcements":false})), Ok(Some(("sam".to_string(),false,-1))));
+        assert_eq!(parse_identity(&serde_json::json!({"username":"sam","announcements":false,"unlock_at_ms":0})), Ok(Some(("sam".to_string(),false,0))));
     }
 }
 
@@ -2850,10 +2858,24 @@ async fn main() {
         let setup = form.contains_key("next");
         let next = validated_redirect(form.get("next").map(String::as_str).unwrap_or(""));
         let error = if valid_username(name) {
+            if !setup {
+                // Check the signed-in account again: a tab can predate a rename or migration.
+                let identity = match account_rpc(&token, "student_identity", serde_json::json!({})).await {
+                    Ok(res) => res.json::<serde_json::Value>().await.ok(),
+                    Err(_) => None,
+                };
+                match identity.as_ref().and_then(|v| parse_identity(v).ok()).flatten() {
+                    Some((_, _, 0)) => {}
+                    Some((_, _, time)) if time > 0 => return redirect_to("/settings?notice=username_locked"),
+                    _ => return redirect_to("/settings?notice=username_unavailable"),
+                }
+            }
             let rpc = if setup { "save_student_handle" } else { "rename_student_handle" };
             match account_rpc(&token, rpc, payload).await {
                 Ok(_) if setup => return redirect_to(&next),
                 Ok(_) => return redirect_to("/settings?notice=username_saved"),
+                Err(e) if e.status() == Some(StatusCode::TOO_MANY_REQUESTS) =>
+                    return redirect_to("/settings?notice=username_locked"),
                 Err(e) if e.status() == Some(StatusCode::CONFLICT) => "taken",
                 Err(_) => "failed",
             }
