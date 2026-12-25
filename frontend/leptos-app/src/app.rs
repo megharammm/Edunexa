@@ -4000,6 +4000,156 @@ pub struct ProjectDef {
     pub steps: &'static [ProjectStep],
 }
 
+pub const INTERMEDIATE_FINAL_PROJECT_BRIEF: FinalProjectBrief = FinalProjectBrief {
+    title: "Personal Finance Manager",
+    objective: "Build the Python Intermediate final application: a personal finance manager that records income and expense transactions as objects, summarises a month, reports spending per category, warns when a budget is exceeded, exports and imports transactions as CSV, persists them as JSON, and self-checks the result. Use the whole Intermediate course: classes and dunder methods (Module 2), files, JSON and exceptions (Module 3), packages and reuse (Module 4), and structures and sorting (Module 5), stored through the data ideas of Module 6.",
+    scenario: "A household tracks money in a small terminal program. Transactions are objects with a description, a signed amount (positive income, negative expense) and a category. The finished program prints a headed report, a monthly income/expense/net summary, per-category expense totals, budget warnings, a CSV round-trip through transactions.csv, and a JSON persistence self-check ending in all checks passed. Use the sample transactions below unless you change every expected value consistently.",
+    sample_output: "PERSONAL FINANCE MANAGER\nSalary 3000 income\nfood budget 500\nIncome: 3000\nExpenses: 1350\nNet: 1650\nfood: 150\nhousing: 1200\nWARNING food over budget by 50\nfirst imported: Salary\nimported 3\nall checks passed",
+    requirements: &[
+        "Write your program in the workspace file named personal_finance.py, keeping the starter comment at the top.",
+        "Define a Transaction class storing description, amount and category, with __str__ returning description, amount and category separated by single spaces; print one income transaction.",
+        "Define a Budget class storing category and limit, with __str__ returning category, the word budget and the limit; print one budget.",
+        "Keep transactions in a list and print Income: 3000, Expenses: 1350 and Net: 1650 computed by looping (expenses are absolute values of negative amounts).",
+        "Total expenses per category in a dict with get(category, 0); print food: 150 and housing: 1200 in sorted category order.",
+        "Compare the food total against a Budget with limit 100 and print WARNING food over budget by 50.",
+        "Export transactions to transactions.csv as description,amount,category lines with a with block, then read the file back, split each line, and print first imported: Salary and imported 3.",
+        "Persist the transactions as JSON with json.dumps to finance.json, reload with json.loads, verify count and first description, and print all checks passed.",
+    ],
+    milestones: &[
+        "Model a transaction as a class and print the report opening.",
+        "Add budgets as objects with readable text.",
+        "Summarise income, expenses and net for the month.",
+        "Report expense totals per category.",
+        "Warn when a category breaks its budget.",
+        "Export and re-import transactions as CSV.",
+        "Persist as JSON and self-check.",
+    ],
+    self_review: &[
+        "My program runs without errors and every checkpoint line matches the sample labels.",
+        "Transaction and Budget are real classes with __init__ and __str__, not hard-coded prints.",
+        "Income, expenses and net are computed by looping over the transactions list.",
+        "Category totals are accumulated in a dict with get(category, 0) and printed in sorted order.",
+        "The CSV file is written and read back inside with blocks, and prices survive the round-trip.",
+        "JSON persistence uses json.dumps to write and json.loads to read, and the final checks really compare values.",
+    ],
+    no_solution_note: "This final project is checked automatically step by step, and every step rechecks the earlier requirements. Use the hints one at a time. The sample output shows the expected shape of the finished program; it is not code to copy, and no complete solution is provided.",
+};
+
+pub const INTERMEDIATE_FINAL_PROJECT_STEPS: [ProjectStep; 7] = [
+    ProjectStep {
+        title: "Model a transaction as a class",
+        objective: "Define Transaction with description, amount and category, print the heading, then print one income transaction.",
+        instructions: &[
+            "Define class Transaction with __init__ storing self.description, self.amount and self.category.",
+            "Add __str__ returning description, amount and category separated by single spaces.",
+            "Print PERSONAL FINANCE MANAGER, then print Transaction(\"Salary\", 3000, \"income\").",
+        ],
+        expected: "The Console shows PERSONAL FINANCE MANAGER, then Salary 3000 income.",
+        hints: &[
+            "self.amount keeps the sign: income is positive, expenses will be negative.",
+            "__str__ must return text; printing inside __str__ would print None at the call site.",
+            "One print() call for the object shows its __str__ result.",
+        ],
+        success: "Your Transaction class models one money movement and prints readably.",
+    },
+    ProjectStep {
+        title: "Add budgets as objects",
+        objective: "Define Budget with category and limit, and print one budget line.",
+        instructions: &[
+            "Define class Budget storing self.category and self.limit in __init__.",
+            "Add __str__ returning category, the word budget and the limit separated by single spaces.",
+            "Print Budget(\"food\", 500) after the transaction line.",
+        ],
+        expected: "The Console then shows food budget 500.",
+        hints: &[
+            "Budget mirrors Transaction: two stored fields, one __str__.",
+            "f-strings or concatenation both work for the returned text.",
+            "Keep the earlier prints above the new line.",
+        ],
+        success: "Budgets exist as objects with a readable one-line summary.",
+    },
+    ProjectStep {
+        title: "Summarise the month",
+        objective: "Loop over income and expense transactions and print income, expenses and net totals.",
+        instructions: &[
+            "Create a list with Salary 3000 income, Rent -1200 housing and Groceries -150 food transactions.",
+            "Loop: amounts >= 0 add to income; negative amounts add their absolute value to expenses.",
+            "Print Income: 3000, Expenses: 1350 and Net: 1650 on labelled lines.",
+        ],
+        expected: "The Console shows Income: 3000, Expenses: 1350 and Net: 1650 in order.",
+        hints: &[
+            "Expenses are stored negative; add -amount (or abs) to accumulate them positively.",
+            "Net is income minus expenses, computed after the loop.",
+            "Accumulators start at 0 before the loop.",
+        ],
+        success: "Your monthly summary computes from the transaction objects, not hard-coded answers.",
+    },
+    ProjectStep {
+        title: "Report expenses per category",
+        objective: "Accumulate expense totals per category in a dict and print them sorted by category.",
+        instructions: &[
+            "Loop transactions again; for negative amounts, totals[category] = totals.get(category, 0) + (-amount).",
+            "Print each category and total as category: total in sorted(totals) order.",
+            "Expected lines: food: 150 then housing: 1200.",
+        ],
+        expected: "The Console shows food: 150 then housing: 1200.",
+        hints: &[
+            "Only expenses enter the category totals; salary is income, not a category spend.",
+            "sorted(totals) gives alphabetical category order.",
+            "get(category, 0) supplies the starting value for new categories.",
+        ],
+        success: "Category totals accumulate correctly and print in deterministic order.",
+    },
+    ProjectStep {
+        title: "Warn when a budget is exceeded",
+        objective: "Compare the food total against a Budget with limit 100 and print the exact warning line.",
+        instructions: &[
+            "Create Budget(\"food\", 100) and read spent = totals.get(\"food\", 0).",
+            "If spent exceeds budget.limit, print WARNING, the category, over budget by, and the excess.",
+            "The food total is 150 against a limit of 100: over by 50.",
+        ],
+        expected: "The Console shows WARNING food over budget by 50.",
+        hints: &[
+            "The excess is spent - budget.limit, computed, not typed as 50.",
+            "Budget attributes are budget.category and budget.limit.",
+            "The warning prints after the category report lines.",
+        ],
+        success: "Budgets now guard spending with a computed warning.",
+    },
+    ProjectStep {
+        title: "Export and re-import as CSV",
+        objective: "Write transactions to transactions.csv with a with block, read them back, and report the import.",
+        instructions: &[
+            "In a with open(\"transactions.csv\", \"w\") block, write one description,amount,category line per transaction.",
+            "Reopen in read mode; for each line, rstrip then split(\",\") and count imports.",
+            "Print first imported: with the first row's description, then imported with the count.",
+        ],
+        expected: "The Console shows first imported: Salary then imported 3.",
+        hints: &[
+            "f.write with an explicit newline per line, as in Module 3.",
+            "split(\",\") on the stripped line recovers the three fields.",
+            "Count inside the read loop; remember the first description seen.",
+        ],
+        success: "Transactions survive a CSV round-trip through a real file (in-memory here).",
+    },
+    ProjectStep {
+        title: "Persist as JSON and self-check",
+        objective: "Save transactions as JSON, reload them, verify the data, and print the passing line.",
+        instructions: &[
+            "Build a list of dicts with description, amount and category from the transactions.",
+            "Write json.dumps of that list to finance.json with a with block; read it back with json.loads(f.read()).",
+            "Check len is 3 and the first description is Salary; print all checks passed only when both hold.",
+        ],
+        expected: "The Console ends with all checks passed.",
+        hints: &[
+            "import json at the top of the file.",
+            "Loaded rows are dicts again: loaded[0][\"description\"].",
+            "Print all checks passed from the success branch of your if.",
+        ],
+        success: "Your finance manager persists data as JSON and verifies its own round-trip.",
+    },
+];
+
 pub const PROJECT_DEFS: &[ProjectDef] = &[
     ProjectDef {
         id: "personal-introduction",
@@ -4054,15 +4204,34 @@ pub fn project_def_by_module_lesson(
 
 /// Project definitions belong to Python Basics only. Intermediate module and
 /// lesson numbers must never resolve a Beginner project on a numeric match.
+pub const INTERMEDIATE_PROJECT_DEFS: &[ProjectDef] = &[ProjectDef {
+    id: "personal-finance-manager",
+    module_sort_order: 6,
+    lesson_sort_order: 7,
+    title: "Personal Finance Manager",
+    sidebar_label: "FINAL PROJECT",
+    filename: "personal_finance.py",
+    initial_code: "# Personal Finance Manager\n",
+    marker: "# Final Project -- Personal Finance Manager",
+    brief: INTERMEDIATE_FINAL_PROJECT_BRIEF,
+    steps: &INTERMEDIATE_FINAL_PROJECT_STEPS,
+}];
+
 pub fn project_def_for_course_module_lesson(
     course_slug: Option<&str>,
     module_sort_order: u32,
     lesson_sort_order: u32,
 ) -> Option<&'static ProjectDef> {
-    if course_slug != Some(PYTHON_COURSE_SLUG) {
-        return None;
+    match course_slug {
+        Some(PYTHON_COURSE_SLUG) => {
+            project_def_by_module_lesson(module_sort_order, lesson_sort_order)
+        }
+        Some(PYTHON_INTERMEDIATE_COURSE_SLUG) => INTERMEDIATE_PROJECT_DEFS.iter().find(|def| {
+            def.module_sort_order == module_sort_order
+                && def.lesson_sort_order == lesson_sort_order
+        }),
+        _ => None,
     }
-    project_def_by_module_lesson(module_sort_order, lesson_sort_order)
 }
 
 pub fn project_def_for_lesson(
@@ -4500,6 +4669,54 @@ fn final_project_requirement_feedback(index: usize) -> &'static str {
     }
 }
 
+fn finance_project_requirement_passed(index: usize, source: &str, lines: &[String]) -> bool {
+    match index {
+        0 => {
+            source.contains("class Transaction")
+                && project_lines_in_order(
+                    lines,
+                    &["PERSONAL FINANCE MANAGER", "Salary 3000 income"],
+                )
+        }
+        1 => {
+            source.contains("class Budget")
+                && project_lines_in_order(lines, &["food budget 500"])
+        }
+        2 => project_lines_in_order(
+            lines,
+            &["Income: 3000", "Expenses: 1350", "Net: 1650"],
+        ),
+        3 => project_lines_in_order(lines, &["food: 150", "housing: 1200"]),
+        4 => project_lines_in_order(lines, &["WARNING food over budget by 50"]),
+        5 => {
+            source.contains("transactions.csv")
+                && project_lines_in_order(
+                    lines,
+                    &["first imported: Salary", "imported 3"],
+                )
+        }
+        6 => {
+            source.contains("json.dumps")
+                && source.contains("json.loads")
+                && project_lines_in_order(lines, &["all checks passed"])
+        }
+        _ => false,
+    }
+}
+
+fn finance_project_requirement_feedback(index: usize) -> &'static str {
+    match index {
+        0 => "Step 1 needs a Transaction class printing Salary 3000 income under the PERSONAL FINANCE MANAGER heading.",
+        1 => "Step 2 needs a Budget class printing a line such as food budget 500.",
+        2 => "Step 3 needs Income: 3000, Expenses: 1350 and Net: 1650 computed by looping over the transactions.",
+        3 => "Step 4 needs per-category totals in sorted order: food: 150 then housing: 1200.",
+        4 => "Step 5 needs the WARNING food over budget by 50 line from a budget with limit 100.",
+        5 => "Step 6 needs the CSV round-trip through transactions.csv: first imported: Salary and imported 3.",
+        6 => "Step 7 needs JSON persistence with json.dumps and json.loads ending in all checks passed.",
+        _ => "Project step is out of range.",
+    }
+}
+
 pub fn validate_project_step_for(
     project: &ProjectDef,
     step_index: usize,
@@ -4522,12 +4739,14 @@ pub fn validate_project_step_for(
     for index in 0..=step_index {
         let passed = match project.id {
             "study-session-tracker" => module2_project_requirement_passed(index, source, &lines),
+            "personal-finance-manager" => finance_project_requirement_passed(index, source, &lines),
             "study-progress-tracker" => final_project_requirement_passed_hardened(index, source, &lines),
             _ => project_requirement_passed(index, source, &lines),
         };
         if !passed {
             let feedback = match project.id {
                 "study-session-tracker" => module2_project_requirement_feedback(index),
+                "personal-finance-manager" => finance_project_requirement_feedback(index),
                 "study-progress-tracker" => final_project_requirement_feedback(index),
                 _ => project_requirement_feedback(index),
             };
@@ -17093,6 +17312,131 @@ Great work, keep learning!",
         // Non-whitelisted imports stay rejected.
         let rejected = run_sandbox_blocking("import os\nprint(1)\n");
         assert!(!rejected.ok, "import os must be rejected in this workspace");
+    }
+
+    #[test]
+    fn intermediate_final_project_validates_cumulatively() {
+        let definition =
+            project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 7)
+                .expect("intermediate final project is registered at module 6 lesson 7");
+        assert_eq!(definition.id, "personal-finance-manager");
+        assert_eq!(definition.steps.len(), 7);
+        assert!(
+            project_def_for_course_module_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 6, 7).is_none()
+        );
+        assert!(
+            project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 6)
+                .is_none()
+        );
+        assert!(is_python_project_lesson(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            6,
+            7
+        ));
+        assert!(project_def_for_lesson(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            6,
+            7,
+            "# Final Project -- Personal Finance Manager\n"
+        )
+        .is_some());
+
+        let source = r##"# Personal Finance Manager
+import json
+
+class Transaction:
+    def __init__(self, description, amount, category):
+        self.description = description
+        self.amount = amount
+        self.category = category
+    def __str__(self):
+        return f"{self.description} {self.amount} {self.category}"
+
+class Budget:
+    def __init__(self, category, limit):
+        self.category = category
+        self.limit = limit
+    def __str__(self):
+        return f"{self.category} budget {self.limit}"
+
+print("PERSONAL FINANCE MANAGER")
+salary = Transaction("Salary", 3000, "income")
+print(salary)
+food_budget = Budget("food", 500)
+print(food_budget)
+
+transactions = [
+    salary,
+    Transaction("Rent", -1200, "housing"),
+    Transaction("Groceries", -150, "food"),
+]
+
+income = 0
+expenses = 0
+for t in transactions:
+    if t.amount >= 0:
+        income += t.amount
+    else:
+        expenses += -t.amount
+print("Income:", income)
+print("Expenses:", expenses)
+print("Net:", income - expenses)
+
+totals = {}
+for t in transactions:
+    if t.amount < 0:
+        totals[t.category] = totals.get(t.category, 0) + -t.amount
+for category in sorted(totals):
+    print(category + ": " + str(totals[category]))
+
+budget = Budget("food", 100)
+spent = totals.get("food", 0)
+if spent > budget.limit:
+    print("WARNING", budget.category, "over budget by", spent - budget.limit)
+
+with open("transactions.csv", "w") as f:
+    for t in transactions:
+        f.write(t.description + "," + str(t.amount) + "," + t.category + "\n")
+
+imported = 0
+with open("transactions.csv") as f:
+    for line in f:
+        parts = line.rstrip().split(",")
+        imported += 1
+        if imported == 1:
+            print("first imported:", parts[0])
+print("imported", imported)
+
+rows = []
+for t in transactions:
+    rows.append({"description": t.description, "amount": t.amount, "category": t.category})
+with open("finance.json", "w") as f:
+    f.write(json.dumps(rows))
+with open("finance.json") as f:
+    loaded = json.loads(f.read())
+if len(loaded) == 3 and loaded[0]["description"] == "Salary":
+    print("all checks passed")
+else:
+    print("checks failed")
+"##;
+        let run = run_sandbox_blocking(source);
+        assert!(
+            run.ok && run.error.is_empty(),
+            "final project program must run: {}",
+            run.error
+        );
+        for index in 0..definition.steps.len() {
+            let (passed, feedback) =
+                validate_project_step_for(definition, index, source, &run.stdout, "");
+            assert!(passed, "step {} must pass cumulatively: {feedback}", index + 1);
+        }
+
+        let early = "class Transaction:\n    def __init__(self, description, amount, category):\n        self.description = description\n        self.amount = amount\n        self.category = category\n    def __str__(self):\n        return f\"{self.description} {self.amount} {self.category}\"\n\nprint(\"PERSONAL FINANCE MANAGER\")\nprint(Transaction(\"Salary\", 3000, \"income\"))\n";
+        let early_run = run_sandbox_blocking(early);
+        assert!(early_run.ok && early_run.error.is_empty());
+        let (passed_final, _) =
+            validate_project_step_for(definition, 6, early, &early_run.stdout, "");
+        assert!(!passed_final, "step-1-only code must not pass the final step");
     }
 
     #[test]

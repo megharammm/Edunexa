@@ -1271,6 +1271,40 @@ mod guided_lesson {
         }
 
         #[test]
+        fn project_endpoint_runs_intermediate_final_project() {
+            let code = "class Transaction:\n    def __init__(self, description, amount, category):\n        self.description = description\n        self.amount = amount\n        self.category = category\n    def __str__(self):\n        return f\"{self.description} {self.amount} {self.category}\"\n\nprint(\"PERSONAL FINANCE MANAGER\")\nprint(Transaction(\"Salary\", 3000, \"income\"))\n";
+            let body = serde_json::to_string(
+                &serde_json::json!({"action": "check", "step_index": 0, "code": code}),
+            )
+            .expect("encode project request");
+            let response = run(project_run_with_session(
+                post(&body),
+                session(),
+                "python-programming-intermediate",
+                "final-project",
+                ok_resolver_for(6, 7),
+            ));
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = run(response_json(response));
+            assert_eq!(body["ok"], Value::Bool(true));
+            assert_eq!(body["passed"], Value::Bool(true));
+
+            // The same host position is not a project for Python Basics.
+            let basic_body = serde_json::to_string(
+                &serde_json::json!({"action": "check", "step_index": 0, "code": code}),
+            )
+            .expect("encode project request");
+            let basic_response = run(project_run_with_session(
+                post(&basic_body),
+                session(),
+                "python-programming-basic",
+                "final-project",
+                ok_resolver_for(6, 7),
+            ));
+            assert_eq!(basic_response.status(), StatusCode::NOT_FOUND);
+        }
+
+        #[test]
         fn project_endpoint_runs_project_lesson_code() {
             let response = run(project_run_with_session(
                 post(r#"{"action":"run","step_index":0,"code":"print(\"hello\")"}"#),
