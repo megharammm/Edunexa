@@ -478,3 +478,80 @@ No SQL was executed and Supabase (staging or production) was not modified.
    generator + V2 architecture, then the security-reviewed C/Java
    runners and their six courses. No push, merge, publication or price
    approval has been performed by this work.
+
+---
+
+## 10. Final acceptance addendum (2026-12-25) - staging-mode browser pass
+
+### 10.1 Staging configuration located and server started explicitly in staging mode
+
+- Located by presence only (values never printed): an env file in the main
+  worktree carrying names `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and
+  `EDUNEXA_SUPABASE_PUBLISHABLE_KEY`. No `.env*` file exists in this
+  worktree and no `EDUNEXA_*`/`SUPABASE_*` variables were present in the
+  session environment.
+- Started the release binary (built from the committed V2 tree) with
+  `EDUNEXA_ENV=staging` and `EDUNEXA_ENV_FILE` pointing at that file, mapping
+  `SUPABASE_URL` to `EDUNEXA_SUPABASE_URL` in-process. The runtime validator
+  confirmed the staging project reference (`xdamlrvffgywbxwhacsv`) before
+  listening - production configuration would have been refused. Server log:
+  `runtime environment: staging`, `listening on http://127.0.0.1:3000`
+  (PID recorded in the session report; left running for owner sign-in).
+- HTTP checks: `GET /` 200, `GET /login` 200,
+  `GET /courses/python-programming-intermediate` 303.
+
+### 10.2 Browser acceptance performed (unauthenticated surface)
+
+In-app browser, zero console errors on home and login:
+
+- Home renders completely (`docs/intermediate-acceptance/home-staging.png`):
+  hero, search, quick actions - no hydration errors.
+- `/courses/python-programming-intermediate` correctly redirects
+  (303) to `/login?redirect=/courses/python-programming-intermediate`
+  (screenshot `docs/intermediate-acceptance/login-staging.png`): auth
+  gating works and the redirect target is preserved.
+- Login form renders with email/password/Google options.
+
+Not performed (blocked, not claimed): signed-in navigation of all six
+modules, V2 lesson interactions, coding workspace execution, assessment
+validation, progress persistence / refresh-resume, and final-project
+gating in the browser. Reason: no disposable student credentials exist in
+this environment (the dedicated QA student has no locally stored password,
+and no secret-bearing file was read for credentials). The staging server
+was left running with the browser tab on `/login` so the owner can sign
+in personally, after which the authenticated pass can continue in the
+same session. Staging catalogue rows also do not exist yet (Revision 9
+registration not executed), so Intermediate lesson pages cannot render
+student data until an administrator registers them.
+
+Mobile-width iframe probe was inconclusive (blank frame in the harness)
+and is not counted as a pass; no layout/CSS code changed in this
+increment - the V2 home gate is a slug condition only.
+
+### 10.3 Revision 9 preflight - NOT executed (no SQL channel)
+
+No staging SQL access exists in this environment: no Supabase CLI or
+`psql`, and the located env file carries only the project URL and
+publishable key (no database credentials), while RLS blocks anonymous
+catalogue reads. The read-only preflight in Revision 9 section 17.2 was
+therefore desk-reviewed only (it generalizes the Revision 8 checks
+already reviewed five times). No INSERT/UPDATE/DELETE was attempted,
+nothing was published or approved, and production was not touched.
+
+### 10.4 Defects and gates
+
+- Defects found in the reachable surface: none. No code changed during
+  this acceptance pass, so the gates already run on this exact tree stand:
+  Rust lib 197 + bin 43 passed, Node 56/56, hydrate/WASM exit 0, release
+  build exit 0 (section 9.2).
+- Intermediate status: **code-side ready for administrator staging
+  registration** (Revision 9). Remaining before student access, in order:
+  (1) owner executes Revision 9 on staging (or directs otherwise);
+  (2) owner signs in on the running staging server tab and the
+  authenticated browser pass completes (modules, lessons, workspace,
+  assessments, progress, final project, mobile widths);
+  (3) price approval + publication via the admin workflow;
+  (4) content-owner decision on the pinned `assess-shapes-loop` blocker.
+- Python Advanced has not been started: per the agreed sequencing it
+  follows a passing browser gate, which is outstanding for the reasons
+  above - not for any code defect found.
