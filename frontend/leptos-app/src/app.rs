@@ -10964,6 +10964,7 @@ pub use crate::python_curriculum::{
     PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS, PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER,
     PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS, PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER,
     PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS, PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS, PYTHON_INTERMEDIATE_MODULE_FOUR_SORT_ORDER,
     PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS, PYTHON_MODULE_THREE_LESSONS,
     MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
     BEGINNER_FINAL_PROJECT_BRIEF as GUIDED_BEGINNER_FINAL_PROJECT_BRIEF,
@@ -11024,6 +11025,7 @@ pub fn guided_lessons_for_course(course_slug: &str) -> Vec<&'static GuidedLesson
             .iter()
             .chain(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
             .chain(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
+            .chain(PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
             .collect(),
         _ => Vec::new(),
     }
@@ -15037,6 +15039,8 @@ mod guided_tests {
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.len(), 6);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER, 3);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.len(), 6);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FOUR_SORT_ORDER, 4);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.len(), 5);
         let mut steps = 0usize;
         for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().enumerate() {
             assert_eq!(lesson.module_sort_order, 2);
@@ -15058,7 +15062,7 @@ mod guided_tests {
         }
         assert_eq!(module_one_steps, 70);
         assert_eq!(guided_lessons_for_course(PYTHON_GUIDED_COURSE_SLUG).len(), 20);
-        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 19);
+        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 24);
         assert!(guided_lessons_for_course("python-programming-advanced").is_empty());
 
         assert!(is_guided_course_slug(Some(PYTHON_GUIDED_COURSE_SLUG)));
@@ -15074,6 +15078,9 @@ mod guided_tests {
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 1));
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 6));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 7));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 5));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 6));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), -2, 1));
 
         assert_eq!(
@@ -15511,6 +15518,118 @@ mod guided_tests {
         assert!(
             failures.is_empty(),
             "Intermediate Module 3 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
+    fn intermediate_module_four_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M4 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M4 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M4 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                4,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M4 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    4,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M4 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M4 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 17, "all 17 Intermediate Module 4 exercises must be exercised");
+        assert_eq!(debug_checked, 5, "all 5 Intermediate Module 4 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 4 failures:\n{}",
             failures.join("\n")
         );
     }
