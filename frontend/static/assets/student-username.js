@@ -1,5 +1,45 @@
 // Progressive enhancement: the database still resolves simultaneous claims.
 (() => {
+  let unlockTimer;
+  function syncUsernameLock() {
+    clearTimeout(unlockTimer);
+    const form = document.querySelector(".username-form[data-unlock]");
+    const until = Number(form?.dataset.unlock);
+    if (!Number.isFinite(until) || until <= 0) return;
+    const remaining = until - Date.now();
+    const locked = remaining > 0;
+    form.elements.username.disabled = locked;
+    form.querySelector("button").disabled = locked;
+    form.querySelector("#username-guide").hidden = locked;
+    const status = form.querySelector("#username-lock");
+    status.hidden = !locked;
+    if (locked) {
+      const when = new Date(until).toLocaleString(undefined, {
+        dateStyle: "long", timeStyle: "medium"
+      });
+      status.textContent = "You can change your username again on " + when + ".";
+      unlockTimer = setTimeout(syncUsernameLock, Math.min(remaining, 2147483647));
+    }
+  }
+  window.addEventListener("pageshow", syncUsernameLock);
+  document.addEventListener("visibilitychange", syncUsernameLock);
+  window.addEventListener("edunexa:hydrated", syncUsernameLock);
+  // Settings can mount after client-side navigation, without a new page load.
+  if (Number(document.getElementById("student-identity")?.dataset.unlock) > 0) {
+    const observer = new MutationObserver(records => {
+      for (const { addedNodes } of records) {
+        for (const node of addedNodes) {
+          if (node.nodeType === 1 && (node.matches(".username-form") || node.querySelector(".username-form"))) {
+            syncUsernameLock();
+            return;
+          }
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  syncUsernameLock();
+
   let pending, timer;
   document.addEventListener("input", ({ target: input }) => {
     if (input.id !== "student-username") return;

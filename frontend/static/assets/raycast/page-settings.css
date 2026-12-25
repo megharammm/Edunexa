@@ -287,3 +287,8 @@
   .username-controls { flex-direction: column; }
   .username-field input { font-size: 16px; }
 }
+
+.username-form [hidden] { display: none; }
+.username-form :disabled { cursor: not-allowed; }
+.username-form button:disabled { opacity: .55; }
+.username-field input:disabled { color: var(--color-mist); opacity: 1; }
