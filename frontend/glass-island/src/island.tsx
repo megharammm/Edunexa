@@ -264,14 +264,37 @@ function GlobalSearchField() {
 }
 
 
-/* Danger-zone delete: slide-to-confirm in place of the plain button.
- * Confirming submits the existing form unchanged (the server currently
- * refuses deletion - settings_delete_handler redirects with a notice).
- * Leptos pages only: the static :3100 reference keeps its button. */
+// The slide opens confirmation. Only an explicit submit can delete.
 function mountDeleteSlide() {
   const form = document.querySelector<HTMLFormElement>('form[action="/settings/delete"]')
   const button = form?.querySelector<HTMLElement>('button[data-delete-account]')
-  if (!form || !button) return
+  const dialog = form?.querySelector<HTMLDialogElement>('#deleteAccount')
+  const field = dialog?.querySelector<HTMLInputElement>('#deleteConfirmation')
+  const submit = dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')
+  const cancel = dialog?.querySelector<HTMLButtonElement>('#cancelDelete')
+  const status = dialog?.querySelector<HTMLElement>('#deleteMismatch')
+  const email = dialog?.querySelector('#deleteEmail')?.textContent
+  if (!form || !button || !dialog || !field || !submit || !cancel || !status || !email) return
+  const validate = () => {
+    const matches = field.value === email
+    submit.disabled = !matches
+    status.textContent = field.value && !matches ? 'Email doesn’t match. Type it exactly as shown.' : ''
+    return matches
+  }
+  field.addEventListener('input', validate)
+  cancel.addEventListener('click', () => dialog.close())
+  dialog.addEventListener('close', () => {
+    field.value = ''
+    validate()
+  })
+  form.addEventListener('submit', event => {
+    if (!dialog.open || submit.disabled || !validate()) {
+      event.preventDefault()
+      return
+    }
+    submit.disabled = true
+    submit.textContent = 'Deleting…'
+  })
   if (!document.querySelector('link[rel="modulepreload"][href*="edunexa"]')) return
   const holder = document.createElement('span')
   // The kit root is w-full: give the holder (a flex item, via the
@@ -282,14 +305,20 @@ function mountDeleteSlide() {
   button.replaceWith(holder)
   mountInto(holder, (
     <GlassSlideToConfirm
-      pendingLabel="Deleting account\u2026"
-      successLabel="Deleted"
-      errorLabel="Could not delete account"
+      pendingLabel="Opening confirmation…"
+      successLabel="Confirm your email"
+      resetAfter={350}
+      errorLabel="Could not open confirmation"
       fillClassName="bg-red-600 text-white"
       className="w-full"
       threshold={1}
       hint
-      onConfirm={() => { form.requestSubmit() }}
+      onConfirm={() => {
+        field.value = ''
+        validate()
+        dialog.showModal()
+        field.focus()
+      }}
     >
       Slide to delete account
     </GlassSlideToConfirm>

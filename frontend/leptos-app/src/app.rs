@@ -36,7 +36,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <script src="/assets/python-practice-ajax.js" defer=true></script>
                 <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
                 <script src="/assets/search-pending.js"></script>
-                <script src="/assets/glass-island.js?v=2" defer=true></script>
+                <script src="/assets/glass-island.js?v=3" defer=true></script>
             </head>
             <body class="dash home">
                 <App />
@@ -1015,7 +1015,7 @@ fn Sidebar(active: &'static str) -> impl IntoView {
                     </svg>
                     " Profile"
                 </a>
-                <a class=settings_class href="/settings" aria-current=settings_current>
+                <a class=settings_class href="/settings" rel="external" aria-current=settings_current>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="12" cy="12" r="3" />
                         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
@@ -1215,7 +1215,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                     </summary>
                     <div class="user-pop" id="userMenu" data-glass="panel">
                         <a class="user-pop-link" href="/profile">"Profile"</a>
-                        <a class="user-pop-link" href="/settings">"Settings"</a>
+                        <a class="user-pop-link" href="/settings" rel="external">"Settings"</a>
                         <Suspense fallback=|| view! { <span></span> }>
                             {move || {
                                 if is_admin.get().unwrap_or(false) {
@@ -23002,11 +23002,12 @@ fn SettingsPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
     let notice = query.with(|p| p.get("notice").unwrap_or_default());
     let announcements = StudentIdentity::current().announcements;
-    let account_email = ssr_session_user().map(|u| u.email.clone()).unwrap_or_default();
+    let (account_id, account_email) = ssr_session_user().map(|u| (u.sub, u.email)).unwrap_or_default();
     let toast_text = match notice.as_str() {
         "prefs_saved" => "Preferences saved.".to_string(),
         "reset_sent" => format!("Reset link sent to {}.", account_email),
-        "delete_disabled" => "Account deletion is disabled in this build.".to_string(),
+        "delete_mismatch" => "Email didn’t match. Check your current email and try again.".to_string(),
+        "delete_failed" => "Couldn’t confirm deletion. Refresh and check your account.".to_string(),
         "reset_failed" => "Could not send the reset link.".to_string(),
         "switched" => "Your account changed. Nothing was saved.".to_string(),
         "username_unavailable" => "Username changes are temporarily locked.".to_string(),
@@ -23130,9 +23131,21 @@ fn SettingsPage() -> impl IntoView {
                                             {"Permanently removes your data."}
                                         </small>
                                     </div>
-                                    <form method="post" action="/settings/delete" style="display:contents"><button class="btn btn-danger btn-sm" type="submit" data-delete-account=true>
+                                    <form method="post" action="/settings/delete" style="display:contents"><button class="btn btn-danger btn-sm" type="button" data-delete-account=true>
                                         {"Delete account"}
-                                    </button></form>
+                                    </button>
+                                    <dialog id="deleteAccount" aria-labelledby="deleteTitle" style="width:min(90vw,28rem);margin:auto;padding:1.5rem;border:1px solid #8886;border-radius:18px;background:Canvas;color:CanvasText;text-align:left">
+                                        <h2 id="deleteTitle">"Permanently delete account?"</h2>
+                                        <p style="margin:1rem 0">"Your account and learning progress will be permanently deleted. This cannot be undone."</p>
+                                        <input type="hidden" name="account" value=account_id />
+                                        <label for="deleteConfirmation">"To confirm, type " <strong id="deleteEmail" style="overflow-wrap:anywhere">{account_email}</strong> " exactly as shown."</label>
+                                        <input style="display:block;width:100%;box-sizing:border-box;margin-top:0.75rem;padding:0.75rem;border:1px solid #888;border-radius:8px;color:inherit;background:transparent" id="deleteConfirmation" name="confirmation" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required=true aria-describedby="deleteMismatch" />
+                                        <p id="deleteMismatch" role="status" style="min-height:1.5em;margin:0.5rem 0 1rem"></p>
+                                        <div style="display:flex;flex-wrap:wrap;gap:0.75rem;justify-content:flex-end">
+                                            <button type="button" class="btn" id="cancelDelete">"Cancel"</button>
+                                            <button type="submit" class="btn btn-danger" disabled=true>"Delete my account"</button>
+                                        </div>
+                                    </dialog></form>
                                 </div>
                             </section>
                         </div>
