@@ -122,6 +122,36 @@ fn json_response(
         .expect("json response")
 }
 
+#[cfg(feature = "ssr")]
+fn append_refresh_cookies(response: &mut axum::response::Response, cookies: Vec<String>) {
+    // A logout, deletion or new sign-in takes precedence over a pre-handler refresh.
+    if response.headers().get_all(axum::http::header::SET_COOKIE).iter().any(|header| {
+        header.to_str().ok().and_then(|s| s.split_once('=')).is_some_and(|(name, _)| {
+            name.starts_with("sb-") && name.contains("-auth-token")
+        })
+    }) {
+        return;
+    }
+    for cookie in cookies {
+        if let Ok(value) = cookie.parse() {
+            response.headers_mut().append(axum::http::header::SET_COOKIE, value);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn refresh_cannot_restore_signed_out_session() {
+    use axum::http::header::SET_COOKIE;
+    let mut response = axum::response::Response::default();
+    let cookie = "sb-x-auth-token.0=fresh; path=/".to_string();
+    append_refresh_cookies(&mut response, vec![cookie.clone()]);
+    assert_eq!(response.headers()[SET_COOKIE], cookie.as_str());
+    response.headers_mut().insert(SET_COOKIE, "sb-x-auth-token.0=; path=/; max-age=0".parse().unwrap());
+    append_refresh_cookies(&mut response, vec![cookie]);
+    assert_eq!(response.headers().get_all(SET_COOKIE).iter().count(), 1);
+}
+
 /// Every cookie name that can hold the Supabase session: the unchunked
 /// base cookie plus each chunk (".0", ".1", ...). Supabase splits large
 /// session cookies, so clearing only the base name leaves the session alive.
@@ -1235,6 +1265,16 @@ mod guided_lesson {
 mod avatar_upload {
     pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 
+    // Uploads replace one file per format; a previous format can still be public.
+    pub fn cleanup_paths(id: &str) -> Option<[String; 4]> {
+        if id.len() != 36 || !id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() }
+        }) {
+            return None;
+        }
+        Some(["png", "jpg", "webp", "gif"].map(|ext| format!("{id}/avatar.{ext}")))
+    }
+
     /// (file extension, content type) for the image formats we accept.
     pub fn image_kind(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
         if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
@@ -1270,6 +1310,15 @@ mod avatar_upload {
 #[cfg(all(test, feature = "ssr"))]
 mod avatar_upload_tests {
     use super::avatar_upload::{image_kind, problem, MAX_BYTES};
+
+    #[test]
+    fn cleanup_targets_only_the_signed_in_users_avatar_files() {
+        let id = "00000000-0000-0000-0000-000000000011";
+        let paths = super::avatar_upload::cleanup_paths(id).unwrap();
+        assert_eq!(paths, ["png", "jpg", "webp", "gif"].map(|ext| format!("{id}/avatar.{ext}")));
+        assert!(super::avatar_upload::cleanup_paths("../other").is_none());
+        assert!(super::avatar_upload::cleanup_paths("").is_none());
+    }
 
     #[test]
     fn detects_supported_image_types_from_their_own_bytes() {
@@ -2926,6 +2975,33 @@ async fn main() {
         }
     }
 
+    async fn remove_account_avatars(token: &str, paths: &[String; 4]) {
+        use std::time::Duration;
+        let client = reqwest::Client::new();
+        let url = format!("{}/storage/v1/object/avatars", supabase_url());
+        for delay in [0, 250, 750] {
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            let response = client.delete(&url)
+                .header("apikey", supabase_key())
+                .bearer_auth(token)
+                .timeout(Duration::from_secs(3))
+                .json(&serde_json::json!({"prefixes": paths}))
+                .send().await;
+            if let Ok(res) = response {
+                let status = res.status();
+                if status.is_success() {
+                    return;
+                }
+                if status.is_client_error() && status.as_u16() != 429 {
+                    break;
+                }
+            }
+        }
+        eprintln!("Account deleted; avatar cleanup needs storage review");
+    }
+
     async fn settings_delete_handler(
         req: axum::http::Request<axum::body::Body>,
     ) -> axum::response::Response {
@@ -2949,10 +3025,16 @@ async fn main() {
         let Some(email) = form.get("confirmation").filter(|s| !s.is_empty()) else {
             return redirect_to("/settings?notice=delete_mismatch");
         };
+        let Some(paths) = avatar_upload::cleanup_paths(&sub) else {
+            return redirect_to("/settings?notice=delete_failed");
+        };
         let body = serde_json::json!({"expected_id": sub, "confirmation": email});
         if let Ok(res) = account_rpc(&token, "delete_my_account", body).await {
             match res.json::<bool>().await {
-                Ok(true) => return signed_out_response(cookies),
+                Ok(true) => {
+                    remove_account_avatars(&token, &paths).await;
+                    return signed_out_response(cookies);
+                }
                 Ok(false) => return redirect_to("/settings?notice=delete_mismatch"),
                 Err(_) => {}
             }
@@ -3612,11 +3694,7 @@ async fn main() {
         };
         let mut response = legacy_inner(req, next).await;
         if let Some(cookies) = refresh_cookies {
-            for cookie in cookies {
-                if let Ok(value) = cookie.parse() {
-                    response.headers_mut().append(axum::http::header::SET_COOKIE, value);
-                }
-            }
+            append_refresh_cookies(&mut response, cookies);
         }
         // Fixed-name wasm/js/css must revalidate so new builds are never masked by heuristic cache.
         if path.starts_with("/pkg/") || path.starts_with("/assets/") || path == "/edunexa-learning-ui.css" || path == "/learn-v2.css" {
