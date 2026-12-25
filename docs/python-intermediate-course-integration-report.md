@@ -340,9 +340,8 @@ file positions are char indices (identical for ASCII lesson data).
 - Node suites: 56/56 pass.
 - Rust: lib 196 passed, bin 43 passed, 0 failed (`cargo test --features ssr`).
 - SSR check and hydrate/WASM check: exit 0 (run per increment).
-- Release build (`cargo leptos build --release`): exit 0 for the
-  Module 1 increment; re-run required after the final-project commit
-  before any deployment decision.
+- Release build (`cargo leptos build --release`): exit 0 on the
+  completed tree (2026-12-25), wasm-release + ssr release binaries built.
 - Generator deterministic; Basics generated lines unchanged except the
   Intermediate lookup additions.
 
