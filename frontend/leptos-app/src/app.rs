@@ -4878,6 +4878,196 @@ enum PyVal {
     Dict(Vec<(PyVal, PyVal)>),
     Builtin(String),
     Func(String),
+    /// A class object. Methods live on the class and are never exposed as
+    /// attribute values, so student code cannot extract or replace them.
+    Class(ClassRef),
+    /// An instance of a student-defined class. Its attributes live on the
+    /// instance; its methods are looked up on the class when called.
+    Instance(InstanceRef),
+    /// The restricted result of super(): the class to start searching after,
+    /// plus the original instance. It exposes no class internals.
+    Super(SuperRef),
+}
+
+/// The only data super() carries: where to continue lookup and which instance
+/// to keep binding as self. There is no general super object.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct SuperRef {
+    class: ClassRef,
+    instance: InstanceRef,
+}
+
+#[cfg(feature = "ssr")]
+impl PartialEq for SuperRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.class == other.class && self.instance == other.instance
+    }
+}
+
+/// Walks the single-inheritance chain and returns the class that defines the
+/// method together with a copy of it. The chain is depth-limited when a class
+/// is created, so this walk always terminates; the counter is a defensive
+/// guard against a cycle ever being introduced.
+#[cfg(feature = "ssr")]
+fn find_method(class: &ClassRef, name: &str) -> Option<(ClassRef, MethodEntry)> {
+    let mut current = Some(class.clone());
+    let mut depth = 0usize;
+    while let Some(klass) = current {
+        if depth > MAX_INHERITANCE_DEPTH {
+            return None;
+        }
+        if let Some(entry) = klass.0.methods.get(name) {
+            let entry = entry.clone();
+            return Some((klass, entry));
+        }
+        current = klass.0.base.clone();
+        depth += 1;
+    }
+    None
+}
+
+/// Walks the chain for a class-level data attribute and returns its owner.
+#[cfg(feature = "ssr")]
+fn find_class_attribute_owner(class: &ClassRef, name: &str) -> Option<ClassRef> {
+    let mut current = Some(class.clone());
+    let mut depth = 0usize;
+    while let Some(klass) = current {
+        if depth > MAX_INHERITANCE_DEPTH {
+            return None;
+        }
+        let found = match klass.0.attributes.lock() {
+            Ok(attributes) => attributes.contains_key(name),
+            Err(_) => false,
+        };
+        if found {
+            return Some(klass);
+        }
+        current = klass.0.base.clone();
+        depth += 1;
+    }
+    None
+}
+
+#[cfg(feature = "ssr")]
+fn find_class_attribute(class: &ClassRef, name: &str) -> Option<PyVal> {
+    let owner = find_class_attribute_owner(class, name)?;
+    let value = owner.0.attributes.lock().ok()?.get(name).cloned();
+    value
+}
+
+#[cfg(feature = "ssr")]
+fn class_chain_length(class: &ClassRef) -> usize {
+    let mut length = 1usize;
+    let mut current = class.0.base.clone();
+    while let Some(klass) = current {
+        if length > MAX_INHERITANCE_DEPTH {
+            return length;
+        }
+        length += 1;
+        current = klass.0.base.clone();
+    }
+    length
+}
+
+/// isinstance semantics for the restricted model: the exact class or any
+/// ancestor. Never consults host types.
+#[cfg(feature = "ssr")]
+fn is_instance_of(instance: &InstanceRef, class: &ClassRef) -> Result<bool, String> {
+    let mut current = Some(instance.class()?);
+    let mut depth = 0usize;
+    while let Some(klass) = current {
+        if depth > MAX_INHERITANCE_DEPTH {
+            return Ok(false);
+        }
+        if klass == *class {
+            return Ok(true);
+        }
+        current = klass.0.base.clone();
+        depth += 1;
+    }
+    Ok(false)
+}
+
+/// The restricted descriptor model: a method is either plain, or a property
+/// with an optional setter. There is deliberately no general descriptor
+/// protocol - property and setter are recognised syntactically at class
+/// definition time and stored as fixed data.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+enum MethodAccess {
+    Plain,
+    Property { setter: Option<UserFunction> },
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct MethodEntry {
+    function: UserFunction,
+    access: MethodAccess,
+}
+
+/// A class defined by student code. It is immutable once the class statement
+/// has run: no lock is needed and methods cannot be swapped at runtime.
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+struct ClassData {
+    name: String,
+    methods: std::collections::HashMap<String, MethodEntry>,
+    /// Class-level data attributes. They are shared by every instance and by
+    /// the class itself; only in-place mutations through an instance write
+    /// back here (a direct assignment always shadows on the instance).
+    attributes: std::sync::Mutex<std::collections::HashMap<String, PyVal>>,
+    /// Single parent class, if any. Immutable once the class is created.
+    base: Option<ClassRef>,
+}
+
+/// The only special method names a class may define in this workspace.
+#[cfg(feature = "ssr")]
+const SUPPORTED_DUNDER_METHODS: &[&str] = &["__init__", "__str__", "__repr__", "__eq__", "__len__"];
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct ClassRef(std::sync::Arc<ClassData>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for ClassRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Instance state. Interior mutability keeps Python's reference semantics -
+/// two names can see the same object - while the Mutex keeps PyVal Send.
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+struct InstanceData {
+    class: ClassRef,
+    attributes: std::collections::HashMap<String, PyVal>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct InstanceRef(std::sync::Arc<std::sync::Mutex<InstanceData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for InstanceRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[cfg(feature = "ssr")]
+impl InstanceRef {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, InstanceData>, String> {
+        self.0
+            .lock()
+            .map_err(|_| "RuntimeError: object state is unavailable.".to_string())
+    }
+
+    fn class(&self) -> Result<ClassRef, String> {
+        Ok(self.lock()?.class.clone())
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -4922,7 +5112,8 @@ struct BehaviorCase {
 
 #[cfg(feature = "ssr")]
 const SAFE_BUILTINS: &[&str] = &[
-    "print", "str", "int", "float", "bool", "len", "abs", "round", "range", "list", "tuple",
+    "print", "str", "int", "float", "bool", "isinstance", "len", "abs", "round", "range", "list",
+    "tuple",
     "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed",
 ];
 
@@ -4943,6 +5134,15 @@ const OUTPUT_LIMIT_ERROR: &str =
 const MAX_COLLECTION_ITEMS: usize = 100_000;
 #[cfg(feature = "ssr")]
 const MAX_CALL_DEPTH: usize = 100;
+#[cfg(feature = "ssr")]
+const MAX_CLASS_METHODS: usize = 100;
+/// Constructor and method frames are heavier than plain function frames, so
+/// they get a lower bound. Together with MAX_CALL_DEPTH this keeps the Rust
+/// stack far from overflow while staying generous for any real lesson.
+#[cfg(feature = "ssr")]
+const MAX_OOP_CALL_DEPTH: usize = 15;
+#[cfg(feature = "ssr")]
+const MAX_INHERITANCE_DEPTH: usize = 5;
 
 #[cfg(feature = "ssr")]
 fn py_type_name(value: &PyVal) -> &'static str {
@@ -4957,6 +5157,9 @@ fn py_type_name(value: &PyVal) -> &'static str {
         PyVal::Dict(_) => "dict",
         PyVal::Builtin(_) => "builtin_function_or_method",
         PyVal::Func(_) => "function",
+        PyVal::Class(_) => "type",
+        PyVal::Instance(_) => "object",
+        PyVal::Super(_) => "super",
     }
 }
 
@@ -4972,6 +5175,9 @@ fn py_truthy(value: &PyVal) -> bool {
         PyVal::Tuple(items) => !items.is_empty(),
         PyVal::Dict(pairs) => !pairs.is_empty(),
         PyVal::Builtin(_) | PyVal::Func(_) => true,
+        // Instances are truthy by default; __len__ is not consulted for truthiness.
+        PyVal::Class(_) | PyVal::Instance(_) => true,
+        PyVal::Super(_) => true,
     }
 }
 
@@ -5023,6 +5229,14 @@ fn py_to_str(value: &PyVal) -> String {
         ),
         PyVal::Builtin(name) => format!("<built-in function {name}>"),
         PyVal::Func(name) => format!("<function {name}>"),
+        PyVal::Class(class) => format!("<class '{}'>", class.0.name),
+        // Phase 1 has no __str__ dispatch: show a stable label, never a host address.
+        PyVal::Instance(instance) => match instance.class() {
+            Ok(class) => format!("{} object", class.0.name),
+            Err(_) => "object".to_string(),
+        },
+        // Never show the wrapped class or instance: no internals leak.
+        PyVal::Super(_) => "<super object>".to_string(),
     }
 }
 
@@ -5160,6 +5374,10 @@ struct Interp {
     truncated: bool,
     steps: usize,
     call_depth: usize,
+    oop_depth: usize,
+    /// (defining class, bound instance) for each active method-like call.
+    /// super() reads the top entry and nothing else.
+    method_context: Vec<(ClassRef, InstanceRef)>,
 }
 
 #[cfg(feature = "ssr")]
@@ -5187,6 +5405,8 @@ impl Interp {
             truncated: false,
             steps: 0,
             call_depth: 0,
+            oop_depth: 0,
+            method_context: Vec::new(),
         }
     }
 
@@ -5443,45 +5663,13 @@ impl Interp {
                             .to_string(),
                     );
                 }
-                let mut params: Vec<Param> = Vec::new();
-                for argw in fd.args.posonlyargs.iter().chain(fd.args.args.iter()) {
-                    let has_default = argw.default.is_some();
-                    let default_value = match &argw.default {
-                        Some(expr) => self.eval(expr)?,
-                        None => PyVal::None,
-                    };
-                    params.push(Param {
-                        name: argw.def.arg.to_string(),
-                        has_default,
-                        default_value,
-                    });
-                }
-                let mut kwonly: Vec<Param> = Vec::new();
-                for argw in &fd.args.kwonlyargs {
-                    let has_default = argw.default.is_some();
-                    let default_value = match &argw.default {
-                        Some(expr) => self.eval(expr)?,
-                        None => PyVal::None,
-                    };
-                    kwonly.push(Param {
-                        name: argw.def.arg.to_string(),
-                        has_default,
-                        default_value,
-                    });
-                }
-                let function = UserFunction {
-                    name: fname.clone(),
-                    params,
-                    vararg: fd.args.vararg.as_ref().map(|a| a.arg.to_string()),
-                    kwonly,
-                    kwarg: fd.args.kwarg.as_ref().map(|a| a.arg.to_string()),
-                    body: fd.body.clone(),
-                };
+                let function = self.build_user_function(fd)?;
                 if let Some(frame) = self.funcs.last_mut() {
                     frame.insert(fname, function);
                 }
                 Ok(Flow::Normal)
             }
+            ast::Stmt::ClassDef(cd) => self.exec_class_def(cd),
             ast::Stmt::Return(r) => {
                 let value = match &r.value {
                     Some(expr) => Some(self.eval(expr)?),
@@ -5500,6 +5688,210 @@ impl Interp {
             }
             _ => Err(PERMISSION_NODE_MSG.to_string()),
         }
+    }
+
+    /// Builds a callable from a function definition. Shared by plain functions
+    /// and by class methods so both get identical argument handling.
+    fn build_user_function(&mut self, fd: &ast::StmtFunctionDef) -> Result<UserFunction, String> {
+        let mut params: Vec<Param> = Vec::new();
+        for argw in fd.args.posonlyargs.iter().chain(fd.args.args.iter()) {
+            let has_default = argw.default.is_some();
+            let default_value = match &argw.default {
+                Some(expr) => self.eval(expr)?,
+                None => PyVal::None,
+            };
+            params.push(Param {
+                name: argw.def.arg.to_string(),
+                has_default,
+                default_value,
+            });
+        }
+        let mut kwonly: Vec<Param> = Vec::new();
+        for argw in &fd.args.kwonlyargs {
+            let has_default = argw.default.is_some();
+            let default_value = match &argw.default {
+                Some(expr) => self.eval(expr)?,
+                None => PyVal::None,
+            };
+            kwonly.push(Param {
+                name: argw.def.arg.to_string(),
+                has_default,
+                default_value,
+            });
+        }
+        Ok(UserFunction {
+            name: fd.name.to_string(),
+            params,
+            vararg: fd.args.vararg.as_ref().map(|a| a.arg.to_string()),
+            kwonly,
+            kwarg: fd.args.kwarg.as_ref().map(|a| a.arg.to_string()),
+            body: fd.body.clone(),
+        })
+    }
+
+    /// Executes a class statement. Phase 1 supports a plain class with method
+    /// definitions only: no bases, no decorators, no class-level data.
+    fn exec_class_def(&mut self, cd: &ast::StmtClassDef) -> Result<Flow, String> {
+        if !cd.decorator_list.is_empty() {
+            return Err(
+                "PermissionError: Decorators are not supported in this workspace yet.".to_string(),
+            );
+        }
+        if cd.bases.len() > 1 {
+            return Err(
+                "PermissionError: Multiple inheritance is not supported in this workspace."
+                    .to_string(),
+            );
+        }
+        if !cd.keywords.is_empty() {
+            return Err(
+                "PermissionError: Class keywords such as metaclass are not supported in this workspace."
+                    .to_string(),
+            );
+        }
+        let base = match cd.bases.first() {
+            Some(base_expr) => {
+                let base = self.eval(base_expr)?;
+                let PyVal::Class(base_class) = base else {
+                    return Err(format!(
+                        "TypeError: base class must be a class defined in this workspace, not '{}'",
+                        py_type_name(&base)
+                    ));
+                };
+                if class_chain_length(&base_class) >= MAX_INHERITANCE_DEPTH {
+                    return Err(
+                        "PermissionError: Inheritance chain is too deep or circular in this workspace."
+                            .to_string(),
+                    );
+                }
+                Some(base_class)
+            }
+            None => None,
+        };
+        let class_name = cd.name.to_string();
+        if class_name.starts_with("__") {
+            return Err(
+                "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                    .to_string(),
+            );
+        }
+        let mut methods: std::collections::HashMap<String, MethodEntry> =
+            std::collections::HashMap::new();
+        let mut attributes: std::collections::HashMap<String, PyVal> =
+            std::collections::HashMap::new();
+        for stmt in &cd.body {
+            match stmt {
+                ast::Stmt::FunctionDef(fd) => {
+                    let fname = fd.name.to_string();
+                    if fname.starts_with("__") && !SUPPORTED_DUNDER_METHODS.contains(&fname.as_str()) {
+                        return Err(format!(
+                            "PermissionError: Only {} are supported as special methods in this workspace yet.",
+                            SUPPORTED_DUNDER_METHODS.join(", ")
+                        ));
+                    }
+                    let function = self.build_user_function(fd)?;
+                    let mut access = MethodAccess::Plain;
+                    let mut store_method = true;
+                    for decorator in &fd.decorator_list {
+                        match decorator {
+                            ast::Expr::Name(n) if n.id.as_str() == "property" => {
+                                access = MethodAccess::Property { setter: None };
+                            }
+                            ast::Expr::Attribute(a) if a.attr.as_str() == "setter" => {
+                                let target = match &*a.value {
+                                    ast::Expr::Name(n) => n.id.to_string(),
+                                    _ => String::new(),
+                                };
+                                let Some(entry) = methods.get_mut(&target) else {
+                                    return Err(format!(
+                                        "PermissionError: @{target}.setter must follow the matching @property in this workspace."
+                                    ));
+                                };
+                                let MethodAccess::Property { setter } = &mut entry.access else {
+                                    return Err(format!(
+                                        "PermissionError: @{target}.setter requires @property on '{target}' in this workspace."
+                                    ));
+                                };
+                                if setter.is_some() {
+                                    return Err(format!(
+                                        "PermissionError: The setter for '{target}' is already defined."
+                                    ));
+                                }
+                                setter.replace(function.clone());
+                                store_method = false;
+                            }
+                            _ => {
+                                return Err(
+                                    "PermissionError: Decorators are not supported in this workspace yet."
+                                        .to_string(),
+                                )
+                            }
+                        }
+                    }
+                    if store_method {
+                        if methods.len() >= MAX_CLASS_METHODS {
+                            return Err(
+                                "OverflowError: class has too many methods for this workspace"
+                                    .to_string(),
+                            );
+                        }
+                        methods.insert(fname, MethodEntry { function, access });
+                    }
+                }
+                ast::Stmt::Assign(a) => {
+                    if a.targets.len() != 1 {
+                        return Err(
+                            "PermissionError: Class bodies support only one simple name assignment at a time in this workspace."
+                                .to_string(),
+                        );
+                    }
+                    let ast::Expr::Name(target) = &a.targets[0] else {
+                        return Err(
+                            "PermissionError: Class bodies support only simple name assignments in this workspace."
+                                .to_string(),
+                        );
+                    };
+                    if target.id.as_str().starts_with("__") {
+                        return Err(
+                            "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                                .to_string(),
+                        );
+                    }
+                    if attributes.len() >= MAX_COLLECTION_ITEMS {
+                        return Err(
+                            "OverflowError: class has too many attributes for this workspace"
+                                .to_string(),
+                        );
+                    }
+                    attributes.insert(target.id.to_string(), self.eval(&a.value)?);
+                }
+                ast::Stmt::Pass(_) => {}
+                ast::Stmt::Expr(e) => match &*e.value {
+                    // A docstring is harmless: keep it out of the class data.
+                    ast::Expr::Constant(c) if matches!(c.value, ast::Constant::Str(_)) => {}
+                    _ => {
+                        return Err(
+                            "PermissionError: Class bodies support only method definitions and simple name assignments in this workspace."
+                                .to_string(),
+                        )
+                    }
+                },
+                _ => {
+                    return Err(
+                        "PermissionError: Class bodies support only method definitions and simple name assignments in this workspace."
+                            .to_string(),
+                    )
+                }
+            }
+        }
+        let class = ClassRef(std::sync::Arc::new(ClassData {
+            name: class_name.clone(),
+            methods,
+            attributes: std::sync::Mutex::new(attributes),
+            base,
+        }));
+        self.set_var(&class_name, PyVal::Class(class));
+        Ok(Flow::Normal)
     }
 
     fn delete_target(&mut self, target: &ast::Expr) -> Result<(), String> {
@@ -5560,6 +5952,53 @@ impl Interp {
                 let container = self.eval(&s.value)?;
                 let new_container = self.store_into(container, &s.slice, value)?;
                 self.store_back(&s.value, new_container)
+            }
+            ast::Expr::Attribute(a) => {
+                let name = a.attr.to_string();
+                if name.starts_with("__") {
+                    return Err(
+                        "PermissionError: Access to double-underscore attributes is reserved in this workspace."
+                            .to_string(),
+                    );
+                }
+                match self.eval(&a.value)? {
+                    PyVal::Instance(instance) => {
+                        let class = instance.class()?;
+                        if let Some((owner, entry)) = find_method(&class, &name) {
+                            if let MethodAccess::Property { setter } = &entry.access {
+                                let Some(setter) = setter.clone() else {
+                                    return Err(format!(
+                                        "AttributeError: property '{}' of '{}' object has no setter",
+                                        name, class.0.name
+                                    ));
+                                };
+                                self.call_method_entry(
+                                    owner,
+                                    instance.clone(),
+                                    setter,
+                                    vec![PyVal::Instance(instance), value],
+                                    Vec::new(),
+                                )?;
+                                return Ok(());
+                            }
+                        }
+                        let mut data = instance.lock()?;
+                        if !data.attributes.contains_key(&name)
+                            && data.attributes.len() >= MAX_COLLECTION_ITEMS
+                        {
+                            return Err(
+                                "OverflowError: object has too many attributes for this workspace"
+                                    .to_string(),
+                            );
+                        }
+                        data.attributes.insert(name, value);
+                        Ok(())
+                    }
+                    other => Err(format!(
+                        "PermissionError: Attribute assignment is only supported on objects created from classes in this workspace, not '{}'.",
+                        py_type_name(&other)
+                    )),
+                }
             }
             ast::Expr::Starred(_) => Err(
                 "PermissionError: Starred assignment targets are not supported in this workspace yet."
@@ -5633,6 +6072,46 @@ impl Interp {
                 let new_container = self.store_into(container, &s.slice, new_value)?;
                 self.store_back(&s.value, new_container)
             }
+            ast::Expr::Attribute(a) => {
+                let name = a.attr.to_string();
+                if name.starts_with("__") {
+                    return Err(
+                        "PermissionError: Access to double-underscore attributes is reserved in this workspace."
+                            .to_string(),
+                    );
+                }
+                match self.eval(&a.value)? {
+                    PyVal::Instance(instance) => {
+                        let mut data = instance.lock()?;
+                        if data.attributes.contains_key(&name) {
+                            data.attributes.insert(name, new_value);
+                            return Ok(());
+                        }
+                        drop(data);
+                        let class = instance.class()?;
+                        if let Some(owner) = find_class_attribute_owner(&class, &name) {
+                            // In-place mutation of a shared class attribute:
+                            // every instance sees the update, exactly like
+                            // mutating a list that the class holds in Python.
+                            owner
+                                .0
+                                .attributes
+                                .lock()
+                                .map_err(|_| {
+                                    "RuntimeError: class state is unavailable.".to_string()
+                                })?
+                                .insert(name, new_value);
+                            return Ok(());
+                        }
+                        instance.lock()?.attributes.insert(name, new_value);
+                        Ok(())
+                    }
+                    other => Err(format!(
+                        "PermissionError: Attribute assignment is only supported on objects created from classes in this workspace, not '{}'.",
+                        py_type_name(&other)
+                    )),
+                }
+            }
             _ => Err(PERMISSION_NODE_MSG.to_string()),
         }
     }
@@ -5695,7 +6174,21 @@ impl Interp {
                 let mut left = self.eval(&c.left)?;
                 for (op, comparator) in c.ops.iter().zip(c.comparators.iter()) {
                     let right = self.eval(comparator)?;
-                    if !compare_values(op, &left, &right)? {
+                    let passed = if matches!(op, ast::CmpOp::Eq | ast::CmpOp::NotEq) {
+                        match self.try_instance_eq(&left, &right)? {
+                            Some(equal) => {
+                                if matches!(op, ast::CmpOp::Eq) {
+                                    equal
+                                } else {
+                                    !equal
+                                }
+                            }
+                            None => compare_values(op, &left, &right)?,
+                        }
+                    } else {
+                        compare_values(op, &left, &right)?
+                    };
+                    if !passed {
                         return Ok(PyVal::Bool(false));
                     }
                     left = right;
@@ -5812,10 +6305,64 @@ impl Interp {
                 self.eval_comprehension_dict(&c.generators, 0, &c.key, &c.value, &mut pairs)?;
                 Ok(PyVal::Dict(pairs))
             }
-            ast::Expr::Attribute(_) => Err(
-                "PermissionError: Attribute access is only supported for beginner-safe methods such as list.append(), dict.get() and string.upper()."
-                    .to_string(),
-            ),
+            ast::Expr::Attribute(attr) => {
+                let name = attr.attr.to_string();
+                if name.starts_with("__") {
+                    return Err(
+                        "PermissionError: Access to double-underscore attributes is reserved in this workspace."
+                            .to_string(),
+                    );
+                }
+                match self.eval(&attr.value)? {
+                    PyVal::Instance(instance) => {
+                        let class = instance.class()?;
+                        // Properties are data descriptors in Python, so they win
+                        // over an ordinary attribute of the same name.
+                        if let Some((owner, entry)) = find_method(&class, &name) {
+                            if let MethodAccess::Property { .. } = entry.access {
+                                return self.call_method_entry(
+                                    owner,
+                                    instance.clone(),
+                                    entry.function,
+                                    vec![PyVal::Instance(instance)],
+                                    Vec::new(),
+                                );
+                            }
+                        }
+                        if let Some(value) = instance.lock()?.attributes.get(&name).cloned() {
+                            return Ok(value);
+                        }
+                        // Instance attributes shadow class attributes.
+                        if let Some(value) = find_class_attribute(&class, &name) {
+                            return Ok(value);
+                        }
+                        if find_method(&class, &name).is_some() {
+                            return Err(format!(
+                                "PermissionError: Methods can only be called (obj.{name}(...)) in this workspace."
+                            ));
+                        }
+                        Err(format!(
+                            "AttributeError: '{}' object has no attribute '{}'",
+                            class.0.name, name
+                        ))
+                    }
+                    PyVal::Class(class) => match find_class_attribute(&class, &name) {
+                        Some(value) => Ok(value),
+                        None if find_method(&class, &name).is_some() => Err(
+                            "PermissionError: Methods can only be called through an instance in this workspace."
+                                .to_string(),
+                        ),
+                        None => Err(format!(
+                            "AttributeError: type object '{}' has no attribute '{}'",
+                            class.0.name, name
+                        )),
+                    },
+                    other => Err(format!(
+                        "PermissionError: Attribute access is only supported for beginner-safe methods such as list.append(), dict.get() and string.upper(), and for attributes of objects created from classes in this workspace, not '{}'.",
+                        py_type_name(&other)
+                    )),
+                }
+            }
             _ => Err(PERMISSION_NODE_MSG.to_string()),
         }
     }
@@ -6058,6 +6605,18 @@ impl Interp {
 
     fn eval_call(&mut self, call: &ast::ExprCall) -> Result<PyVal, String> {
         match &*call.func {
+            ast::Expr::Name(func)
+                if func.id.as_str() == "super"
+                    && self.lookup_function("super").is_none()
+                    && self.get_var("super").is_none() =>
+            {
+                if !call.args.is_empty() || !call.keywords.is_empty() {
+                    return Err(
+                        "TypeError: super() takes no arguments in this workspace.".to_string(),
+                    );
+                }
+                Ok(PyVal::Super(self.current_super()?))
+            }
             ast::Expr::Name(func) => {
                 let fn_name = func.id.to_string();
                 let (args, kwargs) = self.collect_call_args(call)?;
@@ -6071,6 +6630,7 @@ impl Interp {
                             Some(function) => self.call_user_function(function, args, kwargs),
                             None => Err(self.name_error(&name)),
                         },
+                        PyVal::Class(class) => self.construct_instance(class, args, kwargs),
                         other => Err(format!(
                             "TypeError: '{}' object is not callable",
                             py_type_name(&other)
@@ -6095,6 +6655,7 @@ impl Interp {
                         Some(function) => self.call_user_function(function, args, kwargs),
                         None => Err(self.name_error(&name)),
                     },
+                    PyVal::Class(class) => self.construct_instance(class, args, kwargs),
                     other => Err(format!(
                         "TypeError: '{}' object is not callable",
                         py_type_name(&other)
@@ -6231,11 +6792,234 @@ impl Interp {
         let method = attr.attr.to_string();
         let receiver_expr: &ast::Expr = &attr.value;
         let receiver = self.eval(receiver_expr)?;
+        if let PyVal::Instance(instance) = &receiver {
+            return self.call_instance_method(instance.clone(), &method, args, kwargs);
+        }
+        if let PyVal::Super(super_ref) = &receiver {
+            return self.call_super_method(super_ref.clone(), &method, args, kwargs);
+        }
         let (new_receiver, result, mutated) = call_method_on(receiver.clone(), &method, args, kwargs)?;
         if mutated {
             self.store_back(receiver_expr, new_receiver)?;
         }
         Ok(result)
+    }
+
+    /// Calls a method on an instance with self bound as the first argument.
+    /// Everything goes through call_user_function, so the recursion depth,
+    /// execution-step and argument errors are the same as for plain functions.
+    fn call_instance_method(
+        &mut self,
+        instance: InstanceRef,
+        method: &str,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        if method.starts_with("__") {
+            return Err(
+                "PermissionError: Access to double-underscore methods is reserved in this workspace."
+                    .to_string(),
+            );
+        }
+        let class = instance.class()?;
+        let Some((owner, entry)) = find_method(&class, method) else {
+            return Err(format!(
+                "AttributeError: '{}' object has no attribute '{}'",
+                class.0.name, method
+            ));
+        };
+        let MethodAccess::Plain = entry.access else {
+            return Err(format!(
+                "TypeError: the value of property '{}' is not callable",
+                method
+            ));
+        };
+        let mut bound_args = Vec::with_capacity(args.len() + 1);
+        bound_args.push(PyVal::Instance(instance.clone()));
+        bound_args.extend(args);
+        self.call_method_entry(owner, instance, entry.function, bound_args, kwargs)
+    }
+
+    /// Calls a method-like function with its defining class and instance on
+    /// the context stack, so super() resolves relative to the definition.
+    fn call_method_entry(
+        &mut self,
+        owner: ClassRef,
+        instance: InstanceRef,
+        function: UserFunction,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        self.method_context.push((owner, instance));
+        let outcome = self.call_dunder(function, args, kwargs);
+        self.method_context.pop();
+        outcome
+    }
+
+    /// super() is restricted: it can only continue a lookup from the base of
+    /// the class that defines the currently running method, for the same
+    /// instance that method was called on.
+    fn current_super(&self) -> Result<SuperRef, String> {
+        let Some((class, instance)) = self.method_context.last() else {
+            return Err(
+                "PermissionError: super() is only available inside a method in this workspace."
+                    .to_string(),
+            );
+        };
+        Ok(SuperRef {
+            class: class.clone(),
+            instance: instance.clone(),
+        })
+    }
+
+    fn call_super_method(
+        &mut self,
+        super_ref: SuperRef,
+        method: &str,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        if method.starts_with("__") && !SUPPORTED_DUNDER_METHODS.contains(&method) {
+            return Err(
+                "PermissionError: Access to double-underscore methods is reserved in this workspace."
+                    .to_string(),
+            );
+        }
+        let Some(base) = super_ref.class.0.base.clone() else {
+            return Err(format!(
+                "AttributeError: 'super' object has no attribute '{}'",
+                method
+            ));
+        };
+        let Some((owner, entry)) = find_method(&base, method) else {
+            return Err(format!(
+                "AttributeError: 'super' object has no attribute '{}'",
+                method
+            ));
+        };
+        let MethodAccess::Plain = entry.access else {
+            return Err(format!(
+                "PermissionError: Property '{}' cannot be called through super() in this workspace.",
+                method
+            ));
+        };
+        let mut bound_args = Vec::with_capacity(args.len() + 1);
+        bound_args.push(PyVal::Instance(super_ref.instance.clone()));
+        bound_args.extend(args);
+        self.call_method_entry(owner, super_ref.instance, entry.function, bound_args, kwargs)
+    }
+
+    /// Runs a user-defined __eq__ when the left value is an instance that
+    /// defines one. None keeps the default identity comparison.
+    fn try_instance_eq(&mut self, left: &PyVal, right: &PyVal) -> Result<Option<bool>, String> {
+        let PyVal::Instance(instance) = left else {
+            return Ok(None);
+        };
+        let class = instance.class()?;
+        let Some((owner, entry)) = find_method(&class, "__eq__") else {
+            return Ok(None);
+        };
+        let MethodAccess::Plain = entry.access else {
+            return Ok(None);
+        };
+        let result = self.call_method_entry(
+            owner,
+            instance.clone(),
+            entry.function,
+            vec![PyVal::Instance(instance.clone()), right.clone()],
+            Vec::new(),
+        )?;
+        Ok(Some(py_truthy(&result)))
+    }
+
+    /// Calls a protocol method (constructor, property accessor or supported
+    /// dunder) through the OOP depth guard, so recursion is always bounded.
+    fn call_dunder(
+        &mut self,
+        function: UserFunction,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        self.enter_oop_call()?;
+        let outcome = self.call_user_function(function, args, kwargs);
+        self.oop_depth -= 1;
+        outcome
+    }
+
+    /// str() for one value. Instances go through __str__ then __repr__;
+    /// everything else keeps the built-in rendering.
+    fn display_value(&mut self, value: &PyVal) -> Result<String, String> {
+        if let PyVal::Instance(instance) = value {
+            let class = instance.class()?;
+            for method in ["__str__", "__repr__"] {
+                if let Some((owner, entry)) = find_method(&class, method) {
+                    if matches!(entry.access, MethodAccess::Plain) {
+                        let result = self.call_method_entry(
+                            owner,
+                            instance.clone(),
+                            entry.function,
+                            vec![PyVal::Instance(instance.clone())],
+                            Vec::new(),
+                        )?;
+                        return match result {
+                            PyVal::Str(text) => Ok(text),
+                            other => Err(format!(
+                                "TypeError: {} returned non-string (type {})",
+                                method,
+                                py_type_name(&other)
+                            )),
+                        };
+                    }
+                }
+            }
+        }
+        Ok(py_to_str(value))
+    }
+
+    fn enter_oop_call(&mut self) -> Result<(), String> {
+        if self.oop_depth >= MAX_OOP_CALL_DEPTH {
+            return Err(
+                "RecursionError: maximum recursion depth exceeded in this workspace. Check that recursive functions have a base case."
+                    .to_string(),
+            );
+        }
+        self.oop_depth += 1;
+        Ok(())
+    }
+
+    /// Creates an instance and runs its __init__ when the class defines one.
+    /// Recursive construction is bounded by the shared MAX_CALL_DEPTH guard.
+    fn construct_instance(
+        &mut self,
+        class: ClassRef,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        let instance = InstanceRef(std::sync::Arc::new(std::sync::Mutex::new(InstanceData {
+            class: class.clone(),
+            attributes: std::collections::HashMap::new(),
+        })));
+        match find_method(&class, "__init__").and_then(|(owner, entry)| match entry.access {
+            MethodAccess::Plain => Some((owner, entry.function)),
+            MethodAccess::Property { .. } => None,
+        }) {
+            Some((owner, init)) => {
+                let mut bound_args = Vec::with_capacity(args.len() + 1);
+                bound_args.push(PyVal::Instance(instance.clone()));
+                bound_args.extend(args);
+                self.call_method_entry(owner, instance.clone(), init, bound_args, kwargs)
+                    .map_err(|error| {
+                        error.replacen("__init__()", &format!("{}()", class.0.name), 1)
+                    })?;
+                Ok(PyVal::Instance(instance))
+            }
+            None => {
+                if !args.is_empty() || !kwargs.is_empty() {
+                    return Err(format!("TypeError: {}() takes no arguments", class.0.name));
+                }
+                Ok(PyVal::Instance(instance))
+            }
+        }
     }
 
     fn call_builtin(
@@ -6277,7 +7061,10 @@ impl Interp {
                         }
                     }
                 }
-                let parts: Vec<String> = args.iter().map(py_to_str).collect();
+                let mut parts: Vec<String> = Vec::with_capacity(args.len());
+                for arg in &args {
+                    parts.push(self.display_value(arg)?);
+                }
                 let line = format!("{}{}", parts.join(&sep), end);
                 self.write_out(&line)?;
                 Ok(PyVal::None)
@@ -6286,7 +7073,10 @@ impl Interp {
                 if args.len() > 1 {
                     return Err(format!("TypeError: str() takes at most 1 argument ({} given)", args.len()));
                 }
-                Ok(PyVal::Str(args.first().map(py_to_str).unwrap_or_default()))
+                match args.first() {
+                    Some(value) => Ok(PyVal::Str(self.display_value(value)?)),
+                    None => Ok(PyVal::Str(String::new())),
+                }
             }
             "int" => {
                 if args.is_empty() {
@@ -6379,8 +7169,86 @@ impl Interp {
                     PyVal::List(items) => Ok(PyVal::Int(items.len() as i64)),
                     PyVal::Tuple(items) => Ok(PyVal::Int(items.len() as i64)),
                     PyVal::Dict(pairs) => Ok(PyVal::Int(pairs.len() as i64)),
+                    PyVal::Instance(instance) => {
+                        let class = instance.class()?;
+                        let Some((owner, entry)) = find_method(&class, "__len__") else {
+                            return Err(format!(
+                                "TypeError: object of type '{}' has no len()",
+                                class.0.name
+                            ));
+                        };
+                        let MethodAccess::Plain = entry.access else {
+                            return Err(format!(
+                                "TypeError: object of type '{}' has no len()",
+                                class.0.name
+                            ));
+                        };
+                        let result = self.call_method_entry(
+                            owner,
+                            instance.clone(),
+                            entry.function,
+                            vec![PyVal::Instance(instance.clone())],
+                            Vec::new(),
+                        )?;
+                        match result {
+                            PyVal::Int(value) if value >= 0 => Ok(PyVal::Int(value)),
+                            PyVal::Int(_) => {
+                                Err("ValueError: __len__() should return >= 0".to_string())
+                            }
+                            other => Err(format!(
+                                "TypeError: '__len__' returned non-integer (type {})",
+                                py_type_name(&other)
+                            )),
+                        }
+                    }
                     other => Err(format!("TypeError: object of type '{}' has no len()", py_type_name(other))),
                 }
+            }
+            "max" => {
+                let values: Vec<PyVal> = if args.len() == 1 {
+                    iterable_to_vec(&args[0])?
+                } else if args.len() >= 2 {
+                    args
+                } else {
+                    return Err("TypeError: max expected at least 1 argument, got 0".to_string());
+                };
+                let mut iter = values.into_iter();
+                let mut best = iter.next().ok_or_else(|| {
+                    "ValueError: max() arg is an empty sequence".to_string()
+                })?;
+                for candidate in iter {
+                    match ordering_values(&candidate, &best) {
+                        Some(std::cmp::Ordering::Greater) => best = candidate,
+                        Some(_) => {}
+                        None => {
+                            return Err(format!(
+                                "TypeError: '>' not supported between instances of '{}' and '{}'",
+                                py_type_name(&candidate),
+                                py_type_name(&best)
+                            ))
+                        }
+                    }
+                }
+                Ok(best)
+            }
+            "isinstance" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "TypeError: isinstance expected 2 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let PyVal::Class(class) = &args[1] else {
+                    return Err(
+                        "TypeError: isinstance() arg 2 must be a class in this workspace"
+                            .to_string(),
+                    );
+                };
+                let matched = match &args[0] {
+                    PyVal::Instance(instance) => is_instance_of(instance, class)?,
+                    _ => false,
+                };
+                Ok(PyVal::Bool(matched))
             }
             "abs" => {
                 if args.len() != 1 {
@@ -6423,6 +7291,9 @@ impl Interp {
                 match &args[0] {
                     PyVal::Int(v) if args.len() == 1 => Ok(PyVal::Int(*v)),
                     PyVal::Bool(b) if args.len() == 1 => Ok(PyVal::Int(if *b { 1 } else { 0 })),
+                    // Python returns an integer unchanged when ndigits is not negative.
+                    PyVal::Int(v) if ndigits >= 0 => Ok(PyVal::Int(*v)),
+                    PyVal::Bool(b) if ndigits >= 0 => Ok(PyVal::Int(if *b { 1 } else { 0 })),
                     value => {
                         let Some(mut num) = py_to_number(value) else {
                             return Err(format!(
@@ -7782,6 +8653,15 @@ fn compare_values(op: &ast::CmpOp, left: &PyVal, right: &PyVal) -> Result<bool, 
         let equal = values_equal(left, right);
         return Ok(if matches!(op, CmpOp::Is) { equal } else { !equal });
     }
+    // Phase 1: instances and classes compare by identity for == and !=.
+    // Ordering comparisons stay unsupported until __eq__/ordering dispatch exists.
+    if matches!(op, CmpOp::Eq | CmpOp::NotEq)
+        && (matches!(left, PyVal::Class(_) | PyVal::Instance(_))
+            || matches!(right, PyVal::Class(_) | PyVal::Instance(_)))
+    {
+        let equal = values_equal(left, right);
+        return Ok(if matches!(op, CmpOp::Eq) { equal } else { !equal });
+    }
     let ordering = ordering_values(left, right).ok_or_else(|| {
         format!(
             "TypeError: '{}' not supported between instances of '{}' and '{}'",
@@ -7825,6 +8705,9 @@ fn values_equal(left: &PyVal, right: &PyVal) -> bool {
         }
         (PyVal::Builtin(a), PyVal::Builtin(b)) => a == b,
         (PyVal::Func(a), PyVal::Func(b)) => a == b,
+        (PyVal::Class(a), PyVal::Class(b)) => a == b,
+        (PyVal::Instance(a), PyVal::Instance(b)) => a == b,
+        (PyVal::Super(a), PyVal::Super(b)) => a == b,
         _ => false,
     }
 }
@@ -7929,6 +8812,27 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             }
             validate_suite(&fd.body, count)
         }
+        ast::Stmt::ClassDef(cd) => {
+            if !cd.decorator_list.is_empty() {
+                return Err(
+                    "PermissionError: Decorators are not supported in this workspace yet."
+                        .to_string(),
+                );
+            }
+            if cd.name.to_string().starts_with("__") {
+                return Err(
+                    "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                        .to_string(),
+                );
+            }
+            for base in &cd.bases {
+                validate_expr(base, count)?;
+            }
+            for keyword in &cd.keywords {
+                validate_expr(&keyword.value, count)?;
+            }
+            validate_class_body(&cd.body, count)
+        }
         ast::Stmt::Return(r) => match &r.value {
             Some(v) => validate_expr(v, count),
             None => Ok(()),
@@ -7942,6 +8846,79 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
         }
         _ => Err(PERMISSION_NODE_MSG.to_string()),
     }
+}
+
+/// Class bodies are validated separately: methods are the only executable
+/// statements, and only __init__ may use a reserved name.
+#[cfg(feature = "ssr")]
+fn validate_class_body(body: &[ast::Stmt], count: &mut usize) -> Result<(), String> {
+    for stmt in body {
+        match stmt {
+            ast::Stmt::FunctionDef(fd) => {
+                for decorator in &fd.decorator_list {
+                    let allowed = match decorator {
+                        ast::Expr::Name(n) => n.id.as_str() == "property",
+                        ast::Expr::Attribute(a) => {
+                            a.attr.as_str() == "setter" && matches!(&*a.value, ast::Expr::Name(_))
+                        }
+                        _ => false,
+                    };
+                    if !allowed {
+                        return Err(
+                            "PermissionError: Decorators are not supported in this workspace yet."
+                                .to_string(),
+                        );
+                    }
+                }
+                let fname = fd.name.to_string();
+                if fname.starts_with("__") && !SUPPORTED_DUNDER_METHODS.contains(&fname.as_str()) {
+                    return Err(format!(
+                        "PermissionError: Only {} are supported as special methods in this workspace yet.",
+                        SUPPORTED_DUNDER_METHODS.join(", ")
+                    ));
+                }
+                for argw in fd
+                    .args
+                    .posonlyargs
+                    .iter()
+                    .chain(fd.args.args.iter())
+                    .chain(fd.args.kwonlyargs.iter())
+                {
+                    if let Some(default) = &argw.default {
+                        validate_expr(default, count)?;
+                    }
+                }
+                validate_suite(&fd.body, count)?;
+            }
+            ast::Stmt::Assign(a) => {
+                if a.targets.len() != 1 || !matches!(&a.targets[0], ast::Expr::Name(_)) {
+                    return Err(
+                        "PermissionError: Class bodies support only simple name assignments in this workspace."
+                            .to_string(),
+                    );
+                }
+                validate_expr(&a.targets[0], count)?;
+                validate_expr(&a.value, count)?;
+            }
+            ast::Stmt::Pass(_) => {}
+            ast::Stmt::Expr(e) => match &*e.value {
+                ast::Expr::Constant(c) if matches!(c.value, ast::Constant::Str(_)) => {}
+                _ => {
+                    return Err(
+                        "PermissionError: Class bodies support only method definitions and simple name assignments in this workspace."
+                            .to_string(),
+                    )
+                }
+            },
+            _ => {
+                return Err(
+                    "PermissionError: Class bodies support only method definitions and simple name assignments in this workspace."
+                        .to_string(),
+                )
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "ssr")]
@@ -13019,6 +13996,418 @@ Great work, keep learning!",
         match pinned.as_mut().poll(&mut cx) {
             Poll::Ready(result) => result,
             Poll::Pending => panic!("sandbox future must complete in one poll (no awaits inside)"),
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn oop_phase1_classes_instances_and_methods() {
+        // Positive cases: the Phase 1 behaviour used by Module 2 Lesson 1.
+        let ok_cases: &[(&str, &str)] = &[
+            // Class definition, instance creation, constructor and method call.
+            (
+                "class Rectangle:\n    def __init__(self, width, height):\n        self.width = width\n        self.height = height\n\n    def area(self):\n        return self.width * self.height\n\nprint(Rectangle(3, 4).area())\n",
+                "12\n",
+            ),
+            // self binding: the method reads the instance it was called on.
+            (
+                "class Greeter:\n    def __init__(self, name):\n        self.name = name\n\n    def message(self):\n        return \"Hello \" + self.name\n\nprint(Greeter(\"Ada\").message())\n",
+                "Hello Ada\n",
+            ),
+            // Attribute update in a method; a method calling another method via self.
+            (
+                "class Counter:\n    def __init__(self, start):\n        self.value = start\n\n    def increment(self):\n        self.value += 1\n        return self.value\n\n    def twice(self):\n        self.increment()\n        return self.increment()\n\nc = Counter(10)\nprint(c.twice())\nprint(c.value)\n",
+                "12\n12\n",
+            ),
+            // Independent state: two instances never share attributes.
+            (
+                "class Box:\n    def __init__(self, value):\n        self.value = value\n\none = Box(1)\ntwo = Box(2)\none.value = 10\nprint(one.value, two.value)\n",
+                "10 2\n",
+            ),
+            // Attribute read and write from outside the class.
+            (
+                "class Point:\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n\np = Point(1, 2)\np.x = 5\nprint(p.x + p.y)\n",
+                "7\n",
+            ),
+        ];
+        for (source, expected) in ok_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(run.ok, "OOP case failed to run:\n{source}\n{}", run.error);
+            assert_eq!(run.stdout, *expected, "OOP case output mismatch:\n{source}");
+        }
+
+        // Controlled failures: a clear student-facing error, never a crash.
+        let err_cases: &[(&str, &str)] = &[
+            // Invalid attribute access.
+            (
+                "class A:\n    def __init__(self):\n        self.x = 1\n\na = A()\nprint(a.missing)\n",
+                "AttributeError",
+            ),
+            // Introspection attributes are reserved.
+            (
+                "class A:\n    pass\n\na = A()\nprint(a.__class__)\n",
+                "PermissionError",
+            ),
+            (
+                "class A:\n    def __init__(self):\n        self.x = 1\n\na = A()\na.__dict__ = {}\n",
+                "PermissionError",
+            ),
+            // A reserved special method other than __init__.
+            (
+                "class A:\n    def __getattr__(self, name):\n        return 1\n",
+                "PermissionError",
+            ),
+            // Multiple inheritance stays rejected.
+            (
+                "class A:\n    pass\n\nclass B:\n    pass\n\nclass C(A, B):\n    pass\n",
+                "Multiple inheritance",
+            ),
+            // Decorators outside property/setter are still rejected.
+            (
+                "class A:\n    @staticmethod\n    def f():\n        return 1\n",
+                "PermissionError",
+            ),
+            // Class bodies still reject non-method, non-assignment statements.
+            (
+                "class A:\n    x: int = 1\n",
+                "PermissionError",
+            ),
+            // Recursive construction is bounded by the call depth.
+            (
+                "class Node:\n    def __init__(self):\n        Node()\n\nNode()\n",
+                "RecursionError",
+            ),
+            // Endless method recursion is bounded too.
+            (
+                "class A:\n    def loop(self):\n        return self.loop()\n\nA().loop()\n",
+                "RecursionError",
+            ),
+            // Constructor argument errors are controlled.
+            (
+                "class A:\n    def __init__(self, value):\n        self.value = value\n\nA()\n",
+                "A() missing 1 required positional argument",
+            ),
+            (
+                "class A:\n    pass\n\nA(1)\n",
+                "TypeError",
+            ),
+            // The execution-step limit still applies with objects in a loop.
+            (
+                "class Box:\n    def __init__(self):\n        self.value = 1\n\nwhile True:\n    Box()\n",
+                "RuntimeError: This program ran for too long",
+            ),
+        ];
+        for (source, needle) in err_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(!run.ok, "OOP case must fail:\n{source}");
+            assert!(
+                run.error.contains(needle),
+                "expected {needle:?} in error for:\n{source}\ngot: {}",
+                run.error
+            );
+        }
+
+        // Classes stay distinguishable from dictionaries: no item access.
+        let run = run_sandbox_blocking(
+            "class A:\n    def __init__(self):\n        self.x = 1\n\na = A()\nprint(a[\"x\"])\n",
+        );
+        assert!(!run.ok, "instances must not behave like dictionaries");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn oop_phase2_properties_dunders_and_builtins() {
+        // Positive cases taken from the Module 2 lesson examples.
+        let ok_cases: &[(&str, &str)] = &[
+            // Property getter (L2 guided-circle).
+            (
+                "class Circle:\n    def __init__(self, radius):\n        self.radius = radius\n\n    @property\n    def area(self):\n        return 3.14159 * self.radius * self.radius\n\nprint(Circle(2).area)\n",
+                "12.56636\n",
+            ),
+            // Setter with validation (L2 independent-player-score).
+            (
+                "class Player:\n    def __init__(self):\n        self._score = 0\n\n    @property\n    def score(self):\n        return self._score\n\n    @score.setter\n    def score(self, value):\n        self._score = max(0, value)\n\nplayer = Player()\nplayer.score = 10\nplayer.score = -5\nprint(player.score)\n",
+                "0\n",
+            ),
+            // Setter clamping (L6 assess-temperature).
+            (
+                "class Temperature:\n    def __init__(self, celsius):\n        self._celsius = celsius\n\n    @property\n    def celsius(self):\n        return self._celsius\n\n    @celsius.setter\n    def celsius(self, value):\n        self._celsius = max(-273.15, value)\n\nt = Temperature(20)\nt.celsius = -300\nprint(t.celsius)\nt.celsius = 25\nprint(t.celsius)\n",
+                "-273.15\n25\n",
+            ),
+            // A property recomputes after the underlying attribute changes.
+            (
+                "class Box:\n    def __init__(self, side):\n        self.side = side\n\n    @property\n    def area(self):\n        return self.side * self.side\n\nbox = Box(3)\nprint(box.area)\nbox.side = 5\nprint(box.area)\n",
+                "9\n25\n",
+            ),
+            // __str__ with print and str() (L3 guided-money).
+            (
+                "class Money:\n    def __init__(self, amount):\n        self.amount = amount\n\n    def __str__(self):\n        return f\"Rs {self.amount}\"\n\nwallet = Money(75)\nprint(wallet)\nprint(str(wallet))\n",
+                "Rs 75\nRs 75\n",
+            ),
+            // __repr__ fallback when __str__ is absent (L5 independent-point).
+            (
+                "class Point:\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n\n    def __repr__(self):\n        return f\"Point(x={self.x}, y={self.y})\"\n\nprint(Point(1, 2))\n",
+                "Point(x=1, y=2)\n",
+            ),
+            // __eq__ with an isinstance guard (L3/L6).
+            (
+                "class Money:\n    def __init__(self, amount):\n        self.amount = amount\n\n    def __eq__(self, other):\n        return isinstance(other, Money) and self.amount == other.amount\n\nprint(Money(75) == Money(75))\nprint(Money(75) == Money(10))\nprint(Money(75) == 3)\n",
+                "True\nFalse\nFalse\n",
+            ),
+            // __len__ (L3 independent-playlist).
+            (
+                "class Playlist:\n    def __init__(self, songs):\n        self.songs = songs\n\n    def __len__(self):\n        return len(self.songs)\n\nprint(len(Playlist([\"a\", \"b\"])))\n",
+                "2\n",
+            ),
+            // max(): several forms.
+            (
+                "print(max(3, 7, 2))\nprint(max([4, 9, 1]))\nprint(max(0, -5))\n",
+                "7\n9\n0\n",
+            ),
+            // isinstance(): matching, unrelated and non-instance values.
+            (
+                "class A:\n    pass\n\nclass B:\n    pass\n\nvalue = A()\nprint(isinstance(value, A))\nprint(isinstance(value, B))\nprint(isinstance(5, A))\n",
+                "True\nFalse\nFalse\n",
+            ),
+            // Property and attribute interaction: assignment always goes through the setter.
+            (
+                "class Guarded:\n    def __init__(self):\n        self._value = 1\n\n    @property\n    def value(self):\n        return self._value\n\n    @value.setter\n    def value(self, new):\n        self._value = new * 10\n\ng = Guarded()\ng.value = 5\nprint(g.value)\n",
+                "50\n",
+            ),
+        ];
+        for (source, expected) in ok_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(run.ok, "Phase 2 case failed to run:\n{source}\n{}", run.error);
+            assert_eq!(run.stdout, *expected, "Phase 2 case output mismatch:\n{source}");
+        }
+
+        // Controlled failures.
+        let err_cases: &[(&str, &str)] = &[
+            // Getter errors propagate with their own message.
+            (
+                "class A:\n    @property\n    def value(self):\n        return self.missing()\n\nprint(A().value)\n",
+                "AttributeError",
+            ),
+            // Recursive getter and setter are bounded.
+            (
+                "class A:\n    def __init__(self):\n        self._x = 1\n\n    @property\n    def x(self):\n        return self.x\n\nprint(A().x)\n",
+                "RecursionError",
+            ),
+            (
+                "class A:\n    def __init__(self):\n        self._x = 1\n\n    @property\n    def x(self):\n        return self._x\n\n    @x.setter\n    def x(self, value):\n        self.x = value\n\na = A()\na.x = 5\n",
+                "RecursionError",
+            ),
+            // A getter-only property cannot be assigned.
+            (
+                "class A:\n    @property\n    def x(self):\n        return 1\n\na = A()\na.x = 5\n",
+                "has no setter",
+            ),
+            // Invalid dunder return types.
+            (
+                "class A:\n    def __str__(self):\n        return 5\n\nprint(A())\n",
+                "returned non-string",
+            ),
+            (
+                "class A:\n    def __len__(self):\n        return \"many\"\n\nprint(len(A()))\n",
+                "non-integer",
+            ),
+            (
+                "class A:\n    def __len__(self):\n        return -1\n\nprint(len(A()))\n",
+                "should return >= 0",
+            ),
+            // Unsupported dunder access and definitions.
+            (
+                "class A:\n    def __init__(self):\n        self.x = 1\n\na = A()\nprint(a.__str__)\n",
+                "PermissionError",
+            ),
+            (
+                "class A:\n    def __hash__(self):\n        return 1\n",
+                "PermissionError",
+            ),
+            (
+                "class A:\n    @staticmethod\n    def f():\n        return 1\n",
+                "PermissionError",
+            ),
+            (
+                "class A:\n    def x(self):\n        return 1\n\n    @missing.setter\n    def x(self, value):\n        pass\n",
+                "must follow the matching @property",
+            ),
+            // Calling a property is not a method call.
+            (
+                "class A:\n    @property\n    def x(self):\n        return 1\n\nprint(A().x())\n",
+                "not callable",
+            ),
+            // Invalid max() inputs.
+            (
+                "print(max())\n",
+                "max expected at least 1 argument",
+            ),
+            (
+                "print(max([]))\n",
+                "max() arg is an empty sequence",
+            ),
+            (
+                "print(max(1, \"a\"))\n",
+                "not supported between",
+            ),
+            // Invalid isinstance() arguments.
+            (
+                "print(isinstance(5))\n",
+                "isinstance expected 2 arguments",
+            ),
+            (
+                "print(isinstance(5, 3))\n",
+                "arg 2 must be a class",
+            ),
+        ];
+        for (source, needle) in err_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(!run.ok, "Phase 2 case must fail:\n{source}");
+            assert!(
+                run.error.contains(needle),
+                "expected {needle:?} in error for:\n{source}\ngot: {}",
+                run.error
+            );
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn oop_phase3_inheritance_class_attributes_and_polymorphism() {
+        // Positive cases: actual Module 2 examples (L4, L5, L6).
+        let ok_cases: &[(&str, &str)] = &[
+            // Inherited method with self bound through the parent.
+            (
+                "class Animal:\n    def __init__(self, name):\n        self.name = name\n    def describe(self):\n        return \"I am \" + self.name\n\nclass Dog(Animal):\n    pass\n\nprint(Dog(\"Rex\").describe())\n",
+                "I am Rex\n",
+            ),
+            // Child constructor calling super().__init__.
+            (
+                "class Animal:\n    def __init__(self, name):\n        self.name = name\n\nclass Dog(Animal):\n    def __init__(self, name, breed):\n        super().__init__(name)\n        self.breed = breed\n\nd = Dog(\"Rex\", \"Lab\")\nprint(d.name, d.breed)\n",
+                "Rex Lab\n",
+            ),
+            // Inherited constructor when the child defines none.
+            (
+                "class Animal:\n    def __init__(self, name):\n        self.name = name\n\nclass Dog(Animal):\n    pass\n\nprint(Dog(\"Rex\").name)\n",
+                "Rex\n",
+            ),
+            // Overriding.
+            (
+                "class Animal:\n    def speak(self):\n        return \"...\"\n\nclass Dog(Animal):\n    def speak(self):\n        return \"Woof\"\n\nprint(Animal().speak())\nprint(Dog().speak())\n",
+                "...\nWoof\n",
+            ),
+            // super().method_name(...).
+            (
+                "class Animal:\n    def speak(self):\n        return \"...\"\n\nclass Dog(Animal):\n    def speak(self):\n        return \"Woof \" + super().speak()\n\nprint(Dog().speak())\n",
+                "Woof ...\n",
+            ),
+            // The child instance stays self inside inherited methods.
+            (
+                "class Base:\n    def set_value(self, value):\n        self.value = value\n    def get_value(self):\n        return self.value\n\nclass Child(Base):\n    pass\n\nc = Child()\nc.set_value(7)\nprint(c.get_value())\n",
+                "7\n",
+            ),
+            // Polymorphism: one loop, different implementations.
+            (
+                "class Shape:\n    def area(self):\n        return 0\n\nclass Square(Shape):\n    def __init__(self, side):\n        self.side = side\n    def area(self):\n        return self.side * self.side\n\nclass Circle(Shape):\n    def __init__(self, radius):\n        self.radius = radius\n    def area(self):\n        return round(3.14159 * self.radius * self.radius, 2)\n\nfor shape in [Square(3), Circle(2)]:\n    print(shape.area())\n",
+                "9\n12.57\n",
+            ),
+            // isinstance across the chain.
+            (
+                "class Animal:\n    pass\n\nclass Dog(Animal):\n    pass\n\nclass Rock:\n    pass\n\nd = Dog()\nprint(isinstance(d, Animal))\nprint(isinstance(d, Dog))\nprint(isinstance(d, Rock))\nprint(isinstance(5, Animal))\n",
+                "True\nTrue\nFalse\nFalse\n",
+            ),
+            // Class attributes: through instance and class, shadowed by assignment.
+            (
+                "class Student:\n    school = \"SVCE\"\n\nada = Student()\nlinus = Student()\nprint(ada.school)\nprint(Student.school)\nada.school = \"Other\"\nprint(ada.school, linus.school, Student.school)\n",
+                "SVCE\nSVCE\nOther SVCE SVCE\n",
+            ),
+            // Shared class attribute mutation reproduces the L5 bug.
+            (
+                "class Team:\n    members = []\n\n    def __init__(self, name):\n        self.name = name\n\n    def add(self, member):\n        self.members.append(member)\n\na = Team(\"A\")\nb = Team(\"B\")\na.add(\"Ada\")\nprint(b.members)\n",
+                "['Ada']\n",
+            ),
+            // The fixed version keeps the list per instance.
+            (
+                "class Team:\n    def __init__(self, name):\n        self.name = name\n        self.members = []\n\n    def add(self, member):\n        self.members.append(member)\n\na = Team(\"A\")\nb = Team(\"B\")\na.add(\"Ada\")\nprint(b.members)\n",
+                "[]\n",
+            ),
+            // Inherited property and setter.
+            (
+                "class Base:\n    def __init__(self):\n        self._value = 0\n\n    @property\n    def value(self):\n        return self._value\n\n    @value.setter\n    def value(self, new):\n        self._value = new * 2\n\nclass Child(Base):\n    pass\n\nc = Child()\nc.value = 5\nprint(c.value)\n",
+                "10\n",
+            ),
+            // Square reuses Rectangle (L4 guided-square).
+            (
+                "class Shape:\n    def __init__(self, name):\n        self.name = name\n\n    def area(self):\n        return 0\n\nclass Rectangle(Shape):\n    def __init__(self, width, height):\n        super().__init__(\"rectangle\")\n        self.width = width\n        self.height = height\n\n    def area(self):\n        return self.width * self.height\n\nclass Square(Rectangle):\n    def __init__(self, side):\n        super().__init__(side, side)\n        self.name = \"square\"\n\nsquare = Square(3)\nprint(square.area())\nprint(square.name)\n",
+                "9\nsquare\n",
+            ),
+        ];
+        for (source, expected) in ok_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(run.ok, "Phase 3 case failed to run:\n{source}\n{}", run.error);
+            assert_eq!(run.stdout, *expected, "Phase 3 case output mismatch:\n{source}");
+        }
+
+        // Controlled failures.
+        let err_cases: &[(&str, &str)] = &[
+            // Multiple inheritance.
+            (
+                "class A:\n    pass\n\nclass B:\n    pass\n\nclass C(A, B):\n    pass\n",
+                "Multiple inheritance",
+            ),
+            // Metaclasses are keywords on the class statement.
+            (
+                "class A(metaclass=type):\n    pass\n",
+                "metaclass",
+            ),
+            // The base must be a class from this workspace.
+            (
+                "class A(5):\n    pass\n",
+                "base class must be a class",
+            ),
+            // Excessive inheritance depth.
+            (
+                "class A:\n    pass\nclass B(A):\n    pass\nclass C(B):\n    pass\nclass D(C):\n    pass\nclass E(D):\n    pass\nclass F(E):\n    pass\n",
+                "too deep or circular",
+            ),
+            // super() outside a method.
+            (
+                "print(super())\n",
+                "super() is only available",
+            ),
+            // The unrestricted two-argument super is not available.
+            (
+                "class A:\n    def f(self):\n        return super(A, self)\n\nA().f()\n",
+                "takes no arguments",
+            ),
+            // Parent-chain introspection.
+            (
+                "class A:\n    pass\n\nprint(A.__bases__)\n",
+                "PermissionError",
+            ),
+            (
+                "class A:\n    def f(self):\n        return super().__class__\n\nA().f()\n",
+                "PermissionError",
+            ),
+            // Methods are not values.
+            (
+                "class A:\n    def f(self):\n        return 1\n\nprint(A.f)\n",
+                "PermissionError",
+            ),
+            // Class attributes cannot be assigned directly.
+            (
+                "class A:\n    x = 1\n\nA.x = 5\n",
+                "Attribute assignment",
+            ),
+        ];
+        for (source, needle) in err_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(!run.ok, "Phase 3 case must fail:\n{source}");
+            assert!(
+                run.error.contains(needle),
+                "expected {needle:?} in error for:\n{source}\ngot: {}",
+                run.error
+            );
         }
     }
 
