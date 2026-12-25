@@ -375,3 +375,106 @@ file positions are char indices (identical for ASCII lesson data).
   not yet authored.
 - No course is published or price-approved by this work; production
   Supabase was never touched.
+
+---
+
+## 9. V2 completion addendum (2026-12-25) - Intermediate at Basics V2 standard
+
+Supersedes the V2-spec item in section 8.5(1). All 36 Intermediate guided
+lessons now have authored V2 `LessonSpec` scenes and render through the
+same V2 player, course home, navigation and progress machinery as Python
+Basics.
+
+### 9.1 How the specs are produced and wired
+
+- `scripts/generate-intermediate-v2-specs.mjs` deterministically generates
+  `frontend/leptos-app/src/app/learn_v2/intermediate_specs.rs` (203,364
+  bytes; 36 lessons, 287 scenes) from the authored Intermediate lessons.
+  Re-run it after any lesson-content edit. Scene derivation mirrors the
+  Basics specs: read steps become condensed Explain scenes (fenced code
+  blocks stripped, at most 3 paragraphs), code/debug steps embed in
+  lesson order as `CodeSpec::Curriculum`, choice steps become Quiz scenes,
+  and the summary step becomes an Appendix (summary text plus the first
+  common mistakes). Scenes are capped at 8 per lesson (the Basics validity
+  bound): Explain scenes merge first, then trailing code scenes demote to
+  the player's practice tail (`practice_steps` appends non-embedded
+  code/debug steps automatically) - demoted steps keep the same stable
+  step activity IDs, so progress keys are unaffected. Explain visuals are
+  `None` (the model treats visuals as optional; Basics specs likewise mix
+  `None` scenes). Takeaways are the first three lesson summary lines.
+- `learn_v2::lesson_spec_for` now resolves per course slug: Basics specs
+  for `python-programming-basic` (unchanged), Intermediate specs for
+  `python-programming-intermediate`, `None` otherwise. No course can
+  resolve another course's spec at the same module/lesson numbers.
+- The V2 course-home gate in `app.rs` now accepts both Python course
+  slugs; `render_home` was already course-generic (course-aware guided
+  lookups and `lesson_minutes`, project host rows detected via
+  `guided.is_none()`).
+- Final project rendering is unchanged and now reachable through the V2
+  home as a project row (host M6 sort 7, `guided.is_none()`), gated by
+  the marker in its DB lesson content as before.
+
+### 9.2 Verification (actual outputs)
+
+- `cargo test --features ssr -- learn_v2`: 38 passed, including the new
+  `every_intermediate_lesson_has_a_valid_v2_spec` (all 36 lessons:
+  3..=8 scenes, non-empty takeaways, at least one Quiz, spec title equals
+  guided title, every code/debug step reachable embedded-or-practice,
+  activity IDs unique) and the updated isolation test (Intermediate
+  resolves its own specs/titles/IDs, never Basics specs or authored
+  activities; unknown slugs and out-of-range positions return `None`).
+- Full suite `cargo test --features ssr`: lib 197 passed, bin 43 passed,
+  0 failed.
+- Node suites: 56/56 pass. Hydrate/WASM check (`cargo check --features
+  hydrate --target wasm32-unknown-unknown`): exit 0.
+- Release build (`cargo leptos build --release`): exit 0
+  (wasm-release 10m10s, ssr release 16m20s) on the committed tree.
+- Python Basics: content diff empty; Basics V2 tests all pass unchanged.
+
+### 9.3 Browser acceptance - BLOCKED in this environment (not performed)
+
+The in-app browser is attached but has zero tabs and no authenticated
+session, and this worktree contains no staging configuration (no `.env*`
+files; staging mode fails closed without `EDUNEXA_ENV=staging` plus the
+staging Supabase URL and publishable key). Per the staging-only
+instruction, no production-backed server was substituted and no live
+Intermediate page was claimed as verified. Lesson rendering, navigation,
+exercise execution, assessment validation, progress persistence and
+final-project gating are instead verified by the Rust suites above
+(including endpoint tests through the real Axum handlers). Browser QA
+remains outstanding until a staging-configured server and a signed-in
+staging session are available; it must cover desktop/mobile layouts for
+the Intermediate home, all six module stage pages, representative V2
+lessons per module, the final-project workspace, and progress
+persistence across reload.
+
+### 9.4 Staging registration plan - Revision 9 (prepared, not executed)
+
+`docs/python-intermediate-staging-registration-plan.md` gained Revision 9
+(untracked, uncommitted, as instructed; SHA-256 after Revision 9:
+`7D14866D238B5DCC769163AA0669DDA59D132CDF918136689985D24F797B5232`;
+pre-revision hash `CD6B8090D19BDBF74BE4BAFBBAFF05C0FD6DF7D553B144F3079942DE2799E044`
+recorded in the plan). It reconciles the plan with the completed course:
+all 36 lesson UUIDv5 literals and titles, modules 4-6 UUIDs, the
+final-project host row (M6 sort 7, marker
+`# Final Project -- Personal Finance Manager`), generalized read-only
+preflight (inventory, collision, progress and enrollment checks), the
+final registration SQL pattern (Revision 8 per-module guards generalized,
+host-row insert with exact-state assertion, default `ROLLBACK`), updated
+verification assertions, and the generalized guarded rollback.
+No SQL was executed and Supabase (staging or production) was not modified.
+
+### 9.5 Remaining for Intermediate publication
+
+1. Execute Revision 9 registration on staging under separate owner
+   authorization (owner runs the SQL), then complete price approval and
+   publication through the admin workflow only.
+2. Browser acceptance per 9.3 once staging configuration and a signed-in
+   session exist.
+3. Known content blocker unchanged: Module 2 `assess-shapes-loop`
+   authored check (`minPrintCalls: 2` vs one print in a loop) - content
+   owner decision required; pinned in tests.
+4. Next programme phase: Python Advanced curriculum on the same
+   generator + V2 architecture, then the security-reviewed C/Java
+   runners and their six courses. No push, merge, publication or price
+   approval has been performed by this work.
