@@ -32,7 +32,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="preload" r#as="style" href="/assets/raycast/page-profile.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-settings.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-admin.css" />
-                <script src="/assets/student-username.js" defer=true></script>
+                <script src="/assets/student-username.js?v=3" defer=true></script>
                 <script src="/assets/python-practice-ajax.js" defer=true></script>
                 <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
                 <script src="/assets/search-pending.js"></script>
@@ -47,6 +47,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 
 #[derive(Clone, Default)]
 struct StudentIdentity {
+    unlock_at_ms: i64,
     username: String,
     announcements: bool,
 }
@@ -62,14 +63,15 @@ impl StudentIdentity {
 
     fn load() -> Self {
         #[cfg(feature = "ssr")]
-        if let Some((username, announcements)) = use_context::<axum::http::request::Parts>()
-            .and_then(|p| p.extensions.get::<(String, bool)>().cloned())
+        if let Some((username, announcements, unlock_at_ms)) = use_context::<axum::http::request::Parts>()
+            .and_then(|p| p.extensions.get::<(String, bool, i64)>().cloned())
         {
-            return Self { username, announcements };
+            return Self { username, announcements, unlock_at_ms };
         }
         #[cfg(feature = "hydrate")]
         if let Some(el) = document().get_element_by_id("student-identity") {
             return Self {
+                unlock_at_ms: el.get_attribute("data-unlock").and_then(|v| v.parse().ok()).unwrap_or(-1),
                 username: el.get_attribute("data-name").unwrap_or_default(),
                 announcements: el.get_attribute("data-bell").as_deref() == Some("on"),
             };
@@ -89,22 +91,30 @@ fn UsernameForm(setup: bool) -> impl IntoView {
         "invalid" => "Check the length and characters of your username.",
         _ => "",
     };
-    let value = query.with(|q| q.get("candidate").filter(|_| !message.is_empty()))
+    let unlock_at_ms = if setup { 0 } else { StudentIdentity::current().unlock_at_ms };
+    let locked = unlock_at_ms != 0;
+    let lock_message = if unlock_at_ms < 0 {
+        "Username changes are temporarily locked. The next available date is not yet confirmed."
+    } else {
+        "You can change your username 7 days after your last change."
+    };
+    let value = query.with(|q| q.get("candidate").filter(|_| !locked && !message.is_empty()))
         .unwrap_or_else(|| StudentIdentity::current().username);
     view! {
-        <form class="username-form" method="post" action="/username">
+        <form class="username-form" data-unlock=unlock_at_ms method="post" action="/username">
             <input type="hidden" name="account" value=current_student_id().unwrap_or_default() />
             {setup.then(|| view! { <input type="hidden" name="next" value=next /> })}
             <label for="student-username"><b>"Username"</b></label>
-            <small id="username-guide">"Use 3–30 letters, numbers, periods or underscores. Saved in lowercase."</small>
+            <small id="username-guide" hidden=locked>"Use 3–30 letters, numbers, periods or underscores. You can change your username once every 7 days."</small>
+            <small id="username-lock" role="status" hidden=!locked>{lock_message}</small>
             <div class="username-controls">
                 <div class="username-field">
                     <span aria-hidden="true">"@"</span>
                     <input id="student-username" name="username" required=true minlength="3" maxlength="30"
                         pattern="[A-Za-z0-9_.]{3,30}" autocomplete="off" autocapitalize="none" spellcheck="false"
-                        aria-describedby="username-guide username-status" autofocus=setup value=value />
+                        disabled=locked aria-describedby="username-guide username-lock username-status" autofocus=setup value=value />
                 </div>
-                <button class="btn btn-primary btn-sm" type="submit">
+                <button class="btn btn-primary btn-sm" type="submit" disabled=locked>
                     {if setup { "Continue" } else { "Save username" }}
                 </button>
             </div>
@@ -141,7 +151,7 @@ pub fn App() -> impl IntoView {
     let identity = StudentIdentity::load();
     provide_context(identity.clone());
     view! {
-        <span hidden=true id="student-identity" data-name=identity.username data-bell=if identity.announcements { "on" } else { "off" }></span>
+        <span hidden=true id="student-identity" data-unlock=identity.unlock_at_ms data-name=identity.username data-bell=if identity.announcements { "on" } else { "off" }></span>
         <Router>
             <Routes fallback=|| view! { <NotFoundPage /> }>
                 <Route path=StaticSegment("") view=LandingPage />
@@ -21610,6 +21620,8 @@ fn SettingsPage() -> impl IntoView {
         "delete_disabled" => "Account deletion is disabled in this build.".to_string(),
         "reset_failed" => "Could not send the reset link.".to_string(),
         "switched" => "Your account changed. Nothing was saved.".to_string(),
+        "username_unavailable" => "Username changes are temporarily locked.".to_string(),
+        "username_locked" => "Username changes are locked for 7 days.".to_string(),
         "username_saved" => "Username saved.".to_string(),
         "prefs_failed" => "Couldn’t save preferences. Try again.".to_string(),
         _ => String::new(),
