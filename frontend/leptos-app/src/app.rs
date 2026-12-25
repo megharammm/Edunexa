@@ -4906,6 +4906,11 @@ enum PyVal {
     /// sandbox step cap and consumed through a shared cursor, matching
     /// exhaustion semantics (a second list() yields nothing).
     Generator(GeneratorRef),
+    /// An in-memory text file (see the open builtin).
+    File(FileRef),
+    /// A whitelisted builtin module (json); attributes resolve to
+    /// fixed builtin callables, never to host objects.
+    Module(String),
 }
 
 /// The only data super() carries: where to continue lookup and which instance
@@ -4958,6 +4963,31 @@ struct GeneratorRef(std::sync::Arc<std::sync::Mutex<GeneratorData>>);
 
 #[cfg(feature = "ssr")]
 impl PartialEq for GeneratorRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// In-memory text file state. pos is a char index; content is synced
+/// back to the interpreter in-memory filesystem on every write.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct FileData {
+    path: String,
+    content: String,
+    pos: usize,
+    readable: bool,
+    writable: bool,
+    append: bool,
+    closed: bool,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct FileRef(std::sync::Arc<std::sync::Mutex<FileData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for FileRef {
     fn eq(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
@@ -5082,7 +5112,9 @@ struct ClassData {
 
 /// The only special method names a class may define in this workspace.
 #[cfg(feature = "ssr")]
-const SUPPORTED_DUNDER_METHODS: &[&str] = &["__init__", "__str__", "__repr__", "__eq__", "__len__"];
+const SUPPORTED_DUNDER_METHODS: &[&str] = &[
+    "__init__", "__str__", "__repr__", "__eq__", "__len__", "__enter__", "__exit__",
+];
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
@@ -5173,7 +5205,7 @@ const SAFE_BUILTINS: &[&str] = &[
     "print", "str", "int", "float", "bool", "isinstance", "len", "abs", "round", "range", "list",
     "tuple",
     "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed", "map",
-    "filter",
+    "filter", "open",
 ];
 
 #[cfg(feature = "ssr")]
@@ -5223,6 +5255,96 @@ fn builtin_isinstance(value: &PyVal, type_name: &str) -> Result<bool, String> {
 }
 
 #[cfg(feature = "ssr")]
+const EXCEPTION_NAMES: &[&str] = &[
+    "BaseException", "Exception", "ArithmeticError", "AssertionError", "AttributeError",
+    "EOFError", "FileExistsError", "FileNotFoundError", "IOError", "ImportError",
+    "IndexError", "JSONDecodeError", "KeyError", "MemoryError", "NameError",
+    "NotImplementedError", "OSError", "OverflowError", "PermissionError", "RecursionError",
+    "RuntimeError", "StopIteration", "SyntaxError", "TypeError", "ValueError",
+    "ZeroDivisionError",
+];
+
+#[cfg(feature = "ssr")]
+fn exception_parent(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "BaseException" => return None,
+        "Exception" => "BaseException",
+        "ArithmeticError" => "Exception",
+        "AssertionError" => "Exception",
+        "AttributeError" => "Exception",
+        "EOFError" => "Exception",
+        "FileExistsError" => "OSError",
+        "FileNotFoundError" => "OSError",
+        "IOError" => "OSError",
+        "ImportError" => "Exception",
+        "IndexError" => "Exception",
+        "JSONDecodeError" => "ValueError",
+        "KeyError" => "Exception",
+        "MemoryError" => "Exception",
+        "NameError" => "Exception",
+        "NotImplementedError" => "RuntimeError",
+        "OSError" => "Exception",
+        "OverflowError" => "ArithmeticError",
+        "PermissionError" => "OSError",
+        "RecursionError" => "RuntimeError",
+        "RuntimeError" => "Exception",
+        "StopIteration" => "Exception",
+        "SyntaxError" => "Exception",
+        "TypeError" => "Exception",
+        "ValueError" => "Exception",
+        "ZeroDivisionError" => "ArithmeticError",
+        _ => return None,
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn class_chain_contains(class: &ClassRef, target: &ClassRef) -> bool {
+    let mut current = Some(class.clone());
+    let mut depth = 0usize;
+    while let Some(entry) = current {
+        if depth > MAX_INHERITANCE_DEPTH + 8 {
+            return false;
+        }
+        if entry == *target || entry.0.name == target.0.name {
+            return true;
+        }
+        current = entry.0.base.clone();
+        depth += 1;
+    }
+    false
+}
+
+#[cfg(feature = "ssr")]
+fn is_exception_lineage(class: &ClassRef) -> bool {
+    let mut current = Some(class.clone());
+    let mut depth = 0usize;
+    while let Some(entry) = current {
+        if depth > MAX_INHERITANCE_DEPTH + 8 {
+            return false;
+        }
+        if EXCEPTION_NAMES.contains(&entry.0.name.as_str()) {
+            return true;
+        }
+        current = entry.0.base.clone();
+        depth += 1;
+    }
+    false
+}
+
+#[cfg(feature = "ssr")]
+fn exception_message_of(instance: &InstanceRef) -> Option<String> {
+    let class = instance.class().ok()?;
+    if !is_exception_lineage(&class) {
+        return None;
+    }
+    let data = instance.lock().ok()?;
+    match data.attributes.get("_message") {
+        Some(PyVal::Str(message)) => Some(message.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "ssr")]
 fn py_type_name(value: &PyVal) -> &'static str {
     match value {
         PyVal::None => "NoneType",
@@ -5240,6 +5362,8 @@ fn py_type_name(value: &PyVal) -> &'static str {
         PyVal::Super(_) => "super",
         PyVal::Closure(_) => "function",
         PyVal::Generator(_) => "generator",
+        PyVal::File(_) => "file",
+        PyVal::Module(_) => "module",
     }
 }
 
@@ -5254,7 +5378,7 @@ fn py_truthy(value: &PyVal) -> bool {
         PyVal::List(items) => !items.is_empty(),
         PyVal::Tuple(items) => !items.is_empty(),
         PyVal::Dict(pairs) => !pairs.is_empty(),
-        PyVal::Builtin(_) | PyVal::Func(_) | PyVal::Closure(_) | PyVal::Generator(_) => true,
+        PyVal::Builtin(_) | PyVal::Func(_) | PyVal::Closure(_) | PyVal::Generator(_) | PyVal::File(_) | PyVal::Module(_) => true,
         // Instances are truthy by default; __len__ is not consulted for truthiness.
         PyVal::Class(_) | PyVal::Instance(_) => true,
         PyVal::Super(_) => true,
@@ -5311,14 +5435,121 @@ fn py_to_str(value: &PyVal) -> String {
         PyVal::Func(name) => format!("<function {name}>"),
         PyVal::Class(class) => format!("<class '{}'>", class.0.name),
         // Phase 1 has no __str__ dispatch: show a stable label, never a host address.
-        PyVal::Instance(instance) => match instance.class() {
-            Ok(class) => format!("{} object", class.0.name),
-            Err(_) => "object".to_string(),
-        },
+        PyVal::Instance(instance) => {
+            if let Some(message) = exception_message_of(instance) {
+                message
+            } else {
+                match instance.class() {
+                    Ok(class) => format!("{} object", class.0.name),
+                    Err(_) => "object".to_string(),
+                }
+            }
+        }
+        PyVal::File(_) => "<file>".to_string(),
+        PyVal::Module(module) => format!("<module '{module}'>"),
         // Never show the wrapped class or instance: no internals leak.
         PyVal::Super(_) => "<super object>".to_string(),
         PyVal::Closure(closure) => format!("<function {}>", closure.0.function.name),
         PyVal::Generator(_) => "<generator object>".to_string(),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn py_json_dumps(value: &PyVal, indent: Option<usize>, level: usize) -> Result<String, String> {
+    match value {
+        PyVal::None => Ok("null".to_string()),
+        PyVal::Bool(b) => Ok(if *b { "true" } else { "false" }.to_string()),
+        PyVal::Int(n) => Ok(n.to_string()),
+        PyVal::Float(fr) => Ok(serde_json::Number::from_f64(*fr)
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "null".to_string())),
+        PyVal::Str(s) => Ok(serde_json::to_string(s).unwrap_or_default()),
+        PyVal::List(items) | PyVal::Tuple(items) => {
+            if items.is_empty() {
+                return Ok("[]".to_string());
+            }
+            let mut parts: Vec<String> = Vec::with_capacity(items.len());
+            for item in items {
+                parts.push(py_json_dumps(item, indent, level + 1)?);
+            }
+            Ok(match indent {
+                None => format!("[{}]", parts.join(", ")),
+                Some(spaces) => {
+                    let inner_pad = " ".repeat(spaces * (level + 1));
+                    let outer_pad = " ".repeat(spaces * level);
+                    format!(
+                        "[\n{}{}\n{}]",
+                        inner_pad,
+                        parts.join(&format!(",\n{inner_pad}")),
+                        outer_pad
+                    )
+                }
+            })
+        }
+        PyVal::Dict(pairs) => {
+            if pairs.is_empty() {
+                return Ok("{}".to_string());
+            }
+            let mut parts: Vec<String> = Vec::with_capacity(pairs.len());
+            for (key, val) in pairs {
+                let PyVal::Str(key_text) = key else {
+                    return Err(format!(
+                        "TypeError: keys must be str, int, float, bool or None, not '{}'",
+                        py_type_name(key)
+                    ));
+                };
+                let key_json = serde_json::to_string(key_text).unwrap_or_default();
+                let val_json = py_json_dumps(val, indent, level + 1)?;
+                parts.push(format!("{key_json}: {val_json}"));
+            }
+            Ok(match indent {
+                None => format!("{{{}}}", parts.join(", ")),
+                Some(spaces) => {
+                    let inner_pad = " ".repeat(spaces * (level + 1));
+                    let outer_pad = " ".repeat(spaces * level);
+                    format!(
+                        "{{\n{}{}\n{}}}",
+                        inner_pad,
+                        parts.join(&format!(",\n{inner_pad}")),
+                        outer_pad
+                    )
+                }
+            })
+        }
+        other => Err(format!(
+            "TypeError: Object of type {} is not JSON serializable",
+            py_type_name(other)
+        )),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn json_value_to_py(value: &serde_json::Value) -> PyVal {
+    match value {
+        serde_json::Value::Null => PyVal::None,
+        serde_json::Value::Bool(b) => PyVal::Bool(*b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                PyVal::Int(i)
+            } else if let Some(u) = n.as_u64() {
+                if u <= i64::MAX as u64 {
+                    PyVal::Int(u as i64)
+                } else {
+                    PyVal::Float(u as f64)
+                }
+            } else {
+                PyVal::Float(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_json::Value::String(s) => PyVal::Str(s.clone()),
+        serde_json::Value::Array(items) => {
+            PyVal::List(items.iter().map(json_value_to_py).collect())
+        }
+        serde_json::Value::Object(map) => PyVal::Dict(
+            map.iter()
+                .map(|(k, v)| (PyVal::Str(k.clone()), json_value_to_py(v)))
+                .collect(),
+        ),
     }
 }
 
@@ -5407,6 +5638,36 @@ fn iterable_to_vec(value: &PyVal) -> Result<Vec<PyVal>, String> {
         PyVal::Tuple(items) => Ok(items.clone()),
         PyVal::Str(s) => Ok(s.chars().map(|c| PyVal::Str(c.to_string())).collect()),
         PyVal::Dict(pairs) => Ok(pairs.iter().map(|(k, _)| k.clone()).collect()),
+        PyVal::File(file) => {
+            let mut data = file
+                .0
+                .lock()
+                .map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+            if data.closed {
+                return Err("ValueError: I/O operation on closed file.".to_string());
+            }
+            if !data.readable {
+                return Err("UnsupportedOperation: not readable".to_string());
+            }
+            let chars: Vec<char> = data.content.chars().collect();
+            let start = data.pos.min(chars.len());
+            let mut lines = Vec::new();
+            let mut cursor = start;
+            while cursor < chars.len() {
+                let mut end = cursor;
+                while end < chars.len() {
+                    let ch = chars[end];
+                    end += 1;
+                    if ch == '\n' {
+                        break;
+                    }
+                }
+                lines.push(PyVal::Str(chars[cursor..end].iter().collect()));
+                cursor = end;
+            }
+            data.pos = chars.len();
+            Ok(lines)
+        }
         PyVal::Generator(generator) => {
             let mut state = generator.0.lock().map_err(|_| "PermissionError: generator state is unavailable".to_string())?;
             let remaining: Vec<PyVal> = state.items[state.index..].to_vec();
@@ -5625,6 +5886,13 @@ struct Interp {
     active_cells: Vec<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<PyVal>>>>,
     /// Yield collection sink while a generator function body executes.
     yield_sink: Option<Vec<PyVal>>,
+    /// In-memory filesystem for open(): path -> text content.
+    files: std::collections::HashMap<String, String>,
+    /// Lazily built builtin exception classes, cached per run so identity
+    /// comparisons stay stable within one execution.
+    exception_classes: std::collections::HashMap<String, ClassRef>,
+    /// The error currently being handled (for bare raise).
+    current_exception: Option<String>,
 }
 
 #[cfg(feature = "ssr")]
@@ -5656,6 +5924,9 @@ impl Interp {
             method_context: Vec::new(),
             active_cells: Vec::new(),
             yield_sink: None,
+            files: std::collections::HashMap::new(),
+            exception_classes: std::collections::HashMap::new(),
+            current_exception: None,
         }
     }
 
@@ -5932,6 +6203,95 @@ impl Interp {
                         current = self.call_callable(decorator_value, vec![current], Vec::new())?;
                     }
                     self.set_var(&fname, current);
+                }
+                Ok(Flow::Normal)
+            }
+            ast::Stmt::Try(t) => {
+                let mut result: Result<Flow, String> = match self.exec_suite(&t.body) {
+                    Ok(Flow::Normal) => self.exec_suite(&t.orelse),
+                    Ok(flow) => Ok(flow),
+                    Err(error) => self.exec_except_handlers(&t.handlers, &error),
+                };
+                if !t.finalbody.is_empty() {
+                    match self.exec_suite(&t.finalbody) {
+                        Ok(Flow::Normal) => {}
+                        Ok(flow) => result = Ok(flow),
+                        Err(finally_error) => result = Err(finally_error),
+                    }
+                }
+                result
+            }
+            ast::Stmt::Raise(r) => {
+                let raised = match &r.exc {
+                    Some(expr) => Some(self.eval(expr)?),
+                    None => None,
+                };
+                match raised {
+                    None => match &self.current_exception {
+                        Some(error) => Err(error.clone()),
+                        None => Err("RuntimeError: No active exception to reraise".to_string()),
+                    },
+                    Some(PyVal::Instance(instance)) => {
+                        let class = instance.class()?;
+                        if !is_exception_lineage(&class) {
+                            return Err(
+                                "TypeError: exceptions must derive from BaseException".to_string(),
+                            );
+                        }
+                        let message = exception_message_of(&instance).unwrap_or_default();
+                        Err(format!("{}: {}", class.0.name, message))
+                    }
+                    Some(PyVal::Class(class)) => {
+                        if !is_exception_lineage(&class) {
+                            return Err(
+                                "TypeError: exceptions must derive from BaseException".to_string(),
+                            );
+                        }
+                        Err(format!("{}: ", class.0.name))
+                    }
+                    Some(_) => Err(
+                        "TypeError: exceptions must derive from BaseException".to_string(),
+                    ),
+                }
+            }
+            ast::Stmt::With(w) => self.exec_with_items(&w.items, 0, &w.body),
+            ast::Stmt::Import(s) => {
+                for alias in &s.names {
+                    let module = alias.name.to_string();
+                    if module != "json" {
+                        return Err(format!(
+                            "PermissionError: Only the json module is available in this workspace, not '{module}'."
+                        ));
+                    }
+                    let bound_name = alias
+                        .asname
+                        .clone()
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| module.clone());
+                    self.set_var(&bound_name, PyVal::Module("json".to_string()));
+                }
+                Ok(Flow::Normal)
+            }
+            ast::Stmt::ImportFrom(s) => {
+                let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
+                if module != "json" {
+                    return Err(format!(
+                        "PermissionError: Only the json module is available in this workspace, not '{module}'."
+                    ));
+                }
+                for alias in &s.names {
+                    let imported = alias.name.to_string();
+                    if imported != "dumps" && imported != "loads" {
+                        return Err(format!(
+                            "ImportError: cannot import name '{imported}' from 'json'"
+                        ));
+                    }
+                    let bound_name = alias
+                        .asname
+                        .clone()
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| imported.clone());
+                    self.set_var(&bound_name, PyVal::Builtin(format!("json.{imported}")));
                 }
                 Ok(Flow::Normal)
             }
@@ -6439,6 +6799,10 @@ impl Interp {
                 if let Some(function) = self.lookup_function(&id) {
                     return Ok(self.closure_value(function));
                 }
+                if EXCEPTION_NAMES.contains(&id.as_str()) {
+                    let class = self.exception_class_for(&id);
+                    return Ok(PyVal::Class(class));
+                }
                 if SAFE_BUILTINS.contains(&id.as_str()) {
                     return Ok(PyVal::Builtin(id));
                 }
@@ -6718,6 +7082,15 @@ impl Interp {
                             class.0.name, name
                         )),
                     },
+                    PyVal::Module(module) => {
+                        if module == "json" && (name == "dumps" || name == "loads") {
+                            Ok(PyVal::Builtin(format!("json.{name}")))
+                        } else {
+                            Err(format!(
+                                "AttributeError: module '{module}' has no attribute '{name}'"
+                            ))
+                        }
+                    }
                     other => Err(format!(
                         "PermissionError: Attribute access is only supported for beginner-safe methods such as list.append(), dict.get() and string.upper(), and for attributes of objects created from classes in this workspace, not '{}'.",
                         py_type_name(&other)
@@ -7005,6 +7378,21 @@ impl Interp {
                 if SAFE_BUILTINS.contains(&fn_name.as_str()) {
                     return self.call_builtin(&fn_name, args, kwargs);
                 }
+                if EXCEPTION_NAMES.contains(&fn_name.as_str()) {
+                    if !kwargs.is_empty() {
+                        return Err(format!(
+                            "TypeError: {}() got an unexpected keyword argument '{}'",
+                            fn_name, kwargs[0].0
+                        ));
+                    }
+                    let class = self.exception_class_for(&fn_name);
+                    let message = match args.len() {
+                        0 => String::new(),
+                        1 => self.display_value(&args[0])?,
+                        _ => py_to_str(&PyVal::Tuple(args.clone())),
+                    };
+                    return Ok(self.make_exception_instance(class, &message, args));
+                }
                 Err(self.name_error(&fn_name))
             }
             ast::Expr::Attribute(attr) => {
@@ -7249,6 +7637,18 @@ impl Interp {
         if let PyVal::Super(super_ref) = &receiver {
             return self.call_super_method(super_ref.clone(), &method, args, kwargs);
         }
+        if let PyVal::File(file) = &receiver {
+            return self.call_file_method(file, &method, args, kwargs);
+        }
+        if let PyVal::Module(module) = &receiver {
+            if module == "json" && (method == "dumps" || method == "loads") {
+                let builtin_name = format!("json.{method}");
+                return self.call_builtin(&builtin_name, args, kwargs);
+            }
+            return Err(format!(
+                "AttributeError: module '{module}' has no attribute '{method}'"
+            ));
+        }
         let (new_receiver, result, mutated) = call_method_on(receiver.clone(), &method, args, kwargs)?;
         if mutated {
             self.store_back(receiver_expr, new_receiver)?;
@@ -7424,6 +7824,11 @@ impl Interp {
                 }
             }
         }
+        if let PyVal::Instance(instance) = value {
+            if let Some(message) = exception_message_of(instance) {
+                return Ok(message);
+            }
+        }
         Ok(py_to_str(value))
     }
 
@@ -7436,6 +7841,469 @@ impl Interp {
         }
         self.oop_depth += 1;
         Ok(())
+    }
+
+    fn close_file(&mut self, file: &FileRef) {
+        let snapshot = {
+            let Ok(mut data) = file.0.lock() else {
+                return;
+            };
+            if data.closed {
+                return;
+            }
+            data.closed = true;
+            (data.path.clone(), data.content.clone())
+        };
+        self.files.insert(snapshot.0, snapshot.1);
+    }
+
+    fn enter_context(&mut self, manager: PyVal) -> Result<(PyVal, Option<PyVal>), String> {
+        match &manager {
+            PyVal::File(_) => Ok((manager.clone(), Some(manager))),
+            PyVal::Instance(instance) => {
+                let class = instance.class()?;
+                match find_method(&class, "__enter__") {
+                    Some((owner, entry)) if matches!(entry.access, MethodAccess::Plain) => {
+                        let bound = self.call_method_entry(
+                            owner,
+                            instance.clone(),
+                            entry.function,
+                            vec![PyVal::Instance(instance.clone())],
+                            Vec::new(),
+                        )?;
+                        Ok((bound, Some(manager)))
+                    }
+                    _ => Err(format!(
+                        "AttributeError: '{}' object has no attribute '__enter__'",
+                        class.0.name
+                    )),
+                }
+            }
+            other => Err(format!(
+                "AttributeError: '{}' object has no attribute '__enter__'",
+                py_type_name(other)
+            )),
+        }
+    }
+
+    fn exit_context(&mut self, target: Option<PyVal>, error: Option<&str>) -> Result<bool, String> {
+        let Some(target) = target else {
+            return Ok(false);
+        };
+        match &target {
+            PyVal::File(file) => {
+                self.close_file(file);
+                Ok(false)
+            }
+            PyVal::Instance(instance) => {
+                let class = instance.class()?;
+                let Some((owner, entry)) = find_method(&class, "__exit__") else {
+                    return Ok(false);
+                };
+                if !matches!(entry.access, MethodAccess::Plain) {
+                    return Ok(false);
+                }
+                let args = match error {
+                    None => vec![PyVal::None, PyVal::None, PyVal::None],
+                    Some(text) => {
+                        let (kind, rest) = match text.split_once(": ") {
+                            Some((k, r)) => (k.to_string(), r.to_string()),
+                            None => (text.to_string(), String::new()),
+                        };
+                        let exc_class = self.resolve_exception_class(&kind);
+                        vec![PyVal::Class(exc_class), PyVal::Str(rest), PyVal::None]
+                    }
+                };
+                let mut bound = vec![PyVal::Instance(instance.clone())];
+                bound.extend(args);
+                let result =
+                    self.call_method_entry(owner, instance.clone(), entry.function, bound, Vec::new())?;
+                Ok(py_truthy(&result))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn exec_with_items(
+        &mut self,
+        items: &[ast::WithItem],
+        index: usize,
+        body: &[ast::Stmt],
+    ) -> Result<Flow, String> {
+        if index >= items.len() {
+            return self.exec_suite(body);
+        }
+        let item = &items[index];
+        let manager = self.eval(&item.context_expr)?;
+        let (bound, exit_target) = self.enter_context(manager)?;
+        if let Some(target) = &item.optional_vars {
+            self.assign_target(target.as_ref(), bound)?;
+        }
+        let result = self.exec_with_items(items, index + 1, body);
+        match result {
+            Ok(flow) => {
+                self.exit_context(exit_target, None)?;
+                Ok(flow)
+            }
+            Err(error) => {
+                let suppressed = self.exit_context(exit_target, Some(&error))?;
+                if suppressed {
+                    Ok(Flow::Normal)
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    fn call_file_method(
+        &mut self,
+        file: &FileRef,
+        method: &str,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        if !kwargs.is_empty() {
+            return Err(format!(
+                "TypeError: {}() got an unexpected keyword argument '{}'",
+                method, kwargs[0].0
+            ));
+        }
+        if method == "__enter__" {
+            return Ok(PyVal::File(file.clone()));
+        }
+        if method == "__exit__" {
+            self.close_file(file);
+            return Ok(PyVal::Bool(false));
+        }
+        if method == "close" {
+            self.close_file(file);
+            return Ok(PyVal::None);
+        }
+        let mut data = file
+            .0
+            .lock()
+            .map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+        if data.closed {
+            return Err("ValueError: I/O operation on closed file.".to_string());
+        }
+        match method {
+            "read" => {
+                if !data.readable {
+                    return Err("UnsupportedOperation: not readable".to_string());
+                }
+                if args.len() > 1 {
+                    return Err(format!(
+                        "TypeError: read() takes at most 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let chars: Vec<char> = data.content.chars().collect();
+                let start = data.pos.min(chars.len());
+                let size = match args.first() {
+                    None => chars.len() - start,
+                    Some(PyVal::Int(n)) => {
+                        if *n < 0 {
+                            chars.len() - start
+                        } else {
+                            (*n as usize).min(chars.len() - start)
+                        }
+                    }
+                    Some(other) => {
+                        return Err(format!(
+                            "TypeError: read() argument must be int, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                let end = (start + size).min(chars.len());
+                let text: String = chars[start..end].iter().collect();
+                data.pos = end;
+                Ok(PyVal::Str(text))
+            }
+            "readline" => {
+                if !data.readable {
+                    return Err("UnsupportedOperation: not readable".to_string());
+                }
+                if args.len() > 1 {
+                    return Err(format!(
+                        "TypeError: readline() takes at most 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let chars: Vec<char> = data.content.chars().collect();
+                let start = data.pos.min(chars.len());
+                let mut end = start;
+                while end < chars.len() {
+                    let ch = chars[end];
+                    end += 1;
+                    if ch == '\n' {
+                        break;
+                    }
+                }
+                let text: String = chars[start..end].iter().collect();
+                data.pos = end;
+                Ok(PyVal::Str(text))
+            }
+            "readlines" => {
+                if !data.readable {
+                    return Err("UnsupportedOperation: not readable".to_string());
+                }
+                let chars: Vec<char> = data.content.chars().collect();
+                let start = data.pos.min(chars.len());
+                let mut lines = Vec::new();
+                let mut cursor = start;
+                while cursor < chars.len() {
+                    let mut end = cursor;
+                    while end < chars.len() {
+                        let ch = chars[end];
+                        end += 1;
+                        if ch == '\n' {
+                            break;
+                        }
+                    }
+                    lines.push(PyVal::Str(chars[cursor..end].iter().collect()));
+                    cursor = end;
+                }
+                data.pos = chars.len();
+                Ok(PyVal::List(lines))
+            }
+            "write" => {
+                if !data.writable {
+                    return Err("UnsupportedOperation: not writable".to_string());
+                }
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: write() takes exactly 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let PyVal::Str(text) = &args[0] else {
+                    return Err(format!(
+                        "TypeError: write() argument must be str, not '{}'",
+                        py_type_name(&args[0])
+                    ));
+                };
+                let insertion: Vec<char> = text.chars().collect();
+                let count = insertion.len();
+                let mut chars: Vec<char> = data.content.chars().collect();
+                let at = if data.append {
+                    chars.len()
+                } else {
+                    data.pos.min(chars.len())
+                };
+                for (offset, ch) in insertion.iter().enumerate() {
+                    chars.insert(at + offset, *ch);
+                }
+                data.content = chars.iter().collect();
+                data.pos = at + count;
+                let path = data.path.clone();
+                let content = data.content.clone();
+                drop(data);
+                self.files.insert(path, content);
+                Ok(PyVal::Int(count as i64))
+            }
+            "writelines" => {
+                if !data.writable {
+                    return Err("UnsupportedOperation: not writable".to_string());
+                }
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: writelines() takes exactly 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let items = iterable_to_vec(&args[0])?;
+                drop(data);
+                for item in &items {
+                    self.call_file_method(file, "write", vec![item.clone()], Vec::new())?;
+                }
+                Ok(PyVal::None)
+            }
+            "seek" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!(
+                        "TypeError: seek() takes 1 or 2 arguments ({} given)",
+                        args.len()
+                    ));
+                }
+                let offset = match &args[0] {
+                    PyVal::Int(n) => *n,
+                    other => {
+                        return Err(format!(
+                            "TypeError: seek() argument must be int, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                let whence = match args.get(1) {
+                    None => 0,
+                    Some(PyVal::Int(n)) => *n,
+                    Some(other) => {
+                        return Err(format!(
+                            "TypeError: seek() whence must be int, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                let len_chars = data.content.chars().count() as i64;
+                let target = match whence {
+                    0 => offset,
+                    1 => data.pos as i64 + offset,
+                    2 => len_chars + offset,
+                    _ => return Err(format!("ValueError: invalid whence ({whence})")),
+                };
+                if target < 0 {
+                    return Err("ValueError: negative seek position".to_string());
+                }
+                data.pos = (target as usize).min(data.content.chars().count());
+                Ok(PyVal::None)
+            }
+            "tell" => Ok(PyVal::Int(data.pos as i64)),
+            _ => Err(format!("AttributeError: 'file' object has no attribute '{method}'")),
+        }
+    }
+
+    fn exception_class_for(&mut self, name: &str) -> ClassRef {
+        if let Some(class) = self.exception_classes.get(name) {
+            return class.clone();
+        }
+        let base = exception_parent(name).map(|parent| self.exception_class_for(parent));
+        let class = ClassRef(std::sync::Arc::new(ClassData {
+            name: name.to_string(),
+            methods: std::collections::HashMap::new(),
+            attributes: std::sync::Mutex::new(std::collections::HashMap::new()),
+            base,
+        }));
+        self.exception_classes.insert(name.to_string(), class.clone());
+        class
+    }
+
+    fn resolve_exception_class(&mut self, type_name: &str) -> ClassRef {
+        if EXCEPTION_NAMES.contains(&type_name) {
+            return self.exception_class_for(type_name);
+        }
+        for scope in self.scopes.iter().rev() {
+            for value in scope.values() {
+                if let PyVal::Class(class) = value {
+                    if class.0.name == type_name {
+                        return class.clone();
+                    }
+                }
+            }
+        }
+        if let Some(class) = self.exception_classes.get(type_name) {
+            return class.clone();
+        }
+        let base = self.exception_class_for("Exception");
+        let class = ClassRef(std::sync::Arc::new(ClassData {
+            name: type_name.to_string(),
+            methods: std::collections::HashMap::new(),
+            attributes: std::sync::Mutex::new(std::collections::HashMap::new()),
+            base: Some(base),
+        }));
+        self.exception_classes.insert(type_name.to_string(), class.clone());
+        class
+    }
+
+    fn make_exception_instance(
+        &self,
+        class: ClassRef,
+        message: &str,
+        arg_values: Vec<PyVal>,
+    ) -> PyVal {
+        let mut attributes = std::collections::HashMap::new();
+        attributes.insert("_message".to_string(), PyVal::Str(message.to_string()));
+        attributes.insert("args".to_string(), PyVal::Tuple(arg_values));
+        PyVal::Instance(InstanceRef(std::sync::Arc::new(std::sync::Mutex::new(
+            InstanceData { class, attributes },
+        ))))
+    }
+
+    fn exception_instance_for_error(&mut self, type_name: &str, message: &str) -> PyVal {
+        let class = self.resolve_exception_class(type_name);
+        let arg_values = if message.is_empty() {
+            Vec::new()
+        } else {
+            vec![PyVal::Str(message.to_string())]
+        };
+        self.make_exception_instance(class, message, arg_values)
+    }
+
+    fn exception_type_matches(
+        &mut self,
+        handler_value: PyVal,
+        error_type: &str,
+    ) -> Result<bool, String> {
+        match handler_value {
+            PyVal::Class(class) => {
+                if class.0.name == error_type {
+                    return Ok(true);
+                }
+                let leaf = self.resolve_exception_class(error_type);
+                Ok(class_chain_contains(&leaf, &class))
+            }
+            PyVal::Tuple(items) => {
+                for item in items {
+                    if self.exception_type_matches(item, error_type)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            other => Err(format!(
+                "TypeError: catching classes that do not inherit from BaseException is not allowed ({})",
+                py_type_name(&other)
+            )),
+        }
+    }
+
+    fn exec_except_handlers(
+        &mut self,
+        handlers: &[ast::ExceptHandler],
+        error: &str,
+    ) -> Result<Flow, String> {
+        let (type_name, message) = match error.split_once(": ") {
+            Some((kind, rest)) => (kind.to_string(), rest.to_string()),
+            None => (error.to_string(), String::new()),
+        };
+        let saved_exception = self.current_exception.clone();
+        let mut result: Option<Result<Flow, String>> = None;
+        for handler in handlers {
+            let ast::ExceptHandler::ExceptHandler(data) = handler else {
+                continue;
+            };
+            let matched = match &data.type_ {
+                None => true,
+                Some(expr) => match self.eval(expr) {
+                    Ok(value) => match self.exception_type_matches(value, &type_name) {
+                        Ok(hit) => hit,
+                        Err(match_error) => {
+                            result = Some(Err(match_error));
+                            break;
+                        }
+                    },
+                    Err(eval_error) => {
+                        result = Some(Err(eval_error));
+                        break;
+                    }
+                },
+            };
+            if matched {
+                self.current_exception = Some(error.to_string());
+                if let Some(name) = &data.name {
+                    let bound = self.exception_instance_for_error(&type_name, &message);
+                    self.set_var(&name.to_string(), bound);
+                }
+                result = Some(self.exec_suite(&data.body));
+                break;
+            }
+        }
+        self.current_exception = saved_exception;
+        match result {
+            Some(outcome) => outcome,
+            None => Err(error.to_string()),
+        }
     }
 
     /// Creates an instance and runs its __init__ when the class defines one.
@@ -7466,6 +8334,21 @@ impl Interp {
             }
             None => {
                 if !args.is_empty() || !kwargs.is_empty() {
+                    // Exception classes accept a message argument even
+                    // without __init__ (class MyError(Exception): pass).
+                    if is_exception_lineage(&class) && kwargs.is_empty() && args.len() <= 1 {
+                        let message = match args.first() {
+                            Some(value) => self.display_value(value)?,
+                            None => String::new(),
+                        };
+                        if let Ok(mut data) = instance.lock() {
+                            data.attributes
+                                .insert("_message".to_string(), PyVal::Str(message));
+                            data.attributes
+                                .insert("args".to_string(), PyVal::Tuple(args.clone()));
+                        }
+                        return Ok(PyVal::Instance(instance));
+                    }
                     return Err(format!("TypeError: {}() takes no arguments", class.0.name));
                 }
                 Ok(PyVal::Instance(instance))
@@ -7479,7 +8362,7 @@ impl Interp {
         args: Vec<PyVal>,
         kwargs: Vec<(String, PyVal)>,
     ) -> Result<PyVal, String> {
-        let allowed_kwargs = matches!(name, "print" | "sorted" | "dict" | "enumerate");
+        let allowed_kwargs = matches!(name, "print" | "sorted" | "dict" | "enumerate" | "open" | "json.dumps");
         if !allowed_kwargs {
             if let Some((kw, _)) = kwargs.first() {
                 return Err(format!("TypeError: {name}() got an unexpected keyword argument '{kw}'"));
@@ -8001,6 +8884,126 @@ impl Interp {
                         ))
                     }
                 }
+            }
+            "open" => {
+                if args.is_empty() || args.len() > 3 {
+                    return Err(format!(
+                        "TypeError: open expected at most 3 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                for (key, _) in &kwargs {
+                    if key != "encoding" {
+                        return Err(format!(
+                            "TypeError: open() got an unexpected keyword argument '{key}'"
+                        ));
+                    }
+                }
+                let PyVal::Str(path) = &args[0] else {
+                    return Err(format!(
+                        "TypeError: path must be str, not '{}'",
+                        py_type_name(&args[0])
+                    ));
+                };
+                let mode = match args.get(1) {
+                    None => "r".to_string(),
+                    Some(PyVal::Str(m)) => m.clone(),
+                    Some(other) => {
+                        return Err(format!(
+                            "TypeError: mode must be str, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                if mode.contains('b') {
+                    return Err(format!(
+                        "ValueError: binary mode '{mode}' is not supported in this workspace; use text mode"
+                    ));
+                }
+                let (readable, writable, append) = match mode.as_str() {
+                    "r" => (true, false, false),
+                    "w" => (false, true, false),
+                    "a" => (false, true, true),
+                    "x" => (false, true, false),
+                    "r+" => (true, true, false),
+                    "w+" => (true, true, false),
+                    "a+" => (true, true, true),
+                    "x+" => (true, true, false),
+                    _ => return Err(format!("ValueError: invalid mode: '{mode}'")),
+                };
+                let exclusive = mode.starts_with('x');
+                if exclusive && self.files.contains_key(path) {
+                    return Err(format!("FileExistsError: [Errno 17] File exists: '{path}'"));
+                }
+                let content = if mode.starts_with('w') || exclusive {
+                    String::new()
+                } else {
+                    match self.files.get(path) {
+                        Some(existing) => existing.clone(),
+                        None => {
+                            return Err(format!(
+                                "FileNotFoundError: [Errno 2] No such file or directory: '{path}'"
+                            ))
+                        }
+                    }
+                };
+                self.files.insert(path.clone(), content.clone());
+                let pos = if append { content.chars().count() } else { 0 };
+                Ok(PyVal::File(FileRef(std::sync::Arc::new(std::sync::Mutex::new(
+                    FileData {
+                        path: path.clone(),
+                        content,
+                        pos,
+                        readable,
+                        writable,
+                        append,
+                        closed: false,
+                    },
+                )))))
+            }
+            "json.dumps" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: dumps expected exactly 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let mut indent: Option<usize> = None;
+                for (key, value) in &kwargs {
+                    match (key.as_str(), value) {
+                        ("indent", PyVal::None) => {}
+                        ("indent", PyVal::Int(n)) if *n >= 0 => indent = Some(*n as usize),
+                        ("indent", other) => {
+                            return Err(format!(
+                                "TypeError: indent must be a non-negative integer, not '{}'",
+                                py_type_name(other)
+                            ))
+                        }
+                        _ => {
+                            return Err(format!(
+                                "TypeError: dumps() got an unexpected keyword argument '{key}'"
+                            ))
+                        }
+                    }
+                }
+                Ok(PyVal::Str(py_json_dumps(&args[0], indent, 0)?))
+            }
+            "json.loads" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: loads expected exactly 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let PyVal::Str(text) = &args[0] else {
+                    return Err(format!(
+                        "TypeError: the JSON object must be str, bytes or bytearray, not '{}'",
+                        py_type_name(&args[0])
+                    ));
+                };
+                let parsed: serde_json::Value =
+                    serde_json::from_str(text).map_err(|e| format!("JSONDecodeError: {e}"))?;
+                Ok(json_value_to_py(&parsed))
             }
             "map" => {
                 if args.len() != 2 {
@@ -9362,6 +10365,59 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             }
             validate_suite(&fd.body, count)
         }
+        ast::Stmt::Try(t) => {
+            validate_suite(&t.body, count)?;
+            for handler in &t.handlers {
+                let ast::ExceptHandler::ExceptHandler(data) = handler else {
+                    continue;
+                };
+                if let Some(expr) = &data.type_ {
+                    validate_expr(expr, count)?;
+                }
+                validate_suite(&data.body, count)?;
+            }
+            validate_suite(&t.orelse, count)?;
+            validate_suite(&t.finalbody, count)
+        }
+        ast::Stmt::Raise(r) => {
+            if let Some(expr) = &r.exc {
+                validate_expr(expr, count)?;
+            }
+            if let Some(expr) = &r.cause {
+                validate_expr(expr, count)?;
+            }
+            Ok(())
+        }
+        ast::Stmt::With(w) => {
+            for item in &w.items {
+                validate_expr(&item.context_expr, count)?;
+                if let Some(vars) = &item.optional_vars {
+                    validate_expr(vars, count)?;
+                }
+            }
+            validate_suite(&w.body, count)
+        }
+        ast::Stmt::Import(s) => {
+            for alias in &s.names {
+                if alias.name.to_string() != "json" {
+                    return Err(PERMISSION_NODE_MSG.to_string());
+                }
+            }
+            Ok(())
+        }
+        ast::Stmt::ImportFrom(s) => {
+            let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
+            if module != "json" {
+                return Err(PERMISSION_NODE_MSG.to_string());
+            }
+            for alias in &s.names {
+                let imported = alias.name.to_string();
+                if imported != "dumps" && imported != "loads" {
+                    return Err(PERMISSION_NODE_MSG.to_string());
+                }
+            }
+            Ok(())
+        }
         ast::Stmt::ClassDef(cd) => {
             if !cd.decorator_list.is_empty() {
                 return Err(
@@ -9907,6 +10963,7 @@ pub use crate::python_curriculum::{
     PYTHON_GUIDED_MODULE_THREE_SORT_ORDER, PYTHON_INTERMEDIATE_COURSE_SLUG,
     PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS, PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER,
     PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS, PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS, PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER,
     PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS, PYTHON_MODULE_THREE_LESSONS,
     MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
     BEGINNER_FINAL_PROJECT_BRIEF as GUIDED_BEGINNER_FINAL_PROJECT_BRIEF,
@@ -9966,6 +11023,7 @@ pub fn guided_lessons_for_course(course_slug: &str) -> Vec<&'static GuidedLesson
         PYTHON_INTERMEDIATE_COURSE_SLUG => PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS
             .iter()
             .chain(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
+            .chain(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
             .collect(),
         _ => Vec::new(),
     }
@@ -13977,6 +15035,8 @@ mod guided_tests {
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER, 2);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.len(), 7);
         assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.len(), 6);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER, 3);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.len(), 6);
         let mut steps = 0usize;
         for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().enumerate() {
             assert_eq!(lesson.module_sort_order, 2);
@@ -13998,7 +15058,7 @@ mod guided_tests {
         }
         assert_eq!(module_one_steps, 70);
         assert_eq!(guided_lessons_for_course(PYTHON_GUIDED_COURSE_SLUG).len(), 20);
-        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 13);
+        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 19);
         assert!(guided_lessons_for_course("python-programming-advanced").is_empty());
 
         assert!(is_guided_course_slug(Some(PYTHON_GUIDED_COURSE_SLUG)));
@@ -14011,7 +15071,9 @@ mod guided_tests {
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1));
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 7));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 8));
-        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 6));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 7));
         assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), -2, 1));
 
         assert_eq!(
@@ -14337,6 +15399,118 @@ mod guided_tests {
         assert!(
             failures.is_empty(),
             "Intermediate Module 1 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
+    fn intermediate_module_three_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M3 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M3 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M3 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                3,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M3 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    3,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M3 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M3 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 20, "all 20 Intermediate Module 3 exercises must be exercised");
+        assert_eq!(debug_checked, 6, "all 6 Intermediate Module 3 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 3 failures:\n{}",
             failures.join("\n")
         );
     }
@@ -15350,6 +16524,69 @@ Great work, keep learning!",
     }
 
     #[cfg(feature = "ssr")]
+    #[test]
+    fn functional_phase4_exceptions_files_and_json() {
+        let ok_cases: &[(&str, &str)] = &[
+            (
+                "try:\n    print(1 / 0)\nexcept ZeroDivisionError as e:\n    print(\"caught\", e)\nprint(\"after\")\n",
+                "caught division by zero\nafter\n",
+            ),
+            (
+                "class NegativeAmountError(ValueError):\n    pass\n\ndef withdraw(amount):\n    if amount < 0:\n        raise NegativeAmountError(\"amount cannot be negative\")\n    return amount\n\ntry:\n    print(withdraw(-5))\nexcept NegativeAmountError as e:\n    print(\"bad:\", e)\nelse:\n    print(\"ok\")\nfinally:\n    print(\"done\")\n",
+                "bad: amount cannot be negative\ndone\n",
+            ),
+            (
+                "def inner():\n    try:\n        raise ValueError(\"boom\")\n    except ValueError:\n        raise\n\ntry:\n    inner()\nexcept ValueError as e:\n    print(\"outer:\", e)\n",
+                "outer: boom\n",
+            ),
+            (
+                "with open(\"notes.txt\", \"w\") as f:\n    f.write(\"first\\n\")\n    f.write(\"second\\n\")\n\nwith open(\"notes.txt\") as f:\n    print(f.readline(), end=\"\")\n    print(f.tell())\n    f.seek(0)\n    print(f.read())\n",
+                "first\n6\nfirst\nsecond\n\n",
+            ),
+            (
+                "with open(\"data.txt\", \"w\") as f:\n    f.writelines([\"a\\n\", \"b\\n\", \"c\"])\nwith open(\"data.txt\") as f:\n    for line in f:\n        print(line, end=\"\")\n",
+                "a\nb\nc",
+            ),
+            (
+                "try:\n    open(\"missing.txt\")\nexcept FileNotFoundError as e:\n    print(\"missing:\", e)\n",
+                "missing: [Errno 2] No such file or directory: 'missing.txt'\n",
+            ),
+            (
+                "class Logger:\n    def __enter__(self):\n        print(\"enter\")\n        return self\n    def __exit__(self, exc_type, exc, tb):\n        print(\"exit\")\n        return False\n\nwith Logger() as log:\n    print(\"inside\")\n",
+                "enter\ninside\nexit\n",
+            ),
+            (
+                "import json\n\ndata = {\"name\": \"Ada\", \"scores\": [1, 2], \"active\": True}\ntext = json.dumps(data)\nprint(text)\nloaded = json.loads(text)\nprint(loaded[\"name\"], loaded[\"scores\"])\nprint(json.dumps({\"a\": 1}, indent=2))\n",
+                "{\"name\": \"Ada\", \"scores\": [1, 2], \"active\": true}\nAda [1, 2]\n{\n  \"a\": 1\n}\n",
+            ),
+            (
+                "try:\n    items = [1]\n    print(items[5])\nexcept (IndexError, KeyError) as e:\n    print(\"tuple caught\")\nexcept Exception:\n    print(\"other\")\n",
+                "tuple caught\n",
+            ),
+            (
+                "from json import loads\nprint(loads(\"[1, 2]\"))\n",
+                "[1, 2]\n",
+            ),
+        ];
+        for (source, expected) in ok_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(
+                run.ok && run.error.is_empty(),
+                "Phase 4 case failed to run: {} (source: {source})",
+                run.error
+            );
+            assert_eq!(
+                normalize_guided_output(&run.stdout),
+                normalize_guided_output(expected),
+                "Phase 4 case output mismatch (source: {source})"
+            );
+        }
+
+        // Non-whitelisted imports stay rejected.
+        let rejected = run_sandbox_blocking("import os\nprint(1)\n");
+        assert!(!rejected.ok, "import os must be rejected in this workspace");
+    }
+
     #[test]
     fn oop_phase3_inheritance_class_attributes_and_polymorphism() {
         // Positive cases: actual Module 2 examples (L4, L5, L6).

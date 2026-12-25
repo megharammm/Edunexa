@@ -21,6 +21,7 @@ import {
   PYTHON_INTERMEDIATE_COURSE_SLUG,
   PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS,
   PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS,
+  PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS,
 } from "../frontend/static/assets/python-intermediate-curriculum/index.mjs";
 
 function rustStr(value) {
@@ -185,6 +186,18 @@ for (const [name, lessons, expectedLessons, expectedSteps] of [
 }
 
 {
+  const steps = PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.length !== 6 || steps !== 53) {
+    throw new Error(
+      "expected 6 Intermediate Module 3 lessons with 53 steps, got " +
+        PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.length +
+        "/" +
+        steps
+    );
+  }
+}
+
+{
   const steps = PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.flatMap((lesson) => lesson.steps).length;
   if (PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.length !== 6 || steps === 0) {
     throw new Error(
@@ -328,6 +341,7 @@ lines.push("");
 lines.push("pub const PYTHON_INTERMEDIATE_COURSE_SLUG: &str = \"" + PYTHON_INTERMEDIATE_COURSE_SLUG + "\";");
 lines.push("pub const PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER: i64 = 1;");
 lines.push("pub const PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER: i64 = 2;");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER: i64 = 3;");
 lines.push("");
 lines.push("pub const PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS: &[GuidedLesson] = &[");
 for (const lesson of PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS) lines.push("    " + lessonRust(lesson, 1, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
@@ -335,6 +349,10 @@ lines.push("];");
 lines.push("");
 lines.push("pub const PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS: &[GuidedLesson] = &[");
 for (const lesson of PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS) lines.push("    " + lessonRust(lesson, 2, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS) lines.push("    " + lessonRust(lesson, 3, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
 lines.push("];");
 lines.push("");
 lines.push("pub fn lesson_by_sort_order(sort_order: u32) -> Option<&'static GuidedLesson> {");
@@ -357,6 +375,9 @@ lines.push("    match course_slug {");
 lines.push("        PYTHON_GUIDED_COURSE_SLUG => lesson_by_module(module_sort_order, sort_order),");
 lines.push("        PYTHON_INTERMEDIATE_COURSE_SLUG => match module_sort_order {");
 lines.push("            1 => PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            3 => PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS");
 lines.push("                .iter()");
 lines.push("                .find(|l| l.sort_order == sort_order),");
 lines.push("            2 => PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS");
