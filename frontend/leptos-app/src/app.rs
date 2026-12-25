@@ -27200,7 +27200,8 @@ fn AdminCoursesPage() -> impl IntoView {
             </div>
         </div>
         <p class=format!("toast{}", if notice_for_view.is_empty() { "" } else { " show" }) data-glass="panel" id="toast" role="status" aria-live="polite">{notice_for_view.clone()}</p>
-        {let cid = course_for_dialog.clone(); move || {
+        <Suspense fallback=|| view! { <span></span> }>
+            {let cid = course_for_dialog.clone(); move || {
             if cid.is_empty() || !matches!(data.get(), Some(AdminLoad::Ready(_))) {
                 view! { <span></span> }.into_any()
             } else {
@@ -27234,9 +27235,8 @@ fn AdminCoursesPage() -> impl IntoView {
                     
                 }.into_any()
             }
-        }}
-        
-        
+            }}
+        </Suspense>
     }
 }
 
