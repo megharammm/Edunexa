@@ -138,7 +138,8 @@
 
 /* ---- Footer ---- */
 .lv-footer {
-  position: sticky;
+  position: fixed;
+  inset-inline: 0;
   bottom: 0;
   z-index: 20;
   background: rgba(11, 10, 18, 0.88);

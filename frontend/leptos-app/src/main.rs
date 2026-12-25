@@ -1433,7 +1433,6 @@ async fn main() {
     async fn logout_handler(
         req: axum::http::Request<axum::body::Body>,
     ) -> axum::response::Response {
-        use axum::response::IntoResponse;
         let headers_clone = req.headers().clone();
         let cookie_header = headers_clone
             .get(axum::http::header::COOKIE)
@@ -1461,6 +1460,11 @@ async fn main() {
                 .send()
                 .await;
         }
+        signed_out_response(clear_cookies)
+    }
+
+    fn signed_out_response(clear_cookies: Vec<String>) -> axum::response::Response {
+        use axum::response::IntoResponse;
         let mut response = axum::response::Response::builder()
             .status(axum::http::StatusCode::SEE_OTHER)
             .header(axum::http::header::LOCATION, "/login")
@@ -2903,10 +2907,35 @@ async fn main() {
     async fn settings_delete_handler(
         req: axum::http::Request<axum::body::Body>,
     ) -> axum::response::Response {
-        if session_from_headers(req.headers()).is_none() {
+        use axum::response::IntoResponse;
+        let headers = req.headers();
+        let Some((token, sub, _)) = session_from_headers(headers) else {
             return redirect_to("/login?redirect=/settings");
+        };
+        if headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) != Some("same-origin") {
+            return axum::http::StatusCode::FORBIDDEN.into_response();
         }
-        redirect_to("/settings?notice=delete_disabled")
+        let mut cookies = auth_cookie_names(headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or(""));
+        cookies.push(auth_cookie_base());
+        let Ok(bytes) = axum::body::to_bytes(req.into_body(), 4096).await else {
+            return axum::http::StatusCode::BAD_REQUEST.into_response();
+        };
+        let form = parse_form(&String::from_utf8_lossy(&bytes));
+        if !same_account(form.get("account").map(String::as_str), &sub) {
+            return redirect_to("/settings?notice=switched");
+        }
+        let Some(email) = form.get("confirmation").filter(|s| !s.is_empty()) else {
+            return redirect_to("/settings?notice=delete_mismatch");
+        };
+        let body = serde_json::json!({"expected_id": sub, "confirmation": email});
+        if let Ok(res) = account_rpc(&token, "delete_my_account", body).await {
+            match res.json::<bool>().await {
+                Ok(true) => return signed_out_response(cookies),
+                Ok(false) => return redirect_to("/settings?notice=delete_mismatch"),
+                Err(_) => {}
+            }
+        }
+        redirect_to("/settings?notice=delete_failed")
     }
 
     async fn register_competition_handler(

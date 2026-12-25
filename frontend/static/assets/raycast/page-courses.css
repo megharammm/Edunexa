@@ -36,12 +36,16 @@
 }
 
 .chip {
-  padding: var(--space-6) var(--space-10);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 31px;
+  padding: var(--space-6) var(--space-8);
   border: 1px solid var(--line);
   border-radius: var(--radius-8);
   background-color: transparent;
   color: var(--color-ash);
-  font-size: var(--text-12);
+  font-size: calc(var(--text-12) - 1px);
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
