@@ -58,6 +58,24 @@ pub fn lesson_spec_for(module_sort: u32, lesson_sort: u32) -> Option<&'static Le
     }
 }
 
+/// Returns the V2 lesson when a publish request for a V2 course maps to a
+/// structurally valid authored spec. Used to allow publishing a V2 lesson
+/// whose legacy database content is empty.
+pub(super) fn valid_v2_publish_spec(
+    course_slug: Option<&str>,
+    module_sort: u32,
+    lesson_sort: u32,
+) -> Option<&'static LessonSpec> {
+    if course_slug != Some(PYTHON_GUIDED_COURSE_SLUG) {
+        return None;
+    }
+    lesson_spec_for(module_sort, lesson_sort).filter(|spec| v2_publish_spec_is_valid(spec))
+}
+
+fn v2_publish_spec_is_valid(spec: &LessonSpec) -> bool {
+    !spec.title.trim().is_empty() && !spec.scenes.is_empty()
+}
+
 /// Standalone V2 lesson page, mirroring `build_guided_lesson_page`'s URLs so
 /// completion and account state keep flowing through the same endpoints.
 pub fn build_lesson_page(
@@ -173,6 +191,62 @@ pub fn lesson_minutes(module_sort: u32, lesson_sort: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v2_publish_spec_accepts_authored_lesson_without_legacy_content() {
+        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1).is_some());
+        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
+        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 8).is_some());
+    }
+
+    #[test]
+    fn v2_publish_spec_rejects_missing_lesson_position() {
+        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 99, 1).is_none());
+        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 999).is_none());
+        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 0, 0).is_none());
+    }
+
+    #[test]
+    fn v2_publish_spec_rejects_unknown_or_missing_course_slug() {
+        assert!(valid_v2_publish_spec(Some("not-a-real-course"), 1, 1).is_none());
+        assert!(valid_v2_publish_spec(Some("some-legacy-course"), 1, 1).is_none());
+        assert!(valid_v2_publish_spec(Some("python-programming-intermediate"), 1, 1).is_none());
+        assert!(valid_v2_publish_spec(None, 1, 1).is_none());
+    }
+
+    #[test]
+    fn v2_publish_spec_rejects_structurally_invalid_spec() {
+        let blank_title = LessonSpec {
+            id: "blank-title",
+            title: "   ",
+            takeaways: &[],
+            scenes: &[],
+        };
+        assert!(!v2_publish_spec_is_valid(&blank_title));
+        let no_scenes = LessonSpec {
+            id: "no-scenes",
+            title: "Lesson",
+            takeaways: &[],
+            scenes: &[],
+        };
+        assert!(!v2_publish_spec_is_valid(&no_scenes));
+    }
+
+    #[test]
+    fn every_authored_guided_lesson_resolves_to_a_valid_publish_spec() {
+        for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
+            for lesson in 1..=count {
+                let spec = valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson)
+                    .unwrap_or_else(|| panic!("M{module} L{lesson} has no valid publish spec"));
+                assert!(
+                    guided_lesson_in_module(module, lesson).is_some(),
+                    "M{module} L{lesson} has no guided lesson"
+                );
+                assert!(!spec.title.trim().is_empty());
+                assert!(!spec.scenes.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn every_lesson_with_curriculum_practice_reuses_its_own_steps() {
