@@ -2554,6 +2554,57 @@ async fn main() {
         }
     }
 
+    async fn lesson_v2_publish_context(
+        token: &str,
+        lesson_id: &str,
+    ) -> Result<(String, u32, u32), String> {
+        if lesson_id.trim().is_empty() {
+            return Err("Lesson not found.".to_string());
+        }
+        // Use the security-definer admin RPCs: direct REST embeds of lessons
+        // are filtered by student RLS policies and hide draft lessons.
+        let courses = admin_rpc(token, "admin_list_courses", serde_json::json!({})).await?;
+        let courses = courses
+            .as_array()
+            .ok_or_else(|| "Could not verify lesson publish eligibility.".to_string())?;
+        for course in courses {
+            let Some(course_id) = course.get("id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let slug = course
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let rows = admin_rpc(
+                token,
+                "admin_get_course_content",
+                serde_json::json!({ "p_course_id": course_id }),
+            )
+            .await?;
+            let Some(rows) = rows.as_array() else {
+                continue;
+            };
+            for row in rows {
+                if row.get("lesson_id").and_then(|v| v.as_str()) != Some(lesson_id) {
+                    continue;
+                }
+                let module_sort = row
+                    .get("module_sort_order")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| "Module order is invalid.".to_string())?;
+                let lesson_sort = row
+                    .get("lesson_sort_order")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| "Lesson order is invalid.".to_string())?;
+                return Ok((slug, module_sort, lesson_sort));
+            }
+        }
+        Err("Lesson not found.".to_string())
+    }
+
     async fn admin_rpc(
         token: &str,
         name: &str,
@@ -3453,13 +3504,36 @@ async fn main() {
             Err(msg) => return notice_redirect(&format!("/admin/courses?course={course_id}"), &msg),
         };
         let published = form.contains_key("published");
+        let content = get("content");
+        if published && content.trim().is_empty() {
+            match lesson_v2_publish_context(&token, &get("lesson_id")).await {
+                Ok((course_slug, module_sort, lesson_sort)) => {
+                    if !edunexa::app::valid_v2_publish_spec(
+                        Some(&course_slug),
+                        module_sort,
+                        lesson_sort,
+                    ) {
+                        return notice_redirect(
+                            &format!("/admin/courses?course={course_id}"),
+                            "A lesson needs content before it can be published (or a valid V2 specification).",
+                        );
+                    }
+                }
+                Err(msg) => {
+                    return notice_redirect(
+                        &format!("/admin/courses?course={course_id}"),
+                        &msg,
+                    );
+                }
+            }
+        }
         match admin_rpc(
             &token,
             "admin_update_course_lesson",
             serde_json::json!({
                 "p_lesson_id": get("lesson_id"),
                 "p_title": get("title"),
-                "p_content": get("content"),
+                "p_content": content,
                 "p_sort_order": sort_order,
                 "p_is_published": published
             }),
