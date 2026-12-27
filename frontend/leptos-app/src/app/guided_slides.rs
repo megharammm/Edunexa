@@ -361,6 +361,12 @@ pub fn normalize_slide_key(lesson: &GuidedLesson, progress: &mut GuidedProgress)
 /// its own, so two unrelated lessons never open with the same picture.
 pub fn lesson_default_visual(lesson: &GuidedLesson) -> SlideVisualKind {
     use SlideVisualKind::*;
+    // Approach visuals were authored per lesson for Python Basics only. A
+    // different course reusing the same module/lesson numbers must not borrow
+    // another course's diagram; it falls back to the neutral lesson visual.
+    if lesson.course_slug != PYTHON_GUIDED_COURSE_SLUG {
+        return Instructions;
+    }
     match (lesson.module_sort_order, lesson.sort_order) {
         (1, 1) => AlgorithmJourney,
         (1, 2) => PythonReadable,
@@ -568,18 +574,20 @@ fn explicit_visual_for_step(
 }
 
 pub fn slide_visual_for_step(lesson: &GuidedLesson, step: &GuidedStep) -> SlideVisualKind {
-    if let Some(kind) = explicit_visual_for_step(lesson.module_sort_order, lesson.sort_order, step) {
-        return kind;
-    }
-    // Fallback for steps the registry does not name (reviews, generic
-    // practice, future curriculum): the lesson hero keeps the picture tied
-    // to the topic being taught instead of a generic question/task icon.
-    // Reading steps with a strong keyword signal keep the older heuristic.
-    if step.kind == GuidedKind::Read {
-        let haystack = format!("{} {} {}", step.title, step.body, step.prompt).to_lowercase();
-        let heuristic = slide_visual_for_text(&haystack);
-        if !matches!(heuristic, SlideVisualKind::Instructions) {
-            return heuristic;
+    if lesson.course_slug == PYTHON_GUIDED_COURSE_SLUG {
+        if let Some(kind) = explicit_visual_for_step(lesson.module_sort_order, lesson.sort_order, step) {
+            return kind;
+        }
+        // Fallback for steps the registry does not name (reviews, generic
+        // practice, future curriculum): the lesson hero keeps the picture tied
+        // to the topic being taught instead of a generic question/task icon.
+        // Reading steps with a strong keyword signal keep the older heuristic.
+        if step.kind == GuidedKind::Read {
+            let haystack = format!("{} {} {}", step.title, step.body, step.prompt).to_lowercase();
+            let heuristic = slide_visual_for_text(&haystack);
+            if !matches!(heuristic, SlideVisualKind::Instructions) {
+                return heuristic;
+            }
         }
     }
     lesson_default_visual(lesson)
@@ -1257,6 +1265,135 @@ mod slide_tests {
     }
 
     #[test]
+    fn intermediate_lessons_do_not_borrow_basic_slide_visuals() {
+        let basic = &PYTHON_MODULE_TWO_LESSONS[0];
+        assert_ne!(lesson_default_visual(basic), SlideVisualKind::Instructions);
+        assert!(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().all(|lesson| {
+            lesson_default_visual(lesson) == SlideVisualKind::Instructions
+        }));
+        for lesson in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS {
+            for step in lesson.steps {
+                assert_eq!(
+                    slide_visual_for_step(lesson, step),
+                    SlideVisualKind::Instructions,
+                    "Intermediate M{} L{} step {} must not borrow a Basic visual",
+                    lesson.module_sort_order,
+                    lesson.sort_order,
+                    step.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn guided_route_detection_is_course_scoped_for_intermediate() {
+        assert_eq!(
+            guided_lesson_for_route(
+                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                Some("classes-and-objects")
+            )
+            .map(|lesson| (lesson.module_sort_order, lesson.sort_order, lesson.title)),
+            Some((2, 1, "Classes and Objects"))
+        );
+        assert_eq!(
+            guided_lesson_for_route(
+                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                Some("module-2-assessment")
+            )
+            .map(|lesson| (lesson.module_sort_order, lesson.sort_order)),
+            Some((2, 6))
+        );
+        assert_eq!(
+            guided_lesson_for_route(Some(PYTHON_GUIDED_COURSE_SLUG), Some("module-2-assessment"))
+                .map(|lesson| (lesson.module_sort_order, lesson.sort_order)),
+            Some((2, 5))
+        );
+        assert!(guided_lesson_for_route(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            Some("understanding-programming-and-algorithms")
+        )
+        .is_none());
+        assert!(guided_lesson_for_route(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            Some("classes-and-objects")
+        )
+        .is_none());
+        assert!(guided_lesson_for_route(
+            Some("python-programming-advanced"),
+            Some("classes-and-objects")
+        )
+        .is_none());
+        assert!(guided_lesson_for_route(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), None).is_none());
+    }
+
+    #[test]
+    fn guided_selection_uses_the_selected_course_lesson_numbers() {
+        let intermediate_course = Course {
+            id: "course-intermediate".to_string(),
+            slug: Some(PYTHON_INTERMEDIATE_COURSE_SLUG.to_string()),
+            title: Some("Python Intermediate".to_string()),
+            ..Course::default()
+        };
+        let module = ModuleData {
+            id: "module-intermediate-2".to_string(),
+            title: "Module 2".to_string(),
+            sort_order: 2,
+            ..ModuleData::default()
+        };
+        let lesson = LessonData {
+            id: "lesson-intermediate-6".to_string(),
+            title: "Module 2 Assessment".to_string(),
+            content: String::new(),
+            sort_order: 6,
+            is_published: true,
+        };
+        let mut module_with_lesson = module.clone();
+        module_with_lesson.lessons = vec![lesson.clone()];
+        let detail = CourseDetail {
+            modules: vec![module_with_lesson],
+            ..CourseDetail::default()
+        };
+        let (_, selected, guided) = guided_lesson_for_selection(
+            &intermediate_course,
+            &detail,
+            Some("module-2-assessment"),
+            false,
+        )
+        .expect("intermediate assessment lesson resolves");
+        assert_eq!(selected.id, "lesson-intermediate-6");
+        assert_eq!(guided.sort_order, 6);
+        assert_eq!(guided.module_sort_order, 2);
+
+        let basic_course = python_course();
+        let basic_module = ModuleData {
+            id: "module-basic-2".to_string(),
+            title: "Module 2".to_string(),
+            sort_order: 2,
+            lessons: vec![LessonData {
+                id: "lesson-basic-5".to_string(),
+                title: "Module 2 Assessment".to_string(),
+                content: String::new(),
+                sort_order: 5,
+                is_published: true,
+            }],
+            ..ModuleData::default()
+        };
+        let basic_detail = CourseDetail {
+            modules: vec![basic_module],
+            ..CourseDetail::default()
+        };
+        let (_, selected, guided) = guided_lesson_for_selection(
+            &basic_course,
+            &basic_detail,
+            Some("module-2-assessment"),
+            false,
+        )
+        .expect("basic assessment lesson resolves");
+        assert_eq!(selected.id, "lesson-basic-5");
+        assert_eq!(guided.sort_order, 5);
+    }
+
+    #[test]
     fn visual_registry_gives_each_lesson_a_distinct_hero_without_generic_icons() {
         let mut heroes: Vec<SlideVisualKind> = Vec::new();
         for lesson in all_lessons() {
@@ -1635,8 +1772,10 @@ pub fn GuidedLessonView(
     endpoint_url: String,
     state_url: String,
 ) -> impl IntoView {
-    let lesson: &'static GuidedLesson = guided_lesson_in_module(module_sort, lesson_sort)
-        .expect("guided lesson must exist for GuidedLessonView");
+    let lesson: &'static GuidedLesson =
+        guided_lesson_for_course(Some(&course_slug), module_sort, lesson_sort)
+            .expect("guided lesson must exist for GuidedLessonView");
+    let course_slug_val = StoredValue::new(course_slug.clone());
     let slides: Vec<SlideSpec> = build_guided_slides(lesson);
     let slide_count: usize = slides.len().max(1);
     let slides_store: StoredValue<Vec<SlideSpec>> = StoredValue::new(slides);
@@ -1961,8 +2100,17 @@ pub fn GuidedLessonView(
             ));
             return;
         }
-        let (passed, message) =
-            validate_guided_activity(lesson_sort, step, &answer, "", &RunResult::default());
+        let (passed, message) = course_slug_val.with_value(|slug| {
+            validate_guided_activity_for_course(
+                Some(slug.as_str()),
+                module_sort,
+                lesson_sort,
+                step,
+                &answer,
+                "",
+                &RunResult::default(),
+            )
+        });
         if passed {
             guided_mark_step_complete(lesson, progress, step.id);
             persist_now();
@@ -2007,6 +2155,7 @@ pub fn GuidedLessonView(
             let endpoint = endpoint_val.with_value(|value| value.clone());
             let step_id = step.id.to_string();
             let source_async = source.clone();
+            let course_slug_async = course_slug_val.with_value(|slug| slug.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 let payload = serde_json::json!({
                     "action": if check_solution { "check" } else { "run" },
@@ -2024,7 +2173,14 @@ pub fn GuidedLessonView(
                         stderr: String::new(),
                         error: "Python could not run.".to_string(),
                     };
-                    let (_passed, message) = validate_guided_code(lesson_sort, step, &source_async, &run);
+                    let (_passed, message) = validate_guided_code_for_course(
+                        Some(&course_slug_async),
+                        module_sort,
+                        lesson_sort,
+                        step,
+                        &source_async,
+                        &run,
+                    );
                     fail_step(step, message);
                     persist_now();
                     return;
@@ -2043,7 +2199,14 @@ pub fn GuidedLessonView(
                 });
                 if !ok {
                     let run = RunResult { ok: false, stdout: stdout.clone(), stderr, error: error.clone() };
-                    let (_passed, message) = validate_guided_code(lesson_sort, step, &source_async, &run);
+                    let (_passed, message) = validate_guided_code_for_course(
+                        Some(&course_slug_async),
+                        module_sort,
+                        lesson_sort,
+                        step,
+                        &source_async,
+                        &run,
+                    );
                     fail_step(step, message);
                     persist_now();
                     return;
@@ -3158,11 +3321,14 @@ pub fn guided_lesson_for_selection<'a>(
     lesson_slug: Option<&str>,
     resume: bool,
 ) -> Option<(&'a ModuleData, &'a LessonData, &'static GuidedLesson)> {
-    if course_slug_of(course) != PYTHON_GUIDED_COURSE_SLUG {
+    let course_slug = course_slug_of(course);
+    if !is_guided_course_slug(Some(&course_slug)) {
         return None;
     }
     let (module, lesson) = selected_lesson_for_route(detail, lesson_slug, resume)?;
-    let guided = guided_lesson_in_module(module.sort_order as u32, lesson.sort_order as u32)?;
+    let module_sort = u32::try_from(module.sort_order).ok()?;
+    let lesson_sort = u32::try_from(lesson.sort_order).ok()?;
+    let guided = guided_lesson_for_course(Some(&course_slug), module_sort, lesson_sort)?;
     Some((module, lesson, guided))
 }
 
@@ -3173,15 +3339,11 @@ pub fn guided_lesson_for_route(
     course_slug: Option<&str>,
     lesson_slug: Option<&str>,
 ) -> Option<&'static GuidedLesson> {
-    if course_slug? != PYTHON_GUIDED_COURSE_SLUG {
+    if !is_guided_course_slug(course_slug) {
         return None;
     }
     let lesson_slug = lesson_slug?;
-    PYTHON_MODULE_ONE_LESSONS
-        .iter()
-        .chain(PYTHON_MODULE_TWO_LESSONS.iter())
-        .chain(PYTHON_MODULE_THREE_LESSONS.iter())
-        .find(|lesson| slugify_rust(lesson.title) == lesson_slug)
+    guided_lesson_by_route_slug(course_slug?, lesson_slug)
 }
 
 /// Full standalone lesson page: no dashboard sidebar, topbar or dialog.
@@ -3192,12 +3354,15 @@ pub fn build_guided_lesson_page(
     lesson_row: &LessonData,
     guided: &'static GuidedLesson,
 ) -> AnyView {
+    let course_slug = course_slug_of(course);
     // Lessons authored for the V2 experience render there; the rest keep the
-    // legacy player until every lesson is rebuilt.
-    if let Some(spec) = learn_v2::lesson_spec_for(guided.module_sort_order, guided.sort_order) {
+    // legacy player until every lesson is rebuilt. Authored V2 scenes are
+    // course-scoped so Intermediate lessons never borrow Beginner scenes.
+    if let Some(spec) =
+        learn_v2::lesson_spec_for(Some(&course_slug), guided.module_sort_order, guided.sort_order)
+    {
         return learn_v2::build_lesson_page(spec, course, detail, lesson_row, guided);
     }
-    let course_slug = course_slug_of(course);
     let course_title = course.title.clone().unwrap_or_else(|| "Course".to_string());
     let completion = CourseCompletion(RwSignal::new(detail.completed_ids.iter().cloned().collect()));
     let server_completed = detail.completed_ids.contains(&lesson_row.id);

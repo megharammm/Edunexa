@@ -79,7 +79,8 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
             let rows = lessons
                 .into_iter()
                 .map(|lesson| {
-                    let guided = guided_lesson_in_module(
+                    let guided = guided_lesson_for_course(
+                        Some(course_slug.as_str()),
                         module.sort_order as u32,
                         lesson.sort_order as u32,
                     );
@@ -88,6 +89,7 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
                             .map(|guided| guided.title.to_string())
                             .unwrap_or_else(|| lesson.title.clone()),
                         minutes: super::lesson_minutes(
+                            &course_slug,
                             module.sort_order as u32,
                             lesson.sort_order as u32,
                         )
