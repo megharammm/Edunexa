@@ -400,9 +400,14 @@ mod guided_lesson {
                     sort_order,
                 )
                 .is_some();
-                let is_project_host = course_slug == edunexa::app::PYTHON_GUIDED_COURSE_SLUG
-                    && edunexa::app::project_def_by_module_lesson(module_sort, sort_order)
-                        .is_some();
+                // Project hosts are course-scoped. Intermediate has its own
+                // final-project host, and must not share Basic project definitions.
+                let is_project_host = edunexa::app::project_def_for_course_module_lesson(
+                    Some(course_slug),
+                    module_sort,
+                    sort_order,
+                )
+                .is_some();
                 if !is_guided && !is_project_host {
                     return Err(GuidedLessonError::NotFound);
                 }
@@ -489,6 +494,18 @@ mod guided_lesson {
         let Some((token, _sub, _)) = session else {
             return unauthorized_response(false);
         };
+        // C/Java execution is not wired: refuse before any lesson lookup or
+        // sandbox call so C/Java source can never reach the Python runner.
+        if !edunexa::app::course_code_execution_available(Some(course_slug)) {
+            return json_response(
+                StatusCode::OK,
+                &error_body(
+                    "unavailable",
+                    "Code execution is not available for this course yet.",
+                    false,
+                ),
+            );
+        }
         let (module_sort, lesson_sort) = match resolve(token, course_slug.to_string(), lesson_slug.to_string()).await
         {
             Ok(pair) => pair,
@@ -1228,6 +1245,24 @@ mod guided_lesson {
             assert_eq!(response.status(), StatusCode::OK);
             let body = run(response_json(response));
             assert_eq!(body["passed"], Value::Bool(true));
+        }
+
+        #[test]
+        fn guided_endpoint_refuses_c_and_java_execution_before_the_sandbox() {
+            for slug in ["c-programming-basic", "java-programming-basic"] {
+                let response = run(guided_run_with_session(
+                    post(r#"{"action":"check","step_id":"guided-hello","source":"int main(void) { return 0; }","answer":""}"#),
+                    session(),
+                    slug,
+                    "from-source-to-running-program",
+                    ok_resolver(1),
+                ));
+                assert_eq!(response.status(), StatusCode::OK, "{slug} must refuse cleanly");
+                let body = run(response_json(response));
+                assert_eq!(body["ok"], Value::Bool(false), "{slug} must not execute");
+                assert_eq!(body["error"], "unavailable", "{slug} refusal reason");
+                assert_eq!(body["passed"], Value::Bool(false), "{slug} must never pass unchecked");
+            }
         }
 
         #[test]
@@ -2221,6 +2256,9 @@ async fn main() {
         let Some((_token, _sub, _)) = session_from_headers(req.headers()) else {
             return redirect_to("/login");
         };
+        if !edunexa::app::course_code_execution_available(Some(course_slug)) {
+            return redirect_to(&lesson_url);
+        }
         let bytes = axum::body::to_bytes(req.into_body(), 1_000_000)
             .await
             .unwrap_or_default();

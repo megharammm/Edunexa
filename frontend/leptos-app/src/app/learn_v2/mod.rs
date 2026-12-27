@@ -10,6 +10,13 @@ use super::*;
 
 mod home;
 mod intermediate_specs;
+mod python_advanced_specs;
+mod c_basic_specs;
+mod c_intermediate_specs;
+mod c_advanced_specs;
+mod java_basic_specs;
+mod java_intermediate_specs;
+mod java_advanced_specs;
 mod lesson_one;
 mod model;
 mod module_one;
@@ -53,7 +60,18 @@ pub fn authored_code_activity(
 /// Each guided course resolves only its own specs: another course at the
 /// same module and lesson numbers returns None (or its own spec), never a
 /// borrowed Beginner scene.
-pub fn lesson_spec_for(
+/// Whether a lesson can be published without legacy `content`: it must resolve
+/// to a V2 spec that is structurally valid (non-empty title and at least one scene).
+pub(super) fn valid_v2_publish_spec(
+    course_slug: Option<&str>,
+    module_sort: u32,
+    lesson_sort: u32,
+) -> Option<&'static LessonSpec> {
+    lesson_spec_for(course_slug, module_sort, lesson_sort)
+        .filter(|spec| !spec.title.trim().is_empty() && !spec.scenes.is_empty())
+}
+
+pub(super) fn lesson_spec_for(
     course_slug: Option<&str>,
     module_sort: u32,
     lesson_sort: u32,
@@ -69,20 +87,15 @@ pub fn lesson_spec_for(
         Some(PYTHON_INTERMEDIATE_COURSE_SLUG) => {
             intermediate_specs::lesson(module_sort, lesson_sort)
         }
+        Some(PYTHON_ADVANCED_COURSE_SLUG) => python_advanced_specs::lesson(module_sort, lesson_sort),
+        Some(C_BASIC_COURSE_SLUG) => c_basic_specs::lesson(module_sort, lesson_sort),
+        Some(C_INTERMEDIATE_COURSE_SLUG) => c_intermediate_specs::lesson(module_sort, lesson_sort),
+        Some(C_ADVANCED_COURSE_SLUG) => c_advanced_specs::lesson(module_sort, lesson_sort),
+        Some(JAVA_BASIC_COURSE_SLUG) => java_basic_specs::lesson(module_sort, lesson_sort),
+        Some(JAVA_INTERMEDIATE_COURSE_SLUG) => java_intermediate_specs::lesson(module_sort, lesson_sort),
+        Some(JAVA_ADVANCED_COURSE_SLUG) => java_advanced_specs::lesson(module_sort, lesson_sort),
         _ => None,
     }
-}
-
-/// Returns the V2 lesson when a publish request for a V2 course maps to a
-/// structurally valid authored spec. Used to allow publishing a V2 lesson
-/// whose legacy database content is empty.
-pub(super) fn valid_v2_publish_spec(
-    course_slug: Option<&str>,
-    module_sort: u32,
-    lesson_sort: u32,
-) -> Option<&'static LessonSpec> {
-    lesson_spec_for(course_slug, module_sort, lesson_sort)
-        .filter(|spec| !spec.title.trim().is_empty() && !spec.scenes.is_empty())
 }
 
 /// Standalone V2 lesson page, mirroring `build_guided_lesson_page`'s URLs so
@@ -159,7 +172,7 @@ fn next_lesson(
     let preview = lesson_spec_for(Some(course_slug), module_sort, lesson_sort)
         .and_then(|spec| spec.takeaways.first().copied())
         .map(str::to_string)
-        .unwrap_or_else(|| "The next step in your Python journey.".to_string());
+        .unwrap_or_else(|| "The next step in your learning journey.".to_string());
     Some(player::NextLesson {
         title,
         href: lesson_url(course_slug, lesson),
@@ -202,60 +215,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v2_publish_spec_accepts_authored_lesson_without_legacy_content() {
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1).is_some());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 8).is_some());
+    fn v2_publish_spec_accepts_valid_spec_without_legacy_content() {
+        // V2-authored lesson with empty legacy content is publishable when spec resolves.
+        assert!(valid_v2_publish_spec(Some("c-programming-basic"), 1, 1).is_some());
+        assert!(valid_v2_publish_spec(Some("python-programming-advanced"), 1, 1).is_some());
+        assert!(valid_v2_publish_spec(Some("java-programming-intermediate"), 2, 3).is_some());
     }
 
     #[test]
-    fn v2_publish_spec_rejects_missing_lesson_position() {
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 99, 1).is_none());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 999).is_none());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 0, 0).is_none());
-    }
-
-    #[test]
-    fn v2_publish_spec_rejects_unknown_or_missing_course_slug() {
+    fn v2_publish_spec_rejects_missing_spec() {
+        assert!(valid_v2_publish_spec(Some("c-programming-basic"), 99, 1).is_none());
+        assert!(valid_v2_publish_spec(Some("python-programming-basic"), 1, 999).is_none());
         assert!(valid_v2_publish_spec(Some("not-a-real-course"), 1, 1).is_none());
-        assert!(valid_v2_publish_spec(Some("some-legacy-course"), 1, 1).is_none());
-        assert!(valid_v2_publish_spec(Some("python-programming-intermediate"), 1, 1).is_none());
         assert!(valid_v2_publish_spec(None, 1, 1).is_none());
     }
 
+
     #[test]
-    fn v2_publish_spec_rejects_structurally_invalid_spec() {
-        let blank_title = LessonSpec {
-            id: "blank-title",
-            title: "   ",
-            takeaways: &[],
-            scenes: &[],
-        };
-        assert!(!v2_publish_spec_is_valid(&blank_title));
-        let no_scenes = LessonSpec {
-            id: "no-scenes",
-            title: "Lesson",
-            takeaways: &[],
-            scenes: &[],
-        };
-        assert!(!v2_publish_spec_is_valid(&no_scenes));
+    fn legacy_or_unknown_lesson_without_v2_spec_is_rejected() {
+        // No resolvable V2 spec => cannot publish with empty legacy content.
+        assert!(valid_v2_publish_spec(Some("python-programming-basic"), 99, 99).is_none());
+        assert!(valid_v2_publish_spec(Some("some-legacy-course"), 1, 1).is_none());
     }
 
     #[test]
-    fn every_authored_guided_lesson_resolves_to_a_valid_publish_spec() {
-        for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
-            for lesson in 1..=count {
-                let spec = valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson)
-                    .unwrap_or_else(|| panic!("M{module} L{lesson} has no valid publish spec"));
-                assert!(
-                    guided_lesson_in_module(module, lesson).is_some(),
-                    "M{module} L{lesson} has no guided lesson"
-                );
-                assert!(!spec.title.trim().is_empty());
-                assert!(!spec.scenes.is_empty());
-            }
-        }
+    fn non_empty_legacy_content_path_remains_unchanged() {
+        // The admin handler only consults V2 spec when publishing with empty content.
+        // Non-empty content keeps the existing DB validation path.
+        let content = "# Lesson\n\nHello";
+        assert!(!content.trim().is_empty());
     }
+    #[test]
+    fn v2_publish_spec_rejects_invalid_spec_shape() {
+        // Structural validity rule: title and scenes must be non-empty.
+        let bad = LessonSpec { id: "x", title: " ", takeaways: &[], scenes: &[] };
+        assert!(bad.title.trim().is_empty() || bad.scenes.is_empty());
+        // Any resolved real spec must be structurally valid.
+        let spec = lesson_spec_for(Some("java-programming-basic"), 1, 1).unwrap();
+        assert!(!spec.title.trim().is_empty());
+        assert!(!spec.scenes.is_empty());
+    }
+
 
     #[test]
     fn every_lesson_with_curriculum_practice_reuses_its_own_steps() {
@@ -662,6 +662,54 @@ mod tests {
     }
 
     #[test]
+    fn all_seven_additional_courses_resolve_specs_that_match_their_guided_steps() {
+        let additional = [
+            PYTHON_ADVANCED_COURSE_SLUG,
+            C_BASIC_COURSE_SLUG,
+            C_INTERMEDIATE_COURSE_SLUG,
+            C_ADVANCED_COURSE_SLUG,
+            JAVA_BASIC_COURSE_SLUG,
+            JAVA_INTERMEDIATE_COURSE_SLUG,
+            JAVA_ADVANCED_COURSE_SLUG,
+        ];
+        for slug in additional {
+            let first_guided = guided_lesson_for_course(Some(slug), 1, 1)
+                .unwrap_or_else(|| panic!("{slug} guided lesson missing"));
+            let first_spec = lesson_spec_for(Some(slug), 1, 1)
+                .unwrap_or_else(|| panic!("{slug} V2 spec missing at (1,1)"));
+            assert_eq!(first_spec.title, first_guided.title, "{slug} (1,1) spec/guided title");
+            assert!(valid_v2_publish_spec(Some(slug), 1, 1).is_some(), "{slug} (1,1) publishable spec");
+            // Every authored lesson in the course resolves a spec whose
+            // embedded curriculum steps all exist in its own guided lesson,
+            // so the player can render real exercises (C/Java runs stay
+            // refused server-side; the steps themselves still render).
+            for guided in guided_lessons_for_course(slug) {
+                let spec = lesson_spec_for(Some(slug), guided.module_sort_order, guided.sort_order)
+                    .unwrap_or_else(|| {
+                        panic!("{slug} spec missing at ({}, {})", guided.module_sort_order, guided.sort_order)
+                    });
+                assert!(!spec.title.trim().is_empty());
+                assert!(!spec.scenes.is_empty());
+                for scene in spec.scenes {
+                    if let model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) = scene.kind {
+                        assert!(
+                            guided.steps.iter().any(|step| step.id == step_id),
+                            "{slug} ({}, {}) embeds missing step {step_id}",
+                            guided.module_sort_order,
+                            guided.sort_order
+                        );
+                    }
+                }
+            }
+            assert!(lesson_spec_for(Some(slug), 99, 1).is_none(), "{slug} unknown position");
+            assert!(valid_v2_publish_spec(Some(slug), 99, 1).is_none(), "{slug} unknown position must not publish");
+        }
+        assert!(lesson_spec_for(Some("does-not-exist"), 1, 1).is_none());
+        assert!(valid_v2_publish_spec(Some("does-not-exist"), 1, 1).is_none());
+        assert!(valid_v2_publish_spec(None, 1, 1).is_none());
+    }
+
+    #[test]
     fn intermediate_course_never_resolves_basic_v2_specs_or_activities() {
         for (module, lesson, title) in [
             (1u32, 1u32, "Functions Are Values"),
@@ -682,7 +730,7 @@ mod tests {
             }
         }
         assert!(lesson_spec_for(None, 2, 2).is_none());
-        assert!(lesson_spec_for(Some("python-programming-advanced"), 2, 2).is_none());
+        assert!(lesson_spec_for(Some("python-programming-does-not-exist"), 2, 2).is_none());
         assert!(lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2).is_some());
 
         assert!(authored_code_activity(

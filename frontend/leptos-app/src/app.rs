@@ -4190,7 +4190,10 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
 ];
 
 pub fn project_def_by_id(id: &str) -> Option<&'static ProjectDef> {
-    PROJECT_DEFS.iter().find(|def| def.id == id)
+    PROJECT_DEFS
+        .iter()
+        .find(|def| def.id == id)
+        .or_else(|| INTERMEDIATE_PROJECT_DEFS.iter().find(|def| def.id == id))
 }
 
 pub fn project_def_by_module_lesson(
@@ -11342,6 +11345,13 @@ pub use crate::python_curriculum::{
     BEGINNER_FINAL_PROJECT_BRIEF as GUIDED_BEGINNER_FINAL_PROJECT_BRIEF,
 };
 
+pub const PYTHON_ADVANCED_COURSE_SLUG: &str = "python-programming-advanced";
+pub const C_BASIC_COURSE_SLUG: &str = "c-programming-basic";
+pub const C_INTERMEDIATE_COURSE_SLUG: &str = "c-programming-intermediate";
+pub const C_ADVANCED_COURSE_SLUG: &str = "c-programming-advanced";
+pub const JAVA_BASIC_COURSE_SLUG: &str = "java-programming-basic";
+pub const JAVA_INTERMEDIATE_COURSE_SLUG: &str = "java-programming-intermediate";
+pub const JAVA_ADVANCED_COURSE_SLUG: &str = "java-programming-advanced";
 pub const GUIDED_STORAGE_VERSION: u32 = 1;
 pub const MAX_GUIDED_ANSWER_LENGTH: usize = 5000;
 pub const MAX_GUIDED_DRAFT_LENGTH: usize = 20000;
@@ -11364,25 +11374,37 @@ pub fn is_python_guided_lesson(
     guided_lesson_for_course(course_slug, module, lesson).is_some()
 }
 
-/// Whether publishing a lesson with empty legacy content is allowed because
-/// the lesson belongs to a V2 course and resolves to a valid authored spec.
-pub fn valid_v2_publish_spec(
-    course_slug: Option<&str>,
-    module_sort: u32,
-    lesson_sort: u32,
-) -> bool {
+/// V2 lessons may be published without legacy DB content when a valid V2 spec exists.
+pub fn valid_v2_publish_spec(course_slug: Option<&str>, module_sort: u32, lesson_sort: u32) -> bool {
     learn_v2::valid_v2_publish_spec(course_slug, module_sort, lesson_sort).is_some()
 }
 
 pub fn is_guided_course_slug(course_slug: Option<&str>) -> bool {
     matches!(
         course_slug,
-        Some(PYTHON_GUIDED_COURSE_SLUG) | Some(PYTHON_INTERMEDIATE_COURSE_SLUG)
+        Some(PYTHON_GUIDED_COURSE_SLUG)
+            | Some(PYTHON_INTERMEDIATE_COURSE_SLUG)
+            | Some(PYTHON_ADVANCED_COURSE_SLUG)
+            | Some(C_BASIC_COURSE_SLUG)
+            | Some(C_INTERMEDIATE_COURSE_SLUG)
+            | Some(C_ADVANCED_COURSE_SLUG)
+            | Some(JAVA_BASIC_COURSE_SLUG)
+            | Some(JAVA_INTERMEDIATE_COURSE_SLUG)
+            | Some(JAVA_ADVANCED_COURSE_SLUG)
     )
 }
 
-pub fn guided_lesson(sort_order: u32) -> Option<&'static GuidedLesson> {
-    crate::python_curriculum::lesson_by_sort_order(sort_order)
+/// Only Python courses may execute student code through the guided-run
+/// endpoint. C and Java lessons render their authored steps, but execution
+/// stays unavailable until an approved runner exists: the server must never
+/// feed C/Java source to the Python sandbox.
+pub fn course_code_execution_available(course_slug: Option<&str>) -> bool {
+    matches!(
+        course_slug,
+        Some(PYTHON_GUIDED_COURSE_SLUG)
+            | Some(PYTHON_INTERMEDIATE_COURSE_SLUG)
+            | Some(PYTHON_ADVANCED_COURSE_SLUG)
+    )
 }
 
 /// Every guided lesson lookup carries the course slug. The two Python courses
@@ -11414,6 +11436,50 @@ pub fn guided_lessons_for_course(course_slug: &str) -> Vec<&'static GuidedLesson
             .chain(PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
             .chain(PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.iter())
             .chain(PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS.iter())
+            .collect(),
+        PYTHON_ADVANCED_COURSE_SLUG => crate::python_curriculum::PYTHON_ADVANCED_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_FOUR_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_FIVE_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_SIX_LESSONS.iter())
+            .collect(),
+        C_BASIC_COURSE_SLUG => crate::python_curriculum::C_BASIC_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::C_BASIC_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::C_BASIC_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::C_BASIC_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        C_INTERMEDIATE_COURSE_SLUG => crate::python_curriculum::C_INTERMEDIATE_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::C_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::C_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::C_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        C_ADVANCED_COURSE_SLUG => crate::python_curriculum::C_ADVANCED_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::C_ADVANCED_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::C_ADVANCED_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::C_ADVANCED_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        JAVA_BASIC_COURSE_SLUG => crate::python_curriculum::JAVA_BASIC_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::JAVA_BASIC_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_BASIC_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_BASIC_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        JAVA_INTERMEDIATE_COURSE_SLUG => crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        JAVA_ADVANCED_COURSE_SLUG => crate::python_curriculum::JAVA_ADVANCED_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::JAVA_ADVANCED_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_ADVANCED_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_ADVANCED_MODULE_FOUR_LESSONS.iter())
             .collect(),
         _ => Vec::new(),
     }
@@ -15455,12 +15521,31 @@ mod guided_tests {
         assert_eq!(module_one_steps, 70);
         assert_eq!(guided_lessons_for_course(PYTHON_GUIDED_COURSE_SLUG).len(), 20);
         assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 36);
-        assert!(guided_lessons_for_course("python-programming-advanced").is_empty());
+        assert!(guided_lessons_for_course("python-programming-does-not-exist").is_empty());
 
         assert!(is_guided_course_slug(Some(PYTHON_GUIDED_COURSE_SLUG)));
         assert!(is_guided_course_slug(Some(PYTHON_INTERMEDIATE_COURSE_SLUG)));
-        assert!(!is_guided_course_slug(Some("python-programming-advanced")));
+        assert!(is_guided_course_slug(Some(PYTHON_ADVANCED_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(C_BASIC_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(C_INTERMEDIATE_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(C_ADVANCED_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(JAVA_BASIC_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(JAVA_INTERMEDIATE_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(JAVA_ADVANCED_COURSE_SLUG)));
+        assert!(!is_guided_course_slug(Some("python-programming-does-not-exist")));
         assert!(!is_guided_course_slug(None));
+        // Execution matrix: only Python courses may run student code.
+        assert!(course_code_execution_available(Some(PYTHON_GUIDED_COURSE_SLUG)));
+        assert!(course_code_execution_available(Some(PYTHON_INTERMEDIATE_COURSE_SLUG)));
+        assert!(course_code_execution_available(Some(PYTHON_ADVANCED_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(C_BASIC_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(C_INTERMEDIATE_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(C_ADVANCED_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(JAVA_BASIC_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(JAVA_INTERMEDIATE_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(JAVA_ADVANCED_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some("python-programming-does-not-exist")));
+        assert!(!course_code_execution_available(None));
 
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1));
         assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 6));
@@ -15495,7 +15580,7 @@ mod guided_tests {
             Some("Module 1 Assessment")
         );
         assert!(guided_lesson_for_course(None, 2, 1).is_none());
-        assert!(guided_lesson_for_course(Some("python-programming-advanced"), 2, 1).is_none());
+        assert!(guided_lesson_for_course(Some("python-programming-does-not-exist"), 2, 1).is_none());
 
         // The same route slug and module number belong to different lessons
         // in the two courses and must resolve within the selected course.
@@ -15517,12 +15602,68 @@ mod guided_tests {
     }
 
     #[test]
+    fn all_nine_guided_courses_resolve_their_authored_first_lessons() {
+        // (slug, lesson count, Module 1 Lesson 1 title, code execution allowed)
+        let courses: &[(&str, usize, &str, bool)] = &[
+            (PYTHON_GUIDED_COURSE_SLUG, 20, "Understanding Programming and Algorithms", true),
+            (PYTHON_INTERMEDIATE_COURSE_SLUG, 36, "Functions Are Values", true),
+            (PYTHON_ADVANCED_COURSE_SLUG, 39, "Decorators in Depth", true),
+            (C_BASIC_COURSE_SLUG, 23, "From Source to Running Program", false),
+            (C_INTERMEDIATE_COURSE_SLUG, 21, "Functions and Prototypes", false),
+            (C_ADVANCED_COURSE_SLUG, 21, "Bitwise Operations and Masks", false),
+            (JAVA_BASIC_COURSE_SLUG, 22, "Source to Screen: How Java Runs Your Code", false),
+            (JAVA_INTERMEDIATE_COURSE_SLUG, 21, "Methods and Overloading", false),
+            (JAVA_ADVANCED_COURSE_SLUG, 20, "Generics Fundamentals", false),
+        ];
+        for &(slug, count, first_title, code_allowed) in courses {
+            assert!(is_guided_course_slug(Some(slug)), "{slug} must be guided");
+            assert_eq!(course_code_execution_available(Some(slug)), code_allowed, "{slug} execution matrix");
+            assert_eq!(guided_lessons_for_course(slug).len(), count, "{slug} lesson count");
+            let first = guided_lesson_for_course(Some(slug), 1, 1)
+                .unwrap_or_else(|| panic!("{slug} Module 1 Lesson 1 must resolve"));
+            assert_eq!(first.title, first_title, "{slug} first lesson title");
+            assert_eq!(first.course_slug, slug, "{slug} lesson must carry its own slug");
+            assert!(!first.steps.is_empty(), "{slug} first lesson steps");
+            assert!(
+                guided_lesson_for_course(Some(slug), 99, 1).is_none(),
+                "{slug} unknown module must fail safely"
+            );
+            assert!(
+                guided_lesson_for_course(Some(slug), 1, 999).is_none(),
+                "{slug} unknown lesson must fail safely"
+            );
+        }
+        assert!(guided_lesson_for_course(None, 1, 1).is_none());
+        assert!(guided_lesson_for_course(Some("does-not-exist"), 1, 1).is_none());
+        assert!(guided_lessons_for_course("does-not-exist").is_empty());
+    }
+
+    #[test]
+    fn additional_courses_resolve_lessons_by_route_slug_within_their_own_course() {
+        assert_eq!(
+            guided_lesson_by_route_slug(C_BASIC_COURSE_SLUG, "from-source-to-running-program")
+                .map(|l| (l.module_sort_order, l.sort_order)),
+            Some((1, 1))
+        );
+        assert_eq!(
+            guided_lesson_by_route_slug(JAVA_ADVANCED_COURSE_SLUG, "generics-fundamentals")
+                .map(|l| (l.module_sort_order, l.sort_order)),
+            Some((1, 1))
+        );
+        // A Basic route slug must never resolve inside a C/Java course.
+        assert!(
+            guided_lesson_by_route_slug(C_BASIC_COURSE_SLUG, "understanding-programming-and-algorithms").is_none()
+        );
+        assert!(guided_lesson_by_route_slug("does-not-exist", "from-source-to-running-program").is_none());
+    }
+
+    #[test]
     fn intermediate_course_never_borrows_basic_projects_validators_or_v2_content() {
         assert!(project_def_for_course_module_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
         assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5).is_none());
         assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 10).is_none());
         assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 8).is_none());
-        assert!(project_def_for_course_module_lesson(Some("python-programming-advanced"), 2, 5).is_none());
+        assert!(project_def_for_course_module_lesson(Some("python-programming-does-not-exist"), 2, 5).is_none());
         assert!(is_python_project_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 10));
         assert!(!is_python_project_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5));
         assert!(project_def_for_lesson(
@@ -21707,7 +21848,11 @@ fn build_lesson_dialog(
                     }.into_any());
                 }
                 children.push(view! { <div class="course-learning-lessons">{lesson_views}</div> }.into_any());
-                for def in PROJECT_DEFS {
+                let project_defs: &'static [ProjectDef] = match course.slug.as_deref() {
+                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG) => INTERMEDIATE_PROJECT_DEFS,
+                    _ => PROJECT_DEFS,
+                };
+                for def in project_defs {
                     if def.module_sort_order as i64 != module.sort_order {
                         continue;
                     }
@@ -22045,7 +22190,10 @@ fn build_dialog_for(
     // Guided host lessons are assessment lessons and must open as lessons.
     if active_project.is_none() {
         if let Some(selected_id) = selected_lesson_id.as_deref() {
-            active_project = PROJECT_DEFS.iter().find_map(|def| {
+            active_project = PROJECT_DEFS
+                .iter()
+                .chain(INTERMEDIATE_PROJECT_DEFS.iter())
+                .find_map(|def| {
                 detail.modules.iter().find_map(|module| {
                     if module.sort_order as u32 != def.module_sort_order {
                         return None;
@@ -24087,9 +24235,11 @@ fn CoursesPage() -> impl IntoView {
                                 }
                                 }
                                 let d = &src.catalogue;
-                                // The Python course's learning home and stage pages
-                                // are the V2 experience; other courses keep the
-                                // existing overview and stage pages.
+                                // Every guided course slug shares the one V2
+                                // learning home (course overview, stage pages,
+                                // continue learning, progress). Only the course
+                                // data differs; unknown slugs keep the legacy
+                                // overview/stage pages below.
                                 let v2_home_view = if lesson_slug_for_dialog_outer.is_none()
                                     && project_param.is_none()
                                     && !resume_flag
@@ -24097,11 +24247,9 @@ fn CoursesPage() -> impl IntoView {
                                     src.course
                                         .as_ref()
                                         .filter(|course| {
-                                            matches!(
+                                            is_guided_course_slug(Some(
                                                 course_slug_of(course).as_str(),
-                                                PYTHON_GUIDED_COURSE_SLUG
-                                                    | PYTHON_INTERMEDIATE_COURSE_SLUG
-                                            )
+                                            ))
                                         })
                                         .and_then(|_| {
                                             learn_v2::build_course_home(

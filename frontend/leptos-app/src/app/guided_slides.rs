@@ -1245,6 +1245,63 @@ mod slide_tests {
     }
 
     #[test]
+    fn c_basic_selection_resolves_guided_lesson_and_v2_spec() {
+        // Mirrors a published staging row: empty legacy content, published.
+        let course = Course {
+            id: "course-c-basic".to_string(),
+            title: Some("C Programming - Basic".to_string()),
+            slug: Some(C_BASIC_COURSE_SLUG.to_string()),
+            description: None,
+            programming_language: Some("C".to_string()),
+            level: Some("Basic".to_string()),
+            price_inr: None,
+            created_at: None,
+        };
+        let module = ModuleData {
+            id: "module-c-basic-1".to_string(),
+            title: "First Steps in C".to_string(),
+            description: None,
+            sort_order: 1,
+            lessons: vec![LessonData {
+                id: "lesson-c-basic-1".to_string(),
+                title: "From Source to Running Program".to_string(),
+                content: String::new(),
+                sort_order: 1,
+                is_published: true,
+            }],
+        };
+        let detail = CourseDetail {
+            modules: vec![module],
+            ..CourseDetail::default()
+        };
+        let (_, selected, guided) = guided_lesson_for_selection(
+            &course,
+            &detail,
+            Some("from-source-to-running-program"),
+            false,
+        )
+        .expect("published C Basic lesson must resolve as guided");
+        assert_eq!(selected.id, "lesson-c-basic-1");
+        assert_eq!(guided.title, "From Source to Running Program");
+        assert_eq!(
+            guided_lesson_for_route(Some(C_BASIC_COURSE_SLUG), Some("from-source-to-running-program"))
+                .map(|g| g.title),
+            Some("From Source to Running Program")
+        );
+        // The standalone page prefers the authored V2 spec for this position.
+        let spec = learn_v2::lesson_spec_for(
+            Some(C_BASIC_COURSE_SLUG),
+            guided.module_sort_order,
+            guided.sort_order,
+        )
+        .expect("C Basic (1,1) V2 spec");
+        assert_eq!(spec.title, guided.title);
+        // Unknown course and unknown lesson slug never resolve.
+        assert!(guided_lesson_for_route(Some("does-not-exist"), Some("from-source-to-running-program")).is_none());
+        assert!(guided_lesson_for_selection(&course, &detail, Some("no-such-lesson"), false).is_none());
+    }
+
+    #[test]
     fn guided_route_detection_matches_curriculum_titles() {
         assert!(guided_lesson_for_route(
             Some(PYTHON_GUIDED_COURSE_SLUG),
