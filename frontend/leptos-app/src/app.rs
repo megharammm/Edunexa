@@ -9296,6 +9296,16 @@ pub fn is_python_guided_lesson(
         && guided_lesson_in_module(module_sort_order as u32, lesson_sort_order as u32).is_some()
 }
 
+/// Whether publishing a lesson with empty legacy content is allowed because
+/// the lesson belongs to a V2 course and resolves to a valid authored spec.
+pub fn valid_v2_publish_spec(
+    course_slug: Option<&str>,
+    module_sort: u32,
+    lesson_sort: u32,
+) -> bool {
+    learn_v2::valid_v2_publish_spec(course_slug, module_sort, lesson_sort).is_some()
+}
+
 pub fn guided_lesson(sort_order: u32) -> Option<&'static GuidedLesson> {
     crate::python_curriculum::lesson_by_sort_order(sort_order)
 }
