@@ -5131,9 +5131,15 @@ enum PyVal {
     Generator(GeneratorRef),
     /// An in-memory text file (see the open builtin).
     File(FileRef),
-    /// A whitelisted builtin module (json); attributes resolve to
-    /// fixed builtin callables, never to host objects.
+    /// A whitelisted builtin module (json/functools/dataclasses);
+    /// attributes resolve to fixed builtin callables, never host objects.
     Module(String),
+    /// Marker returned by dataclasses.field(...) before the enclosing
+    /// class definition consumes it as a field default specification.
+    DataclassField {
+        default: Option<Box<PyVal>>,
+        factory: Option<Box<PyVal>>,
+    },
 }
 
 /// The only data super() carries: where to continue lookup and which instance
@@ -5339,12 +5345,85 @@ struct ClassData {
     attributes: std::sync::Mutex<std::collections::HashMap<String, PyVal>>,
     /// Single parent class, if any. Immutable once the class is created.
     base: Option<ClassRef>,
+    /// Narrow dataclass support (see DataclassSpec) when @dataclass
+    /// decorated this class; None for ordinary classes.
+    dataclass: Option<DataclassSpec>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct DataclassFieldSpec {
+    name: String,
+    default: Option<PyVal>,
+    factory: Option<PyVal>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+struct DataclassSpec {
+    fields: Vec<DataclassFieldSpec>,
+    frozen: bool,
+    eq: bool,
+    repr: bool,
+    slots: bool,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Copy, Debug, Default)]
+struct DataclassOptions {
+    frozen: bool,
+    eq: bool,
+    repr: bool,
+    slots: bool,
+}
+
+#[cfg(feature = "ssr")]
+fn dataclass_callable_expr(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::Name(n) => n.id.as_str() == "dataclass",
+        ast::Expr::Attribute(a) => {
+            a.attr.as_str() == "dataclass"
+                && matches!(&*a.value, ast::Expr::Name(n) if n.id.as_str() == "dataclasses")
+        }
+        _ => false,
+    }
+}
+
+/// Parses the narrow @dataclass forms the curriculum uses. Returns None
+/// for anything else (other decorators keep their existing rejection).
+#[cfg(feature = "ssr")]
+fn parse_dataclass_decorator(expr: &ast::Expr) -> Option<DataclassOptions> {
+    let mut options = DataclassOptions { frozen: false, eq: true, repr: true, slots: false };
+    match expr {
+        e if dataclass_callable_expr(e) => Some(options),
+        ast::Expr::Call(call) if dataclass_callable_expr(&call.func) => {
+            if !call.args.is_empty() {
+                return None;
+            }
+            for kw in &call.keywords {
+                let key = kw.arg.as_ref()?.to_string();
+                let ast::Expr::Constant(c) = &kw.value else { return None };
+                let ast::Constant::Bool(value) = c.value else { return None };
+                match key.as_str() {
+                    "frozen" => options.frozen = value,
+                    "eq" => options.eq = value,
+                    "repr" => options.repr = value,
+                    "slots" => options.slots = value,
+                    "order" if !value => {}
+                    _ => return None,
+                }
+            }
+            Some(options)
+        }
+        _ => None,
+    }
 }
 
 /// The only special method names a class may define in this workspace.
 #[cfg(feature = "ssr")]
 const SUPPORTED_DUNDER_METHODS: &[&str] = &[
     "__init__", "__str__", "__repr__", "__eq__", "__len__", "__enter__", "__exit__",
+    "__post_init__",
 ];
 
 #[cfg(feature = "ssr")]
@@ -5597,6 +5676,7 @@ fn py_type_name(value: &PyVal) -> &'static str {
         PyVal::Generator(_) => "generator",
         PyVal::File(_) => "file",
         PyVal::Module(_) => "module",
+        PyVal::DataclassField { .. } => "Field",
     }
 }
 
@@ -5611,7 +5691,7 @@ fn py_truthy(value: &PyVal) -> bool {
         PyVal::List(items) | PyVal::Set(items) => !items.is_empty(),
         PyVal::Tuple(items) => !items.is_empty(),
         PyVal::Dict(pairs) => !pairs.is_empty(),
-        PyVal::Builtin(_) | PyVal::Func(_) | PyVal::Closure(_) | PyVal::Generator(_) | PyVal::File(_) | PyVal::Module(_) => true,
+        PyVal::Builtin(_) | PyVal::Func(_) | PyVal::Closure(_) | PyVal::Generator(_) | PyVal::File(_) | PyVal::Module(_) | PyVal::DataclassField { .. } => true,
         // Instances are truthy by default; __len__ is not consulted for truthiness.
         PyVal::Class(_) | PyVal::Instance(_) => true,
         PyVal::Super(_) => true,
@@ -5690,6 +5770,7 @@ fn py_to_str(value: &PyVal) -> String {
         }
         PyVal::File(_) => "<file>".to_string(),
         PyVal::Module(module) => format!("<module '{module}'>"),
+        PyVal::DataclassField { .. } => "<dataclass field>".to_string(),
         // Never show the wrapped class or instance: no internals leak.
         PyVal::Super(_) => "<super object>".to_string(),
         PyVal::Closure(closure) => format!("<function {}>", closure.0.function.name),
@@ -6512,9 +6593,9 @@ impl Interp {
             ast::Stmt::Import(s) => {
                 for alias in &s.names {
                     let module = alias.name.to_string();
-                    if module != "json" && module != "functools" {
+                    if module != "json" && module != "functools" && module != "dataclasses" {
                         return Err(format!(
-                            "PermissionError: Only the json and functools modules are available in this workspace, not '{module}'."
+                            "PermissionError: Only the json, functools and dataclasses modules are available in this workspace, not '{module}'."
                         ));
                     }
                     let bound_name = alias
@@ -6528,17 +6609,17 @@ impl Interp {
             }
             ast::Stmt::ImportFrom(s) => {
                 let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
-                if module != "json" && module != "functools" {
+                if module != "json" && module != "functools" && module != "dataclasses" {
                     return Err(format!(
-                        "PermissionError: Only the json and functools modules are available in this workspace, not '{module}'."
+                        "PermissionError: Only the json, functools and dataclasses modules are available in this workspace, not '{module}'."
                     ));
                 }
                 for alias in &s.names {
                     let imported = alias.name.to_string();
-                    let allowed = if module == "json" {
-                        imported == "dumps" || imported == "loads"
-                    } else {
-                        imported == "wraps"
+                    let allowed = match module.as_str() {
+                        "json" => imported == "dumps" || imported == "loads",
+                        "functools" => imported == "wraps",
+                        _ => imported == "dataclass" || imported == "field",
                     };
                     if !allowed {
                         return Err(format!(
@@ -6664,9 +6745,41 @@ impl Interp {
     /// Executes a class statement. Phase 1 supports a plain class with method
     /// definitions only: no bases, no decorators, no class-level data.
     fn exec_class_def(&mut self, cd: &ast::StmtClassDef) -> Result<Flow, String> {
-        if !cd.decorator_list.is_empty() {
+        let dataclass_options = if cd.decorator_list.is_empty() {
+            None
+        } else if cd.decorator_list.len() == 1 {
+            match parse_dataclass_decorator(&cd.decorator_list[0]) {
+                Some(options) => {
+                    let func_expr = match &cd.decorator_list[0] {
+                        ast::Expr::Call(call) => &*call.func,
+                        other => other,
+                    };
+                    let resolved = self.eval(func_expr)?;
+                    if !matches!(&resolved, PyVal::Builtin(name) if name == "dataclasses.dataclass") {
+                        return Err(
+                            "PermissionError: Only the imported dataclasses.dataclass decorator is supported in this workspace yet."
+                                .to_string(),
+                        );
+                    }
+                    Some(options)
+                }
+                None => {
+                    return Err(
+                        "PermissionError: Decorators are not supported in this workspace yet."
+                            .to_string(),
+                    )
+                }
+            }
+        } else {
             return Err(
-                "PermissionError: Decorators are not supported in this workspace yet.".to_string(),
+                "PermissionError: Decorators are not supported in this workspace yet."
+                    .to_string(),
+            );
+        };
+        if dataclass_options.is_some() && !cd.bases.is_empty() {
+            return Err(
+                "PermissionError: dataclass inheritance is not supported in this workspace yet."
+                    .to_string(),
             );
         }
         if cd.bases.len() > 1 {
@@ -6711,6 +6824,7 @@ impl Interp {
             std::collections::HashMap::new();
         let mut attributes: std::collections::HashMap<String, PyVal> =
             std::collections::HashMap::new();
+        let mut dataclass_fields: Vec<DataclassFieldSpec> = Vec::new();
         for stmt in &cd.body {
             match stmt {
                 ast::Stmt::FunctionDef(fd) => {
@@ -6770,6 +6884,52 @@ impl Interp {
                         methods.insert(fname, MethodEntry { function, access });
                     }
                 }
+                ast::Stmt::AnnAssign(a) => {
+                    if dataclass_options.is_none() {
+                        return Err(
+                            "PermissionError: Class bodies support only method definitions and simple name assignments in this workspace."
+                                .to_string(),
+                        );
+                    }
+                    let ast::Expr::Name(target) = &*a.target else {
+                        return Err(
+                            "PermissionError: Class bodies support only simple name assignments in this workspace."
+                                .to_string(),
+                        );
+                    };
+                    let field_name = target.id.to_string();
+                    if field_name.starts_with("__") {
+                        return Err(
+                            "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                                .to_string(),
+                        );
+                    }
+                    if dataclass_fields.len() >= MAX_COLLECTION_ITEMS {
+                        return Err(
+                            "OverflowError: dataclass has too many fields for this workspace"
+                                .to_string(),
+                        );
+                    }
+                    let (default, factory) = match &a.value {
+                        None => (None, None),
+                        Some(expr) => {
+                            let value = self.eval(expr)?;
+                            match value {
+                                PyVal::DataclassField { default, factory } => {
+                                    (default.map(|boxed| *boxed), factory.map(|boxed| *boxed))
+                                }
+                                PyVal::List(_) | PyVal::Dict(_) | PyVal::Set(_) => {
+                                    return Err(
+                                        "ValueError: mutable default is not allowed in a dataclass: use field(default_factory=...)"
+                                            .to_string(),
+                                    )
+                                }
+                                other => (Some(other), None),
+                            }
+                        }
+                    };
+                    dataclass_fields.push(DataclassFieldSpec { name: field_name, default, factory });
+                }
                 ast::Stmt::Assign(a) => {
                     if a.targets.len() != 1 {
                         return Err(
@@ -6816,11 +6976,50 @@ impl Interp {
                 }
             }
         }
+        let dataclass_spec = match dataclass_options {
+            Some(options) => {
+                if methods.contains_key("__init__") {
+                    return Err(
+                        "PermissionError: a dataclass with generated __init__ must not define __init__ in this workspace."
+                            .to_string(),
+                    );
+                }
+                let mut seen_default = false;
+                let mut seen_names: Vec<String> = Vec::new();
+                for field in &dataclass_fields {
+                    if seen_names.contains(&field.name) {
+                        return Err(format!(
+                            "TypeError: duplicate dataclass field '{}'",
+                            field.name
+                        ));
+                    }
+                    seen_names.push(field.name.clone());
+                    let has_default = field.default.is_some() || field.factory.is_some();
+                    if has_default {
+                        seen_default = true;
+                    } else if seen_default {
+                        return Err(format!(
+                            "TypeError: non-default argument '{}' follows default argument",
+                            field.name
+                        ));
+                    }
+                }
+                Some(DataclassSpec {
+                    fields: dataclass_fields,
+                    frozen: options.frozen,
+                    eq: options.eq,
+                    repr: options.repr,
+                    slots: options.slots,
+                })
+            }
+            None => None,
+        };
         let class = ClassRef(std::sync::Arc::new(ClassData {
             name: class_name.clone(),
             methods,
             attributes: std::sync::Mutex::new(attributes),
             base,
+            dataclass: dataclass_spec,
         }));
         self.set_var(&class_name, PyVal::Class(class));
         Ok(Flow::Normal)
@@ -6896,6 +7095,13 @@ impl Interp {
                 match self.eval(&a.value)? {
                     PyVal::Instance(instance) => {
                         let class = instance.class()?;
+                        if let Some(spec) = &class.0.dataclass {
+                            if spec.frozen {
+                                return Err(format!(
+                                    "FrozenInstanceError: cannot assign to field '{name}'"
+                                ));
+                            }
+                        }
                         if let Some((owner, entry)) = find_method(&class, &name) {
                             if let MethodAccess::Property { setter } = &entry.access {
                                 let Some(setter) = setter.clone() else {
@@ -7027,6 +7233,16 @@ impl Interp {
                 }
                 match self.eval(&a.value)? {
                     PyVal::Instance(instance) => {
+                        {
+                            let class = instance.class()?;
+                            if let Some(spec) = &class.0.dataclass {
+                                if spec.frozen {
+                                    return Err(format!(
+                                        "FrozenInstanceError: cannot assign to field '{name}'"
+                                    ));
+                                }
+                            }
+                        }
                         let mut data = instance.lock()?;
                         if data.attributes.contains_key(&name) {
                             data.attributes.insert(name, new_value);
@@ -7384,6 +7600,7 @@ impl Interp {
                     PyVal::Module(module) => {
                         if (module == "json" && (name == "dumps" || name == "loads"))
                             || (module == "functools" && name == "wraps")
+                            || (module == "dataclasses" && (name == "dataclass" || name == "field"))
                         {
                             Ok(PyVal::Builtin(format!("{module}.{name}")))
                         } else {
@@ -7989,6 +8206,7 @@ impl Interp {
         if let PyVal::Module(module) = &receiver {
             if (module == "json" && (method == "dumps" || method == "loads"))
                 || (module == "functools" && method == "wraps")
+                || (module == "dataclasses" && (method == "dataclass" || method == "field"))
             {
                 let builtin_name = format!("{module}.{method}");
                 return self.call_builtin(&builtin_name, args, kwargs);
@@ -8116,6 +8334,27 @@ impl Interp {
         };
         let class = instance.class()?;
         let Some((owner, entry)) = find_method(&class, "__eq__") else {
+            if let Some(spec) = class.0.dataclass.clone() {
+                if spec.eq {
+                    let PyVal::Instance(other) = right else {
+                        return Ok(Some(false));
+                    };
+                    let other_class = other.class()?;
+                    if other_class != class {
+                        return Ok(Some(false));
+                    }
+                    let left_data = instance.lock()?;
+                    let right_data = other.lock()?;
+                    let equal = spec.fields.iter().all(|field| {
+                        let left_value =
+                            left_data.attributes.get(&field.name).cloned().unwrap_or(PyVal::None);
+                        let right_value =
+                            right_data.attributes.get(&field.name).cloned().unwrap_or(PyVal::None);
+                        values_equal(&left_value, &right_value)
+                    });
+                    return Ok(Some(equal));
+                }
+            }
             return Ok(None);
         };
         let MethodAccess::Plain = entry.access else {
@@ -8169,6 +8408,27 @@ impl Interp {
                             )),
                         };
                     }
+                }
+            }
+        }
+        if let PyVal::Instance(instance) = value {
+            let class = instance.class()?;
+            if let Some(spec) = &class.0.dataclass {
+                if spec.repr
+                    && find_method(&class, "__str__").is_none()
+                    && find_method(&class, "__repr__").is_none()
+                {
+                    let data = instance.lock()?;
+                    let parts: Vec<String> = spec
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            let field_value =
+                                data.attributes.get(&field.name).cloned().unwrap_or(PyVal::None);
+                            format!("{}={}", field.name, py_repr(&field_value))
+                        })
+                        .collect();
+                    return Ok(format!("{}({})", class.0.name, parts.join(", ")));
                 }
             }
         }
@@ -8522,6 +8782,7 @@ impl Interp {
             methods: std::collections::HashMap::new(),
             attributes: std::sync::Mutex::new(std::collections::HashMap::new()),
             base,
+            dataclass: None,
         }));
         self.exception_classes.insert(name.to_string(), class.clone());
         class
@@ -8549,6 +8810,7 @@ impl Interp {
             methods: std::collections::HashMap::new(),
             attributes: std::sync::Mutex::new(std::collections::HashMap::new()),
             base: Some(base),
+            dataclass: None,
         }));
         self.exception_classes.insert(type_name.to_string(), class.clone());
         class
@@ -8666,6 +8928,66 @@ impl Interp {
             class: class.clone(),
             attributes: std::collections::HashMap::new(),
         })));
+        if let Some(spec) = class.0.dataclass.clone() {
+            if args.len() > spec.fields.len() {
+                return Err(format!(
+                    "TypeError: {}() takes {} positional argument(s) but {} were given",
+                    class.0.name,
+                    spec.fields.len(),
+                    args.len()
+                ));
+            }
+            let mut remaining_kwargs = kwargs;
+            let mut values: Vec<PyVal> = Vec::with_capacity(spec.fields.len());
+            for (index, field) in spec.fields.iter().enumerate() {
+                let kw_pos = remaining_kwargs.iter().position(|(key, _)| key == &field.name);
+                let value = if index < args.len() {
+                    if kw_pos.is_some() {
+                        return Err(format!(
+                            "TypeError: {}() got multiple values for argument '{}'",
+                            class.0.name, field.name
+                        ));
+                    }
+                    args[index].clone()
+                } else if let Some(pos) = kw_pos {
+                    remaining_kwargs.remove(pos).1
+                } else if let Some(default) = &field.default {
+                    default.clone()
+                } else if let Some(factory) = &field.factory {
+                    self.call_callable(factory.clone(), Vec::new(), Vec::new())?
+                } else {
+                    return Err(format!(
+                        "TypeError: {}() missing 1 required positional argument: '{}'",
+                        class.0.name, field.name
+                    ));
+                };
+                values.push(value);
+            }
+            if let Some((unexpected, _)) = remaining_kwargs.first() {
+                return Err(format!(
+                    "TypeError: {}() got an unexpected keyword argument '{}'",
+                    class.0.name, unexpected
+                ));
+            }
+            {
+                let mut data = instance.lock()?;
+                for (field, value) in spec.fields.iter().zip(values) {
+                    data.attributes.insert(field.name.clone(), value);
+                }
+            }
+            if let Some((owner, entry)) = find_method(&class, "__post_init__") {
+                if matches!(entry.access, MethodAccess::Plain) {
+                    self.call_method_entry(
+                        owner,
+                        instance.clone(),
+                        entry.function,
+                        vec![PyVal::Instance(instance.clone())],
+                        Vec::new(),
+                    )?;
+                }
+            }
+            return Ok(PyVal::Instance(instance));
+        }
         match find_method(&class, "__init__").and_then(|(owner, entry)| match entry.access {
             MethodAccess::Plain => Some((owner, entry.function)),
             MethodAccess::Property { .. } => None,
@@ -8710,7 +9032,7 @@ impl Interp {
         args: Vec<PyVal>,
         kwargs: Vec<(String, PyVal)>,
     ) -> Result<PyVal, String> {
-        let allowed_kwargs = matches!(name, "print" | "sorted" | "dict" | "enumerate" | "open" | "json.dumps");
+        let allowed_kwargs = matches!(name, "print" | "sorted" | "dict" | "enumerate" | "open" | "json.dumps" | "dataclasses.field");
         if !allowed_kwargs {
             if let Some((kw, _)) = kwargs.first() {
                 return Err(format!("TypeError: {name}() got an unexpected keyword argument '{kw}'"));
@@ -9388,6 +9710,51 @@ impl Interp {
                     "functools.wraps-decorator:{wrapped_name}"
                 )))
             }
+            "dataclasses.field" => {
+                if !args.is_empty() {
+                    return Err(format!(
+                        "TypeError: field() takes no positional arguments ({} given)",
+                        args.len()
+                    ));
+                }
+                let mut default: Option<PyVal> = None;
+                let mut factory: Option<PyVal> = None;
+                for (key, value) in &kwargs {
+                    match key.as_str() {
+                        "default" => default = Some(value.clone()),
+                        "default_factory" => factory = Some(value.clone()),
+                        _ => {
+                            return Err(format!(
+                                "TypeError: field() got an unexpected keyword argument '{key}'"
+                            ))
+                        }
+                    }
+                }
+                if default.is_some() && factory.is_some() {
+                    return Err(
+                        "TypeError: cannot specify both default and default_factory".to_string(),
+                    );
+                }
+                if let Some(factory_value) = &factory {
+                    if !matches!(
+                        factory_value,
+                        PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_) | PyVal::Class(_)
+                    ) {
+                        return Err(format!(
+                            "TypeError: default_factory must be callable, not '{}'",
+                            py_type_name(factory_value)
+                        ));
+                    }
+                }
+                Ok(PyVal::DataclassField {
+                    default: default.map(Box::new),
+                    factory: factory.map(Box::new),
+                })
+            }
+            "dataclasses.dataclass" => Err(
+                "PermissionError: use the @dataclass decorator in this workspace, not a direct dataclass(...) call."
+                    .to_string(),
+            ),
             "json.dumps" => {
                 if args.len() != 1 {
                     return Err(format!(
@@ -10920,7 +11287,7 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
         ast::Stmt::Import(s) => {
             for alias in &s.names {
                 let module = alias.name.to_string();
-                if module != "json" && module != "functools" {
+                if module != "json" && module != "functools" && module != "dataclasses" {
                     return Err(PERMISSION_NODE_MSG.to_string());
                 }
             }
@@ -10928,15 +11295,15 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
         }
         ast::Stmt::ImportFrom(s) => {
             let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
-            if module != "json" && module != "functools" {
+            if module != "json" && module != "functools" && module != "dataclasses" {
                 return Err(PERMISSION_NODE_MSG.to_string());
             }
             for alias in &s.names {
                 let imported = alias.name.to_string();
-                let allowed = if module == "json" {
-                    imported == "dumps" || imported == "loads"
-                } else {
-                    imported == "wraps"
+                let allowed = match module.as_str() {
+                    "json" => imported == "dumps" || imported == "loads",
+                    "functools" => imported == "wraps",
+                    _ => imported == "dataclass" || imported == "field",
                 };
                 if !allowed {
                     return Err(PERMISSION_NODE_MSG.to_string());
@@ -10945,7 +11312,10 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             Ok(())
         }
         ast::Stmt::ClassDef(cd) => {
-            if !cd.decorator_list.is_empty() {
+            if cd.decorator_list.len() > 1
+                || (cd.decorator_list.len() == 1
+                    && parse_dataclass_decorator(&cd.decorator_list[0]).is_none())
+            {
                 return Err(
                     "PermissionError: Decorators are not supported in this workspace yet."
                         .to_string(),
@@ -11032,6 +11402,18 @@ fn validate_class_body(body: &[ast::Stmt], count: &mut usize) -> Result<(), Stri
                     }
                 }
                 validate_suite(&fd.body, count)?;
+            }
+            ast::Stmt::AnnAssign(a) => {
+                if !matches!(&*a.target, ast::Expr::Name(_)) {
+                    return Err(
+                        "PermissionError: Class bodies support only simple name assignments in this workspace."
+                            .to_string(),
+                    );
+                }
+                validate_expr(&a.annotation, count)?;
+                if let Some(value) = &a.value {
+                    validate_expr(value, count)?;
+                }
             }
             ast::Stmt::Assign(a) => {
                 if a.targets.len() != 1 || !matches!(&a.targets[0], ast::Expr::Name(_)) {
@@ -17673,6 +18055,81 @@ Great work, keep learning!",
         assert!(!run_sandbox_blocking("import os\nprint(1)\n").ok);
         assert!(!run_sandbox_blocking("from functools import partial\nprint(partial)\n").ok);
         assert!(!run_sandbox_blocking("import functools\nprint(functools.lru_cache)\n").ok);
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_dataclass_scene_and_features() {
+        // Guided Cart (Advanced M2 L1 Scene 3): factory defaults are fresh
+        // per instance, generated init takes no required arguments here.
+        let cart = "from dataclasses import dataclass, field\n@dataclass\nclass Cart:\n    items: list[str] = field(default_factory=list)\n\nfirst = Cart()\nfirst.items.append(\"x\")\nprint(first.items)\nprint(Cart().items)\n";
+        let run = run_sandbox_blocking(cart);
+        assert!(run.ok && run.error.is_empty(), "Cart dataclass failed: {}", run.error);
+        assert_eq!(
+            normalize_guided_output(&run.stdout),
+            normalize_guided_output("['x']\n[]\n")
+        );
+        // The starter (no field declared) executes up to the missing
+        // attribute, so the UI can show actionable feedback instead of a
+        // sandbox permission error.
+        let starter = run_sandbox_blocking(
+            "from dataclasses import dataclass, field\n@dataclass\nclass Cart:\n    pass\nprint(Cart().items)\n",
+        );
+        assert!(!starter.ok && starter.error.contains("items"), "starter must fail on missing items: {} / {}", starter.ok, starter.error);
+
+        // Frozen + __post_init__ validation + generated repr.
+        let percent = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Percentage:\n    value: float\n    def __post_init__(self):\n        if not 0 <= self.value <= 100:\n            raise ValueError()\nprint(Percentage(85))\n",
+        );
+        assert!(percent.ok, "Percentage failed: {}", percent.error);
+        assert_eq!(normalize_guided_output(&percent.stdout), normalize_guided_output("Percentage(value=85)\n"));
+        let invalid = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Percentage:\n    value: float\n    def __post_init__(self):\n        if not 0 <= self.value <= 100:\n            raise ValueError()\nprint(Percentage(120))\n",
+        );
+        assert!(!invalid.ok && invalid.error.contains("ValueError"), "out-of-range must be rejected: {}", invalid.error);
+
+        // Frozen assignment is rejected; generated equality compares fields.
+        let frozen = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Point:\n    x: int\n    y: int\nprint(Point(1, 2))\nprint(Point(1, 2) == Point(1, 2), Point(1, 2) == Point(1, 3))\n",
+        );
+        assert!(frozen.ok, "frozen Point failed: {}", frozen.error);
+        assert_eq!(
+            normalize_guided_output(&frozen.stdout),
+            normalize_guided_output("Point(x=1, y=2)\nTrue False\n")
+        );
+        let assign = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Point:\n    x: int\n    y: int\np = Point(1, 2)\np.x = 9\nprint(p)\n",
+        );
+        assert!(!assign.ok && assign.error.contains("FrozenInstanceError"), "frozen assignment must be rejected: {}", assign.error);
+
+        // frozen+slots with a computed property (Advanced M2 L6 shape).
+        let parcel = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True, slots=True)\nclass Parcel:\n    weight_kg: float\n    def __post_init__(self):\n        if self.weight_kg <= 0:\n            raise ValueError(\"weight must be positive\")\n    @property\n    def category(self):\n        return \"heavy\" if self.weight_kg >= 10 else \"standard\"\nprint(Parcel(12.5).category, Parcel(2.0).category)\n",
+        );
+        assert!(parcel.ok, "Parcel failed: {}", parcel.error);
+        assert_eq!(normalize_guided_output(&parcel.stdout), normalize_guided_output("heavy standard\n"));
+
+        // Mutable literal defaults and unsupported options stay rejected.
+        let mutable = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass\nclass Ticket:\n    items: list = []\nprint(Ticket().items)\n",
+        );
+        assert!(!mutable.ok && mutable.error.contains("mutable default"), "bare [] default must be rejected: {}", mutable.error);
+        let ordered = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(order=True)\nclass P:\n    x: int\nprint(P(1))\n",
+        );
+        assert!(!ordered.ok, "order=True must stay unsupported");
+        let bad_kwarg = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(unknown=True)\nclass P:\n    x: int\nprint(P(1))\n",
+        );
+        assert!(!bad_kwarg.ok, "unknown dataclass kwarg must be rejected");
+        let bad_factory = run_sandbox_blocking(
+            "from dataclasses import dataclass, field\n@dataclass\nclass P:\n    x: int = field(default_factory=123)\nprint(P())\n",
+        );
+        assert!(!bad_factory.ok && bad_factory.error.contains("default_factory"), "non-callable factory must be rejected: {}", bad_factory.error);
+        let both = run_sandbox_blocking(
+            "from dataclasses import dataclass, field\n@dataclass\nclass P:\n    x: int = field(default=1, default_factory=list)\nprint(P())\n",
+        );
+        assert!(!both.ok, "default plus default_factory must be rejected");
     }
 
     #[test]
