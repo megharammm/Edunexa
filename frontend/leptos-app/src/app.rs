@@ -5159,6 +5159,14 @@ impl PartialEq for SuperRef {
 struct ClosureData {
     function: UserFunction,
     captured_scopes: Vec<std::collections::HashMap<String, PyVal>>,
+    /// Function attributes (e.g. a decorator counter `wrapper.calls`).
+    /// Shared across clones of this closure value so reads/writes in the
+    /// function body and by callers observe the same state.
+    attributes: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, PyVal>>>,
+    /// Extra names this closure was originally bound to (filled by
+    /// functools.wraps when the wrapper is renamed), so the function
+    /// body can still resolve its defining name (e.g. `wrapper`).
+    aliases: Vec<String>,
 }
 
 #[cfg(feature = "ssr")]
@@ -6090,6 +6098,10 @@ struct Param {
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
 struct UserFunction {
+    /// Stable identity assigned when the definition is built; clones of
+    /// the same definition share it so `closure_value` can return one
+    /// persistent closure object per definition (function identity).
+    id: u64,
     name: String,
     params: Vec<Param>,
     vararg: Option<String>,
@@ -6128,6 +6140,9 @@ struct Interp {
     /// Lazily built builtin exception classes, cached per run so identity
     /// comparisons stay stable within one execution.
     exception_classes: std::collections::HashMap<String, ClassRef>,
+    /// Persistent closure values by definition id (see UserFunction::id).
+    closure_cache: std::collections::HashMap<u64, PyVal>,
+    next_closure_id: u64,
     /// The error currently being handled (for bare raise).
     current_exception: Option<String>,
 }
@@ -6163,6 +6178,8 @@ impl Interp {
             yield_sink: None,
             files: std::collections::HashMap::new(),
             exception_classes: std::collections::HashMap::new(),
+            closure_cache: std::collections::HashMap::new(),
+            next_closure_id: 1,
             current_exception: None,
         }
     }
@@ -6495,9 +6512,9 @@ impl Interp {
             ast::Stmt::Import(s) => {
                 for alias in &s.names {
                     let module = alias.name.to_string();
-                    if module != "json" {
+                    if module != "json" && module != "functools" {
                         return Err(format!(
-                            "PermissionError: Only the json module is available in this workspace, not '{module}'."
+                            "PermissionError: Only the json and functools modules are available in this workspace, not '{module}'."
                         ));
                     }
                     let bound_name = alias
@@ -6505,22 +6522,27 @@ impl Interp {
                         .clone()
                         .map(|name| name.to_string())
                         .unwrap_or_else(|| module.clone());
-                    self.set_var(&bound_name, PyVal::Module("json".to_string()));
+                    self.set_var(&bound_name, PyVal::Module(module.clone()));
                 }
                 Ok(Flow::Normal)
             }
             ast::Stmt::ImportFrom(s) => {
                 let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
-                if module != "json" {
+                if module != "json" && module != "functools" {
                     return Err(format!(
-                        "PermissionError: Only the json module is available in this workspace, not '{module}'."
+                        "PermissionError: Only the json and functools modules are available in this workspace, not '{module}'."
                     ));
                 }
                 for alias in &s.names {
                     let imported = alias.name.to_string();
-                    if imported != "dumps" && imported != "loads" {
+                    let allowed = if module == "json" {
+                        imported == "dumps" || imported == "loads"
+                    } else {
+                        imported == "wraps"
+                    };
+                    if !allowed {
                         return Err(format!(
-                            "ImportError: cannot import name '{imported}' from 'json'"
+                            "ImportError: cannot import name '{imported}' from '{module}'"
                         ));
                     }
                     let bound_name = alias
@@ -6528,7 +6550,7 @@ impl Interp {
                         .clone()
                         .map(|name| name.to_string())
                         .unwrap_or_else(|| imported.clone());
-                    self.set_var(&bound_name, PyVal::Builtin(format!("json.{imported}")));
+                    self.set_var(&bound_name, PyVal::Builtin(format!("{module}.{imported}")));
                 }
                 Ok(Flow::Normal)
             }
@@ -6626,6 +6648,7 @@ impl Interp {
         let is_generator = suite_contains_yield(&fd.body);
         let nonlocal_cells = self.collect_nonlocal_cells(&fd.body)?;
         Ok(UserFunction {
+            id: self.next_definition_id(),
             name: fd.name.to_string(),
             params,
             vararg,
@@ -6903,6 +6926,19 @@ impl Interp {
                         data.attributes.insert(name, value);
                         Ok(())
                     }
+                    PyVal::Closure(closure) => {
+                        let mut attrs = closure.0.attributes.lock().map_err(|_| {
+                            "PermissionError: function attributes are unavailable".to_string()
+                        })?;
+                        if !attrs.contains_key(&name) && attrs.len() >= MAX_COLLECTION_ITEMS {
+                            return Err(
+                                "OverflowError: function has too many attributes for this workspace"
+                                    .to_string(),
+                            );
+                        }
+                        attrs.insert(name, value);
+                        Ok(())
+                    }
                     other => Err(format!(
                         "PermissionError: Attribute assignment is only supported on objects created from classes in this workspace, not '{}'.",
                         py_type_name(&other)
@@ -7013,6 +7049,19 @@ impl Interp {
                             return Ok(());
                         }
                         instance.lock()?.attributes.insert(name, new_value);
+                        Ok(())
+                    }
+                    PyVal::Closure(closure) => {
+                        let mut attrs = closure.0.attributes.lock().map_err(|_| {
+                            "PermissionError: function attributes are unavailable".to_string()
+                        })?;
+                        if !attrs.contains_key(&name) && attrs.len() >= MAX_COLLECTION_ITEMS {
+                            return Err(
+                                "OverflowError: function has too many attributes for this workspace"
+                                    .to_string(),
+                            );
+                        }
+                        attrs.insert(name, new_value);
                         Ok(())
                     }
                     other => Err(format!(
@@ -7211,6 +7260,7 @@ impl Interp {
             ast::Expr::Lambda(l) => {
                 let (params, kwonly, vararg, kwarg) = self.build_param_sets(&l.args)?;
                 let function = UserFunction {
+                    id: self.next_definition_id(),
                     name: "<lambda>".to_string(),
                     params,
                     vararg,
@@ -7332,12 +7382,27 @@ impl Interp {
                         )),
                     },
                     PyVal::Module(module) => {
-                        if module == "json" && (name == "dumps" || name == "loads") {
-                            Ok(PyVal::Builtin(format!("json.{name}")))
+                        if (module == "json" && (name == "dumps" || name == "loads"))
+                            || (module == "functools" && name == "wraps")
+                        {
+                            Ok(PyVal::Builtin(format!("{module}.{name}")))
                         } else {
                             Err(format!(
                                 "AttributeError: module '{module}' has no attribute '{name}'"
                             ))
+                        }
+                    }
+                    PyVal::Closure(closure) => {
+                        match closure.0.attributes.lock() {
+                            Ok(attrs) => match attrs.get(&name).cloned() {
+                                Some(value) => Ok(value),
+                                None => Err(format!(
+                                    "AttributeError: 'function' object has no attribute '{name}'"
+                                )),
+                            },
+                            Err(_) => Err(
+                                "PermissionError: function attributes are unavailable".to_string(),
+                            ),
                         }
                     }
                     other => Err(format!(
@@ -7668,11 +7733,29 @@ impl Interp {
         }
     }
 
-    fn closure_value(&self, function: UserFunction) -> PyVal {
-        PyVal::Closure(ClosureRef(std::sync::Arc::new(ClosureData {
-            function,
+    fn closure_value(&mut self, function: UserFunction) -> PyVal {
+        if function.id != 0 {
+            if let Some(existing) = self.closure_cache.get(&function.id) {
+                return existing.clone();
+            }
+        }
+        let value = PyVal::Closure(ClosureRef(std::sync::Arc::new(ClosureData {
+            function: function.clone(),
             captured_scopes: self.scopes.clone(),
-        })))
+            attributes: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            aliases: Vec::new(),
+        })));
+        if function.id != 0 {
+            self.closure_cache.insert(function.id, value.clone());
+        }
+        value
+    }
+
+    fn next_definition_id(&mut self) -> u64 {
+        let id = self.next_closure_id;
+        self.next_closure_id = self.next_closure_id.wrapping_add(1).max(1);
+        if self.next_closure_id == 0 { self.next_closure_id = 1; }
+        id
     }
 
     fn call_closure(
@@ -7683,6 +7766,20 @@ impl Interp {
     ) -> Result<PyVal, String> {
         let saved_scopes =
             std::mem::replace(&mut self.scopes, closure.0.captured_scopes.clone());
+        // Bind the closure to its own defining name (and any pre-wraps
+        // alias) inside the body, so self-references such as
+        // `wrapper.calls` resolve to this same closure object. The
+        // captured-scope snapshot predates the defining binding.
+        if self.scopes.is_empty() {
+            self.scopes.push(std::collections::HashMap::new());
+        }
+        let self_value = PyVal::Closure(closure.clone());
+        if let Some(frame) = self.scopes.last_mut() {
+            frame.insert(closure.0.function.name.clone(), self_value.clone());
+            for alias in &closure.0.aliases {
+                frame.insert(alias.clone(), self_value.clone());
+            }
+        }
         let result = self.call_user_function(closure.0.function.clone(), args, kwargs);
         self.scopes = saved_scopes;
         result
@@ -7890,8 +7987,10 @@ impl Interp {
             return self.call_file_method(file, &method, args, kwargs);
         }
         if let PyVal::Module(module) = &receiver {
-            if module == "json" && (method == "dumps" || method == "loads") {
-                let builtin_name = format!("json.{method}");
+            if (module == "json" && (method == "dumps" || method == "loads"))
+                || (module == "functools" && method == "wraps")
+            {
+                let builtin_name = format!("{module}.{method}");
                 return self.call_builtin(&builtin_name, args, kwargs);
             }
             return Err(format!(
@@ -8617,6 +8716,39 @@ impl Interp {
                 return Err(format!("TypeError: {name}() got an unexpected keyword argument '{kw}'"));
             }
         }
+        if let Some(wrapped_name) = name.strip_prefix("functools.wraps-decorator:") {
+            if args.len() != 1 {
+                return Err(format!(
+                    "TypeError: wraps expected exactly 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            return match &args[0] {
+                PyVal::Closure(closure) => {
+                    let mut function = closure.0.function.clone();
+                    let original_name = function.name.clone();
+                    function.name = wrapped_name.to_string();
+                    let mut aliases = closure.0.aliases.clone();
+                    if original_name != wrapped_name && !aliases.contains(&original_name) {
+                        aliases.push(original_name);
+                    }
+                    let value = PyVal::Closure(ClosureRef(std::sync::Arc::new(ClosureData {
+                        function: function.clone(),
+                        captured_scopes: closure.0.captured_scopes.clone(),
+                        attributes: closure.0.attributes.clone(),
+                        aliases,
+                    })));
+                    if function.id != 0 {
+                        self.closure_cache.insert(function.id, value.clone());
+                    }
+                    Ok(value)
+                }
+                other => Err(format!(
+                    "TypeError: wraps expected a function, not '{}'",
+                    py_type_name(other)
+                )),
+            };
+        }
         match name {
             "print" => {
                 let mut sep = " ".to_string();
@@ -9233,6 +9365,28 @@ impl Interp {
                         closed: false,
                     },
                 )))))
+            }
+            "functools.wraps" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: wraps expected exactly 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let wrapped_name = match &args[0] {
+                    PyVal::Closure(closure) => closure.0.function.name.clone(),
+                    PyVal::Func(function) => function.clone(),
+                    PyVal::Builtin(function) => function.clone(),
+                    other => {
+                        return Err(format!(
+                            "TypeError: wraps expected a function, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                Ok(PyVal::Builtin(format!(
+                    "functools.wraps-decorator:{wrapped_name}"
+                )))
             }
             "json.dumps" => {
                 if args.len() != 1 {
@@ -10765,7 +10919,8 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
         }
         ast::Stmt::Import(s) => {
             for alias in &s.names {
-                if alias.name.to_string() != "json" {
+                let module = alias.name.to_string();
+                if module != "json" && module != "functools" {
                     return Err(PERMISSION_NODE_MSG.to_string());
                 }
             }
@@ -10773,12 +10928,17 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
         }
         ast::Stmt::ImportFrom(s) => {
             let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
-            if module != "json" {
+            if module != "json" && module != "functools" {
                 return Err(PERMISSION_NODE_MSG.to_string());
             }
             for alias in &s.names {
                 let imported = alias.name.to_string();
-                if imported != "dumps" && imported != "loads" {
+                let allowed = if module == "json" {
+                    imported == "dumps" || imported == "loads"
+                } else {
+                    imported == "wraps"
+                };
+                if !allowed {
                     return Err(PERMISSION_NODE_MSG.to_string());
                 }
             }
@@ -17478,6 +17638,41 @@ Great work, keep learning!",
         // Non-whitelisted imports stay rejected.
         let rejected = run_sandbox_blocking("import os\nprint(1)\n");
         assert!(!rejected.ok, "import os must be rejected in this workspace");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_decorator_count_calls_scene() {
+        // Python Advanced M1 L1 Scene 3 ("Count calls as they happen"):
+        // the taught solution uses functools.wraps plus a counter stored
+        // as a function attribute (wrapper.calls). Both must run in the
+        // sandbox without opening unrestricted imports.
+        let solution = "import functools\n\ndef count_calls(func):\n    @functools.wraps(func)\n    def wrapper(*args, **kwargs):\n        wrapper.calls += 1\n        print(f\"call {wrapper.calls}\")\n        return func(*args, **kwargs)\n    wrapper.calls = 0\n    return wrapper\n\n@count_calls\ndef announce(name):\n    return name.upper() + \"!\"\n\nprint(announce(\"ready\"))\nprint(announce(\"go\"))\nprint(announce.__name__)\n";
+        let run = run_sandbox_blocking(solution);
+        assert!(run.ok && run.error.is_empty(), "Scene 3 solution failed to run: {}", run.error);
+        assert_eq!(
+            normalize_guided_output(&run.stdout),
+            normalize_guided_output("call 1\nREADY!\ncall 2\nGO!\nannounce\n"),
+            "Scene 3 solution output mismatch"
+        );
+
+        // The starter (counter never incremented, wraps applied) still
+        // executes, but its output must not match the expected output, so
+        // the UI Check correctly rejects it.
+        let starter = "import functools\n\ndef count_calls(func):\n    @functools.wraps(func)\n    def wrapper(*args, **kwargs):\n        pass\n    wrapper.calls = 0\n    return wrapper\n\n@count_calls\ndef announce(name):\n    return name.upper() + \"!\"\n\nprint(announce(\"ready\"))\n";
+        let starter_run = run_sandbox_blocking(starter);
+        assert!(starter_run.ok, "Scene 3 starter should execute: {}", starter_run.error);
+        assert_ne!(
+            normalize_guided_output(&starter_run.stdout),
+            normalize_guided_output("call 1\nREADY!\ncall 2\nGO!\nannounce\n"),
+            "incomplete starter must not satisfy Scene 3 expected output"
+        );
+
+        // The shim stays narrow: other modules and other functools names
+        // remain rejected.
+        assert!(!run_sandbox_blocking("import os\nprint(1)\n").ok);
+        assert!(!run_sandbox_blocking("from functools import partial\nprint(partial)\n").ok);
+        assert!(!run_sandbox_blocking("import functools\nprint(functools.lru_cache)\n").ok);
     }
 
     #[test]
