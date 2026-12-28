@@ -13194,7 +13194,7 @@ impl Interp {
                 Ok(PyVal::ModuleObject(ModuleObjRef(std::sync::Arc::new(std::sync::Mutex::new(ModuleObjData {
                     name,
                     attrs: std::collections::HashMap::new(),
-                }))))) 
+                })))))
             }
             "datetime.datetime" => {
                 let int_arg = |value: &PyVal| -> Result<i64, String> {
