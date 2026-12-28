@@ -121,50 +121,42 @@ print("\\n".join(parts))`,
       },
       explanation: "The output is the same, but the allocation pattern is much better for large inputs."
     }),
-    code("independent-tracemalloc", "Measure peak memory with tracemalloc", {
-      prompt: "Use tracemalloc to measure peak Python memory while building a list, then print whether peak is greater than zero.",
+    code("independent-tracemalloc", "Measure shallow sizes with sys.getsizeof", {
+      prompt: "tracemalloc traces allocations over time and reports current and peak memory, but that tracing is not available in this workspace. Measure shallow object sizes with sys.getsizeof() instead: print whether a three-item list is larger than an empty list, and whether \"abcd\" is larger than \"a\".",
       instructions: [
-        "Import tracemalloc and call tracemalloc.start().",
-        "Run the allocation workload.",
-        "Read current, peak from tracemalloc.get_traced_memory().",
-        "Stop tracing and print peak > 0."
+        "Import sys and call sys.getsizeof(obj) on each object.",
+        "getsizeof is shallow: it measures the object itself, not every object it references.",
+        "Print both comparisons. Each should be True."
       ],
-      starterCode: `import tracemalloc
+      starterCode: `import sys
 
-# TODO: start tracing, run workload, read peak, stop tracing
-peak = 0
-
-data = [str(i) for i in range(1000)]
-print(peak > 0)`,
-      expectedOutput: "True",
-      expectedBehaviour: "The code uses tracemalloc to observe a real allocation workload and reports that peak memory was above zero.",
+items = [1, 2, 3]
+# TODO: print whether items is larger than an empty list
+# TODO: print whether "abcd" is larger than "a"
+print('placeholder')`,
+      expectedOutput: "True\nTrue",
+      expectedBehaviour: "Shallow sizes grow with the container/string itself: the three-item list is larger than an empty list, and the longer string is larger than the shorter one. This is not allocation tracing: tracemalloc remains the tool for current/peak allocation over time in CPython.",
       hints: [
-        "Call tracemalloc.start() before building the list.",
-        "Use current, peak = tracemalloc.get_traced_memory().",
-        "Call tracemalloc.stop() after reading the values."
+        "Compare sys.getsizeof(items) with sys.getsizeof([]).",
+        "Compare sys.getsizeof(\"abcd\") with sys.getsizeof(\"a\").",
+        "Each comparison prints True on its own line."
       ],
       solution: {
-        code: `import tracemalloc
+        code: `import sys
 
-tracemalloc.start()
-data = [str(i) for i in range(1000)]
-current, peak = tracemalloc.get_traced_memory()
-tracemalloc.stop()
-
-print(peak > 0)`,
-        explanation: "tracemalloc records Python allocations during the traced window. The peak tells you the highest memory point reached, which is useful for spotting spikes."
+items = [1, 2, 3]
+print(sys.getsizeof(items) > sys.getsizeof([]))
+print(sys.getsizeof("abcd") > sys.getsizeof("a"))`,
+        explanation: "sys.getsizeof reports the shallow size of one object: the list header plus its slots, and the string's own storage. It does not trace allocations over time the way tracemalloc does, and it does not include the size of referenced objects."
       },
       support: {
-        simpler: "tracemalloc is a start/measure/stop workflow.",
-        example: `import tracemalloc
-tracemalloc.start()
-# work
-current, peak = tracemalloc.get_traced_memory()
-tracemalloc.stop()`,
-        steps: "1. Start tracemalloc.\n2. Run the workload.\n3. Read current and peak.\n4. Stop tracing and print peak > 0."
+        simpler: "Measure each object itself, then compare the two sizes.",
+        example: `import sys
+print(sys.getsizeof([1, 2, 3]) > sys.getsizeof([]))`,
+        steps: "1. Import sys.\n2. Compare getsizeof(items) with getsizeof([]).\n3. Compare getsizeof(\"abcd\") with getsizeof(\"a\")."
       },
       check: {
-        exactOutput: "True",
+        exactOutput: "True\nTrue",
         exampleOutput: "",
         outputPattern: "",
         patternMessage: "",
@@ -172,14 +164,16 @@ tracemalloc.stop()`,
         minComments: 0,
         minPrintCalls: 1,
         sourceRequires: [
-          { pattern: /tracemalloc\.start\(\)/, message: "Start tracemalloc before the workload." },
-          { pattern: /get_traced_memory\(\)/, message: "Read memory with tracemalloc.get_traced_memory()." },
-          { pattern: /tracemalloc\.stop\(\)/, message: "Stop tracemalloc after reading the result." }
+          { pattern: /sys\.getsizeof\(items\)/, message: "Measure the list with sys.getsizeof(items)." },
+          { pattern: /sys\.getsizeof\(\[\]\)/, message: "Compare against an empty list with sys.getsizeof([])." },
+          { pattern: /sys\.getsizeof\("abcd"\)/, message: "Measure the longer string with sys.getsizeof(\"abcd\")." }
         ],
-        sourceForbids: [],
-        failure: "Start tracemalloc, run the workload, read peak from get_traced_memory(), then print peak > 0."
+        sourceForbids: [
+          { pattern: /tracemalloc/, message: "This exercise measures shallow sizes with sys.getsizeof(); tracemalloc allocation tracing is not available in this workspace." }
+        ],
+        failure: "Print sys.getsizeof(items) > sys.getsizeof([]) and sys.getsizeof(\"abcd\") > sys.getsizeof(\"a\"), each on its own line."
       },
-      explanation: "Memory profiling gives evidence. Peak memory is often the limit that matters in constrained environments."
+      explanation: "Shallow size and allocation tracing answer different questions: getsizeof sizes one object now, while tracemalloc tracks allocations over time to report current and peak memory."
     }),
     debug("debug-copy", "Fix an unnecessary copy", {
       prompt: "This code builds an extra full copy of every record even though it only needs the total score. Fix it to compute the total directly.",

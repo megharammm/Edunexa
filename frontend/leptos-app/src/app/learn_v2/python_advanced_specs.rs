@@ -1907,7 +1907,7 @@ const M5_L4: LessonSpec = LessonSpec {
         SceneSpec {
             id: "independent-tracemalloc",
             eyebrow: "SCENE 4 - MODULE 5",
-            title: "Measure peak memory with tracemalloc",
+            title: "Measure shallow sizes with sys.getsizeof",
             body: &[],
             kind: SceneKind::Code(CodeSpec::Curriculum { step_id: "independent-tracemalloc" }),
         },

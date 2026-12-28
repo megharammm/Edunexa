@@ -9048,6 +9048,7 @@ impl Interp {
                             || (module == "xml.etree.ElementTree" && name == "fromstring")
                             || (module == "configparser" && name == "ConfigParser")
                             || (module == "types" && name == "ModuleType")
+                            || (module == "sys" && name == "getsizeof")
                         {
                             Ok(PyVal::Builtin(format!("{module}.{name}")))
                         } else {
@@ -9876,6 +9877,7 @@ impl Interp {
                 || (module == "xml.etree.ElementTree" && method == "fromstring")
                 || (module == "configparser" && method == "ConfigParser")
                 || (module == "types" && method == "ModuleType")
+                || (module == "sys" && method == "getsizeof")
             {
                 let builtin_name = format!("{module}.{method}");
                 return self.call_builtin(&builtin_name, args, kwargs);
@@ -13606,6 +13608,32 @@ impl Interp {
                     _ => attr_name == "__class__",
                 };
                 Ok(PyVal::Bool(found))
+            }
+            "sys.getsizeof" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: getsizeof expected exactly 1 argument, got {}", args.len()));
+                }
+                let size = match &args[0] {
+                    PyVal::None => 16i64,
+                    PyVal::Bool(_) => 28,
+                    PyVal::Int(_) => 28,
+                    PyVal::Float(_) => 24,
+                    PyVal::Str(s) => 49 + s.len() as i64,
+                    PyVal::Bytes(b) => 33 + b.len() as i64,
+                    PyVal::List(items) | PyVal::Tuple(items) => 56 + 8 * items.len() as i64,
+                    PyVal::Dict(pairs) => 64 + 32 * pairs.len() as i64,
+                    PyVal::Set(items) => 64 + 32 * items.len() as i64,
+                    PyVal::Instance(instance) => {
+                        let attr_count = instance.lock().map(|data| data.attributes.len()).unwrap_or(0) as i64;
+                        56 + 8 * attr_count
+                    }
+                    PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_) | PyVal::CachedFunc { .. } | PyVal::Partial { .. } => 64,
+                    PyVal::Class(class) => 64 + 16 * (class.0.methods.len() as i64),
+                    PyVal::DateTime { .. } => 40,
+                    PyVal::TimeDelta { .. } => 48,
+                    _ => 16,
+                };
+                Ok(PyVal::Int(size))
             }
             "dataclasses.field" => {
                 if !args.is_empty() {
@@ -22097,6 +22125,22 @@ Great work, keep learning!",
         assert!(math_run.ok, "math failed: {}", math_run.error);
         assert_eq!(normalize_guided_output(&math_run.stdout), normalize_guided_output("120\n4\n6\n"));
 
+        // Guided timing (M5 L1): the interpreter loop is step-metered, so
+        // the single join() call measures faster than the concatenation loop.
+        let timing = run_sandbox_blocking(
+            "import time\n\ndef build_join(parts):\n    return \",\".join(parts)\n\ndef build_loop(parts):\n    out = \"\"\n    for i, part in enumerate(parts):\n        if i:\n            out += \",\"\n        out += part\n    return out\n\nparts = [\"item\"] * 2000\n\nstart = time.perf_counter()\nbuild_join(parts)\njoin_elapsed = time.perf_counter() - start\n\nstart = time.perf_counter()\nbuild_loop(parts)\nloop_elapsed = time.perf_counter() - start\n\nif join_elapsed <= loop_elapsed:\n    print(\"join\")\nelse:\n    print(\"loop\")\n",
+        );
+        assert!(timing.ok, "guided timing failed: {}", timing.error);
+        assert_eq!(normalize_guided_output(&timing.stdout), normalize_guided_output("join\n"));
+
+        // M2 L6 announcer shape: runtime-checkable Protocol + slots +
+        // property setter + __eq__/__hash__ combined.
+        let announcer = run_sandbox_blocking(
+            "from typing import Protocol, runtime_checkable\n\n@runtime_checkable\nclass Speaker(Protocol):\n    def speak(self) -> str: ...\n\nclass Announcer:\n    __slots__ = (\"_name\", \"_volume\")\n\n    def __init__(self, name, volume):\n        self._name = name\n        self.volume = volume\n\n    @property\n    def volume(self):\n        return self._volume\n\n    @volume.setter\n    def volume(self, value):\n        if value < 0:\n            raise ValueError(\"volume must be non-negative\")\n        self._volume = value\n\n    def speak(self):\n        return f\"{self._name} at {self._volume}\"\n\n    def __eq__(self, other):\n        if not isinstance(other, Announcer):\n            return NotImplemented\n        return (self._name, self._volume) == (other._name, other._volume)\n\n    def __hash__(self):\n        return hash((self._name, self._volume))\n\na = Announcer(\"Ada\", 7)\nprint(isinstance(a, Speaker), a.speak(), a == Announcer(\"Ada\", 7))\n",
+        );
+        assert!(announcer.ok, "announcer failed: {}", announcer.error);
+        assert_eq!(normalize_guided_output(&announcer.stdout), normalize_guided_output("True Ada at 7 True\n"));
+
         // Narrowness preserved.
         assert!(!run_sandbox_blocking("from functools import lru_cache\nprint(lru_cache(typed=True))\n").ok);
         assert!(!run_sandbox_blocking("import itertools\nprint(itertools.permutations([1, 2]))\n").ok);
@@ -22260,6 +22304,18 @@ Great work, keep learning!",
         assert_ne!(normalize_guided_output(&wrong_endian.stdout), normalize_guided_output("1\n8080\n"), "wrong-endian unpack must differ from expected");
         assert!(!run_sandbox_blocking("import struct\nprint(struct.pack(\">Z\", 1))\n").ok, "bad struct format must be rejected");
         assert!(!run_sandbox_blocking("import os\nprint(os.getcwd())\n").ok, "os must stay rejected");
+        // Adapted approximated-tracemalloc exercise (M5 L4): shallow
+        // sys.getsizeof comparisons run; tracemalloc itself stays rejected.
+        let getsizeof_run = run_sandbox_blocking(
+            "import sys\n\nitems = [1, 2, 3]\nprint(sys.getsizeof(items) > sys.getsizeof([]))\nprint(sys.getsizeof(\"abcd\") > sys.getsizeof(\"a\"))\n",
+        );
+        assert!(getsizeof_run.ok, "getsizeof exercise failed: {}", getsizeof_run.error);
+        assert_eq!(normalize_guided_output(&getsizeof_run.stdout), normalize_guided_output("True\nTrue\n"));
+        let placeholder = run_sandbox_blocking(
+            "import sys\n\nitems = [1, 2, 3]\nprint('placeholder')\n",
+        );
+        assert!(placeholder.ok && normalize_guided_output(&placeholder.stdout) != normalize_guided_output("True\nTrue\n"), "placeholder starter must not satisfy the adapted exercise");
+        assert!(!run_sandbox_blocking("import tracemalloc\ntracemalloc.start()\n").ok, "tracemalloc stays unsupported by design");
     }
 
     #[cfg(feature = "ssr")]
