@@ -1,0 +1,57 @@
+// Python Advanced - Module 3, Lesson 6: Module 3 Assessment
+import { choice, code, debug, read, summary } from "../python-curriculum/helpers.mjs";
+
+export const lesson = {
+  sortOrder: 6,
+  title: "Module 3 Assessment",
+  minutes: 40,
+  objectives: ["Register a synthetic typed module and dispatch an entry point by name.","Simulate a pytest-style fixture and parametrized table with plain asserts, including a raises-style check.","Fix a settings loader that crashes on a non-numeric port string by validating at the boundary."],
+  prerequisites: ["Module 3, Lessons 1-5 (imports, packaging, type hints, pytest simulation, logging/configuration)."],
+  steps: [
+    read("assessment-map", "Assessment map: tooling in one program", "This assessment wires Lesson 1-5 mechanisms together: a module registered in sys.modules (L1), entry-point dispatch with a typed main (L2, L3), a simulated fixture plus parametrized raises checks (L4), and logging to StringIO with settings parsed from a mapping (L5). Keep the contracts exact: prints are specified line by line, error paths use ValueError, and no step reads the real environment, clock or filesystem."),
+    read("contracts", "Contracts to keep straight", "Three contracts recur. Entry point: 'module:attr' split on ':', zero-argument callable, result printed by the caller. Settings: strings in, int port range-checked 1..65535, debug only for '1'. Tests-in-plain-python: factories return fresh objects, case tables assert per row, and expected failures are caught and counted rather than crashing the runner."),
+    read("strategy", "Strategy for the three scored steps", "Guided step: synthetic module plus dispatch plus typed annotation - write the registration first, then the import, then the parse. Independent step: a tiny test harness over a discount function - cases table, one raises-style row, StringIO log capture. Debug step: a port string like 'eighty' must become a clean named ValueError from the loader instead of a raw int() crash escaping as an unhandled traceback; validate deliberately and print the outcome line the prompt specifies."),
+    code("guided-module-entrypoint", "Synthetic module, typed entry point, dispatch", {
+      prompt: "Create a ModuleType 'report_demo' with a typed main() -> str returning 'rows=2', register it in sys.modules, import it, parse the entry point 'report_demo:main', dispatch through a functions dict built from the module, and print the result.",
+      instructions: ["main() annotated -> str returns 'rows=2'.", "Register the module, import report_demo.", "Build functions = {'main': report_demo.main}; parse 'report_demo:main'; print functions[attr]()."],
+      starterCode: "import sys, types\n\n# TODO: build report_demo with typed main, register, import\n# TODO: parse the entry point and dispatch\nprint('placeholder')",
+      expectedOutput: "rows=2",
+      hints: ["Registration before import is the whole Lesson 1 mechanism.", "The dict stands in for getattr on the real module."],
+      solution: { code: "import sys, types\n\nmod = types.ModuleType('report_demo')\ndef main() -> str:\n    return 'rows=2'\nmod.main = main\nsys.modules['report_demo'] = mod\n\nimport report_demo\nfunctions = {'main': report_demo.main}\nentry_point = 'report_demo:main'\nmodule_name, attr = entry_point.split(':')\nprint(functions[attr]())", explanation: "Synthetic registration, typed zero-argument main, and colon-split dispatch reproduce the installed-command path exactly." },
+      support: { simpler: "Register, import, split, call.", example: "sys.modules['report_demo'] = mod", steps: "1. Build and register the module. 2. Import and build functions. 3. Parse and dispatch; compare rows=2." },
+      check: { exactOutput: "rows=2", sourceRequires: [{ pattern: /sys\.modules\[.report_demo.\]\s*=\s*mod/, message: "Register the synthetic module." }, { pattern: /def main\(\) -> str/, message: "Annotate main's return type." }, { pattern: /split\(.:.\)/, message: "Parse the entry point on the colon." }], sourceForbids: [], failure: "Expected rows=2." },
+      explanation: "Registration, typed main and colon dispatch compose the installed-command path."
+    }),
+    code("independent-test-harness", "Fixture, table and raises in one harness", {
+      prompt: "Write discounted(price) with 10% integer discount that raises ValueError for negative prices. Write make_case() factory returning a fresh dict, run a case table [(100, 90), (0, 0)] asserting via fresh dicts, verify discounted(-5) raises (caught, counted), log 'harness done' to StringIO at INFO with LEVEL:message format, and print the passes line then the captured log.",
+      instructions: ["Factory returns a fresh dict per case - build inside the loop.", "Assert discounted == expected per row; count passes.", "try discounted(-5) except ValueError: raises_ok = True.", "Capture log line; print f'passed={passed} raises={raises_ok}' then captured text stripped."],
+      starterCode: "def discounted(price):\n    # TODO: 10% off; ValueError for negative\n    pass\n\n# TODO: factory, case loop, raises check, StringIO logging\nprint('placeholder')",
+      expectedOutput: "passed=2 raises=True\nINFO:harness done",
+      hints: ["The fresh dict per row is the fixture-factory pattern from Lesson 4.", "Catching ValueError is the plain-python form of pytest.raises."],
+      solution: { code: "import io, logging\n\ndef discounted(price):\n    if price < 0:\n        raise ValueError('negative price')\n    return price * 9 // 10\n\ndef make_case(price):\n    return {'price': price}\n\nCASES = [(100, 90), (0, 0)]\npassed = 0\nfor price, expected in CASES:\n    case = make_case(price)\n    assert discounted(case['price']) == expected\n    passed += 1\n\nraises_ok = False\ntry:\n    discounted(-5)\nexcept ValueError:\n    raises_ok = True\n\nstream = io.StringIO()\nhandler = logging.StreamHandler(stream)\nhandler.setFormatter(logging.Formatter('%(levelname)s:%(message)s'))\nlog = logging.getLogger('app')\nlog.addHandler(handler)\nlog.setLevel(logging.INFO)\nlog.info('harness done')\n\nprint(f'passed={passed} raises={raises_ok}')\nprint(stream.getvalue().strip())", explanation: "Fresh case dicts, per-row asserts, a caught ValueError and a captured INFO line cover fixture, parametrize, raises and logging contracts in one harness." },
+      support: { simpler: "Factory per case; catch the expected error.", example: "except ValueError:", steps: "1. Write discounted with validation. 2. Loop fresh cases. 3. Check raises, capture log, print both lines." },
+      check: { exactOutput: "passed=2 raises=True\nINFO:harness done", sourceRequires: [{ pattern: /def make_case\(price\)/, message: "Write the case factory." }, { pattern: /assert discounted\(case\[.price.\]\) == expected/, message: "Assert each fresh case." }, { pattern: /except ValueError/, message: "Count the raises-style check." }, { pattern: /StreamHandler\(stream\)/, message: "Capture logging to StringIO." }], sourceForbids: [{ pattern: /import pytest/, message: "This harness is plain python; no pytest import." }], failure: "Expected passed=2 raises=True then INFO:harness done." },
+      explanation: "Factories, tables, caught raises and captured logs simulate pytest contracts end to end."
+    }),
+    debug("debug-bad-port", "Settings loader crashes on a text port", {
+      prompt: "load_settings does int(env['PORT']) unguarded, so {'PORT': 'eighty'} raises a raw ValueError traceback with no context. Wrap the parse: catch ValueError and re-raise ValueError('invalid PORT') from None, then the demo catches it and prints 'error: invalid PORT'.",
+      instructions: ["Wrap int(...) in try/except ValueError and raise ValueError('invalid PORT') from None.", "Demo catches ValueError and prints its message."],
+      starterCode: "def load_port(env):\n    return int(env.get('PORT', '8000'))\n\ntry:\n    print(load_port({'PORT': 'eighty'}))\nexcept ValueError as exc:\n    print(f'error: {exc}')",
+      expectedOutput: "error: invalid PORT",
+      hints: ["The raw int() message leaks implementation detail; boundary code should name the setting.", "except ValueError around the parse converts crash into contract."],
+      solution: { code: "def load_port(env):\n    try:\n        return int(env.get('PORT', '8000'))\n    except ValueError:\n        raise ValueError('invalid PORT') from None\n\ntry:\n    print(load_port({'PORT': 'eighty'}))\nexcept ValueError as exc:\n    print(f'error: {exc}')", explanation: "The loader now fails with a deliberate, named error at the boundary instead of leaking int()'s raw message." },
+      support: { simpler: "Catch, re-raise with the setting's name.", example: "raise ValueError('invalid PORT') from None", steps: "1. Wrap the parse. 2. Re-raise named error. 3. Compare error: invalid PORT." },
+      check: { exactOutput: "error: invalid PORT", sourceRequires: [{ pattern: /except ValueError/, message: "Catch the parse failure at the boundary." }, { pattern: /ValueError\(.invalid PORT.\)/, message: "Raise a named invalid-PORT error." }], sourceForbids: [], failure: "Expected error: invalid PORT." },
+      explanation: "Boundary parsers convert raw failures into named, catchable errors."
+    }),
+    summary("recap", "Common mistakes and lesson summary", "**Common mistakes**\n\n- Synthetic modules created but never put in sys.modules, so imports search disk and fail.\n- Entry points dispatched by hand-running code at import time instead of calling the zero-argument main.\n- int(env_string) left unguarded: raw tracebacks instead of named boundary errors.\n- Test harnesses sharing one case dict across rows. Factories return fresh objects per case.\n\n**Summary**\n\n- Register in sys.modules before importing; dispatch entry points by splitting 'module:attr'.\n- Typed zero-argument main() is the console-script contract.\n- Simulate fixtures/parametrize/raises with factories, tables and caught exceptions.\n- Parse environment strings at the boundary into validated, named errors."),
+    choice("quiz-assessment", "Module 3 review", {
+      prompt: "A settings loader receives PORT='eighty'. Which behaviour is the correct boundary contract?",
+      options: [{ value: "named-error", label: "Raise a deliberate ValueError('invalid PORT') naming the setting", feedback: "Correct - named, catchable failure at the boundary beats a leaked int() traceback." }, { value: "raw-crash", label: "Let int()'s ValueError propagate untouched", feedback: "That leaks parser internals and gives no hint which setting failed." }, { value: "default-silently", label: "Silently fall back to 8000 with no signal", feedback: "Silent fallback hides misconfiguration; fail loudly and by name." }],
+      correct: "named-error",
+      explanation: "Boundary code converts raw parse failures into named, catchable errors so operators can find the bad setting immediately."
+    })
+  ],
+  commonMistakes: [{ mistake: "Synthetic module not registered before import", fix: "sys.modules[name] = mod first, then import." }, { mistake: "Unguarded int() on environment strings", fix: "Catch and re-raise a named ValueError at the boundary." }, { mistake: "Shared case dict across harness rows", fix: "Factory builds a fresh dict per case." }],
+  summary: ["sys.modules registration plus entry-point dispatch reproduces installed commands.","Factories, tables and caught raises simulate pytest contracts in plain python.","Boundary parsing raises named errors for bad configuration values."]
+};

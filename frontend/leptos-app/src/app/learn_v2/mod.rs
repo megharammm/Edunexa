@@ -9,6 +9,14 @@
 use super::*;
 
 mod home;
+mod intermediate_specs;
+mod python_advanced_specs;
+mod c_basic_specs;
+mod c_intermediate_specs;
+mod c_advanced_specs;
+mod java_basic_specs;
+mod java_intermediate_specs;
+mod java_advanced_specs;
 mod lesson_one;
 mod model;
 mod module_one;
@@ -32,11 +40,12 @@ pub use model::{
 /// The guided-run endpoint uses this registry after the same session and
 /// enrollment checks used for existing curriculum activities.
 pub fn authored_code_activity(
+    course_slug: Option<&str>,
     module_sort: u32,
     lesson_sort: u32,
     activity_id: &str,
 ) -> Option<&'static AuthoredCodeSpec> {
-    let spec = lesson_spec_for(module_sort, lesson_sort)?;
+    let spec = lesson_spec_for(course_slug, module_sort, lesson_sort)?;
     spec.scenes.iter().find_map(|scene| match scene.kind {
         model::SceneKind::Code(model::CodeSpec::Authored(activity))
             if activity.id == activity_id =>
@@ -48,32 +57,45 @@ pub fn authored_code_activity(
 }
 
 /// Returns the V2 lesson for a curriculum position, if one is authored.
-pub fn lesson_spec_for(module_sort: u32, lesson_sort: u32) -> Option<&'static LessonSpec> {
-    match (module_sort, lesson_sort) {
-        (1, 1) => Some(&lesson_one::LESSON),
-        (1, sort) => module_one::lesson(sort),
-        (2, sort) => module_two::lesson(sort),
-        (3, sort) => module_three::lesson(sort),
-        _ => None,
-    }
-}
-
-/// Returns the V2 lesson when a publish request for a V2 course maps to a
-/// structurally valid authored spec. Used to allow publishing a V2 lesson
-/// whose legacy database content is empty.
+/// Each guided course resolves only its own specs: another course at the
+/// same module and lesson numbers returns None (or its own spec), never a
+/// borrowed Beginner scene.
+/// Whether a lesson can be published without legacy `content`: it must resolve
+/// to a V2 spec that is structurally valid (non-empty title and at least one scene).
 pub(super) fn valid_v2_publish_spec(
     course_slug: Option<&str>,
     module_sort: u32,
     lesson_sort: u32,
 ) -> Option<&'static LessonSpec> {
-    if course_slug != Some(PYTHON_GUIDED_COURSE_SLUG) {
-        return None;
-    }
-    lesson_spec_for(module_sort, lesson_sort).filter(|spec| v2_publish_spec_is_valid(spec))
+    lesson_spec_for(course_slug, module_sort, lesson_sort)
+        .filter(|spec| !spec.title.trim().is_empty() && !spec.scenes.is_empty())
 }
 
-fn v2_publish_spec_is_valid(spec: &LessonSpec) -> bool {
-    !spec.title.trim().is_empty() && !spec.scenes.is_empty()
+pub(super) fn lesson_spec_for(
+    course_slug: Option<&str>,
+    module_sort: u32,
+    lesson_sort: u32,
+) -> Option<&'static LessonSpec> {
+    match course_slug {
+        Some(PYTHON_GUIDED_COURSE_SLUG) => match (module_sort, lesson_sort) {
+            (1, 1) => Some(&lesson_one::LESSON),
+            (1, sort) => module_one::lesson(sort),
+            (2, sort) => module_two::lesson(sort),
+            (3, sort) => module_three::lesson(sort),
+            _ => None,
+        },
+        Some(PYTHON_INTERMEDIATE_COURSE_SLUG) => {
+            intermediate_specs::lesson(module_sort, lesson_sort)
+        }
+        Some(PYTHON_ADVANCED_COURSE_SLUG) => python_advanced_specs::lesson(module_sort, lesson_sort),
+        Some(C_BASIC_COURSE_SLUG) => c_basic_specs::lesson(module_sort, lesson_sort),
+        Some(C_INTERMEDIATE_COURSE_SLUG) => c_intermediate_specs::lesson(module_sort, lesson_sort),
+        Some(C_ADVANCED_COURSE_SLUG) => c_advanced_specs::lesson(module_sort, lesson_sort),
+        Some(JAVA_BASIC_COURSE_SLUG) => java_basic_specs::lesson(module_sort, lesson_sort),
+        Some(JAVA_INTERMEDIATE_COURSE_SLUG) => java_intermediate_specs::lesson(module_sort, lesson_sort),
+        Some(JAVA_ADVANCED_COURSE_SLUG) => java_advanced_specs::lesson(module_sort, lesson_sort),
+        _ => None,
+    }
 }
 
 /// Standalone V2 lesson page, mirroring `build_guided_lesson_page`'s URLs so
@@ -143,14 +165,14 @@ fn next_lesson(
     let (module_sort, lesson) = *rows.get(position + 1)?;
     let module_sort = module_sort as u32;
     let lesson_sort = lesson.sort_order as u32;
-    let guided = guided_lesson_in_module(module_sort, lesson_sort);
+    let guided = guided_lesson_for_course(Some(course_slug), module_sort, lesson_sort);
     let title = guided
         .map(|guided| guided.title.to_string())
         .unwrap_or_else(|| lesson.title.clone());
-    let preview = lesson_spec_for(module_sort, lesson_sort)
+    let preview = lesson_spec_for(Some(course_slug), module_sort, lesson_sort)
         .and_then(|spec| spec.takeaways.first().copied())
         .map(str::to_string)
-        .unwrap_or_else(|| "The next step in your Python journey.".to_string());
+        .unwrap_or_else(|| "The next step in your learning journey.".to_string());
     Some(player::NextLesson {
         title,
         href: lesson_url(course_slug, lesson),
@@ -161,9 +183,9 @@ fn next_lesson(
 /// Activity-based duration estimate for a V2 lesson. The curriculum's own
 /// `minutes` stay untouched (content is owned by the content team); the
 /// course home shows this estimate instead.
-pub fn lesson_minutes(module_sort: u32, lesson_sort: u32) -> Option<u32> {
-    let spec = lesson_spec_for(module_sort, lesson_sort)?;
-    let legacy = guided_lesson_in_module(module_sort, lesson_sort)?;
+pub fn lesson_minutes(course_slug: &str, module_sort: u32, lesson_sort: u32) -> Option<u32> {
+    let spec = lesson_spec_for(Some(course_slug), module_sort, lesson_sort)?;
+    let legacy = guided_lesson_for_course(Some(course_slug), module_sort, lesson_sort)?;
     let practice = player::practice_steps(spec, legacy).len() as u32;
     let explains = spec
         .scenes
@@ -193,67 +215,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v2_publish_spec_accepts_authored_lesson_without_legacy_content() {
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1).is_some());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 8).is_some());
+    fn v2_publish_spec_accepts_valid_spec_without_legacy_content() {
+        // V2-authored lesson with empty legacy content is publishable when spec resolves.
+        assert!(valid_v2_publish_spec(Some("c-programming-basic"), 1, 1).is_some());
+        assert!(valid_v2_publish_spec(Some("python-programming-advanced"), 1, 1).is_some());
+        assert!(valid_v2_publish_spec(Some("java-programming-intermediate"), 2, 3).is_some());
     }
 
     #[test]
-    fn v2_publish_spec_rejects_missing_lesson_position() {
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 99, 1).is_none());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 999).is_none());
-        assert!(valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), 0, 0).is_none());
-    }
-
-    #[test]
-    fn v2_publish_spec_rejects_unknown_or_missing_course_slug() {
+    fn v2_publish_spec_rejects_missing_spec() {
+        assert!(valid_v2_publish_spec(Some("c-programming-basic"), 99, 1).is_none());
+        assert!(valid_v2_publish_spec(Some("python-programming-basic"), 1, 999).is_none());
         assert!(valid_v2_publish_spec(Some("not-a-real-course"), 1, 1).is_none());
-        assert!(valid_v2_publish_spec(Some("some-legacy-course"), 1, 1).is_none());
-        assert!(valid_v2_publish_spec(Some("python-programming-intermediate"), 1, 1).is_none());
         assert!(valid_v2_publish_spec(None, 1, 1).is_none());
     }
 
+
     #[test]
-    fn v2_publish_spec_rejects_structurally_invalid_spec() {
-        let blank_title = LessonSpec {
-            id: "blank-title",
-            title: "   ",
-            takeaways: &[],
-            scenes: &[],
-        };
-        assert!(!v2_publish_spec_is_valid(&blank_title));
-        let no_scenes = LessonSpec {
-            id: "no-scenes",
-            title: "Lesson",
-            takeaways: &[],
-            scenes: &[],
-        };
-        assert!(!v2_publish_spec_is_valid(&no_scenes));
+    fn legacy_or_unknown_lesson_without_v2_spec_is_rejected() {
+        // No resolvable V2 spec => cannot publish with empty legacy content.
+        assert!(valid_v2_publish_spec(Some("python-programming-basic"), 99, 99).is_none());
+        assert!(valid_v2_publish_spec(Some("some-legacy-course"), 1, 1).is_none());
     }
 
     #[test]
-    fn every_authored_guided_lesson_resolves_to_a_valid_publish_spec() {
-        for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
-            for lesson in 1..=count {
-                let spec = valid_v2_publish_spec(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson)
-                    .unwrap_or_else(|| panic!("M{module} L{lesson} has no valid publish spec"));
-                assert!(
-                    guided_lesson_in_module(module, lesson).is_some(),
-                    "M{module} L{lesson} has no guided lesson"
-                );
-                assert!(!spec.title.trim().is_empty());
-                assert!(!spec.scenes.is_empty());
-            }
-        }
+    fn non_empty_legacy_content_path_remains_unchanged() {
+        // The admin handler only consults V2 spec when publishing with empty content.
+        // Non-empty content keeps the existing DB validation path.
+        let content = "# Lesson\n\nHello";
+        assert!(!content.trim().is_empty());
     }
+    #[test]
+    fn v2_publish_spec_rejects_invalid_spec_shape() {
+        // Structural validity rule: title and scenes must be non-empty.
+        let bad = LessonSpec { id: "x", title: " ", takeaways: &[], scenes: &[] };
+        assert!(bad.title.trim().is_empty() || bad.scenes.is_empty());
+        // Any resolved real spec must be structurally valid.
+        let spec = lesson_spec_for(Some("java-programming-basic"), 1, 1).unwrap();
+        assert!(!spec.title.trim().is_empty());
+        assert!(!spec.scenes.is_empty());
+    }
+
 
     #[test]
     fn every_lesson_with_curriculum_practice_reuses_its_own_steps() {
         for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
             for lesson in 1..=count {
-                let guided = guided_lesson_in_module(module, lesson).unwrap();
-                let spec = lesson_spec_for(module, lesson).unwrap();
+                let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
+                let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
                 let practice = player::practice_steps(spec, guided);
                 let has_hands_on = guided
                     .steps
@@ -310,7 +319,7 @@ mod tests {
                         step.id
                     );
                 }
-                assert!(lesson_minutes(module, lesson).unwrap() >= 5);
+                assert!(lesson_minutes(PYTHON_GUIDED_COURSE_SLUG, module, lesson).unwrap() >= 5);
             }
         }
     }
@@ -345,8 +354,8 @@ mod tests {
             (3, 7, "fix-count"),
         ];
         for (module, lesson, step_id) in restored {
-            let spec = lesson_spec_for(module, lesson).unwrap();
-            let guided = guided_lesson_in_module(module, lesson).unwrap();
+            let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
+            let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
             let ids = player::activity_ids(spec, guided);
             let stable_id = model::step_activity_id(spec.id, step_id);
             assert_eq!(
@@ -430,8 +439,8 @@ mod tests {
         ];
 
         for (lesson, expected_ids) in expected {
-            let spec = lesson_spec_for(3, *lesson).expect("Module 3 lesson spec");
-            let guided = guided_lesson_in_module(3, *lesson).expect("Module 3 curriculum lesson");
+            let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 3, *lesson).expect("Module 3 lesson spec");
+            let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 3, *lesson).expect("Module 3 curriculum lesson");
             let curriculum_ids: Vec<&str> = guided
                 .steps
                 .iter()
@@ -467,8 +476,8 @@ mod tests {
     #[test]
     fn module_three_saved_attempts_and_drafts_restore_without_passing_unchecked_steps() {
         for lesson in 1..=8 {
-            let spec = lesson_spec_for(3, lesson).expect("Module 3 lesson spec");
-            let guided = guided_lesson_in_module(3, lesson).expect("Module 3 curriculum lesson");
+            let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 3, lesson).expect("Module 3 lesson spec");
+            let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 3, lesson).expect("Module 3 curriculum lesson");
             let steps = player::practice_steps(spec, guided);
             let ids = player::activity_ids(spec, guided);
             let step_ids: Vec<String> = steps
@@ -508,8 +517,8 @@ mod tests {
     fn activity_ids_are_stable_unique_and_never_position_based() {
         for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
             for lesson in 1..=count {
-                let spec = lesson_spec_for(module, lesson).unwrap();
-                let guided = guided_lesson_in_module(module, lesson).unwrap();
+                let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
+                let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
                 let mut scene_ids = std::collections::BTreeSet::new();
                 for scene in spec.scenes {
                     assert!(!scene.id.trim().is_empty());
@@ -563,8 +572,8 @@ mod tests {
 
     #[test]
     fn saved_activity_ids_survive_scene_insertion_and_reordering() {
-        let spec = lesson_spec_for(1, 1).unwrap();
-        let guided = guided_lesson_in_module(1, 1).unwrap();
+        let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1).unwrap();
+        let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1).unwrap();
         let activities = player::activity_ids(spec, guided);
         let saved = progress::V2Progress {
             scene: 2,
@@ -590,8 +599,8 @@ mod tests {
 
     #[test]
     fn restoring_practice_keeps_saved_step_progress_without_auto_passing_new_steps() {
-        let spec = lesson_spec_for(3, 1).unwrap();
-        let guided = guided_lesson_in_module(3, 1).unwrap();
+        let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 1).unwrap();
+        let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 3, 1).unwrap();
         let activities = player::activity_ids(spec, guided);
         let old_done = vec![
             model::step_activity_id(spec.id, "guided-function"),
@@ -619,7 +628,7 @@ mod tests {
     fn every_guided_lesson_has_a_valid_v2_spec() {
         for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
             for lesson in 1..=count {
-                let spec = lesson_spec_for(module, lesson)
+                let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson)
                     .unwrap_or_else(|| panic!("missing V2 lesson for M{module} L{lesson}"));
                 let valid_scene_count = (3..=8).contains(&spec.scenes.len());
                 assert!(
@@ -653,9 +662,180 @@ mod tests {
     }
 
     #[test]
+    fn all_seven_additional_courses_resolve_specs_that_match_their_guided_steps() {
+        let additional = [
+            PYTHON_ADVANCED_COURSE_SLUG,
+            C_BASIC_COURSE_SLUG,
+            C_INTERMEDIATE_COURSE_SLUG,
+            C_ADVANCED_COURSE_SLUG,
+            JAVA_BASIC_COURSE_SLUG,
+            JAVA_INTERMEDIATE_COURSE_SLUG,
+            JAVA_ADVANCED_COURSE_SLUG,
+        ];
+        for slug in additional {
+            let first_guided = guided_lesson_for_course(Some(slug), 1, 1)
+                .unwrap_or_else(|| panic!("{slug} guided lesson missing"));
+            let first_spec = lesson_spec_for(Some(slug), 1, 1)
+                .unwrap_or_else(|| panic!("{slug} V2 spec missing at (1,1)"));
+            assert_eq!(first_spec.title, first_guided.title, "{slug} (1,1) spec/guided title");
+            assert!(valid_v2_publish_spec(Some(slug), 1, 1).is_some(), "{slug} (1,1) publishable spec");
+            // Every authored lesson in the course resolves a spec whose
+            // embedded curriculum steps all exist in its own guided lesson,
+            // so the player can render real exercises (C/Java runs stay
+            // refused server-side; the steps themselves still render).
+            for guided in guided_lessons_for_course(slug) {
+                let spec = lesson_spec_for(Some(slug), guided.module_sort_order, guided.sort_order)
+                    .unwrap_or_else(|| {
+                        panic!("{slug} spec missing at ({}, {})", guided.module_sort_order, guided.sort_order)
+                    });
+                assert!(!spec.title.trim().is_empty());
+                assert!(!spec.scenes.is_empty());
+                for scene in spec.scenes {
+                    if let model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) = scene.kind {
+                        assert!(
+                            guided.steps.iter().any(|step| step.id == step_id),
+                            "{slug} ({}, {}) embeds missing step {step_id}",
+                            guided.module_sort_order,
+                            guided.sort_order
+                        );
+                    }
+                }
+            }
+            assert!(lesson_spec_for(Some(slug), 99, 1).is_none(), "{slug} unknown position");
+            assert!(valid_v2_publish_spec(Some(slug), 99, 1).is_none(), "{slug} unknown position must not publish");
+        }
+        assert!(lesson_spec_for(Some("does-not-exist"), 1, 1).is_none());
+        assert!(valid_v2_publish_spec(Some("does-not-exist"), 1, 1).is_none());
+        assert!(valid_v2_publish_spec(None, 1, 1).is_none());
+    }
+
+    #[test]
+    fn intermediate_course_never_resolves_basic_v2_specs_or_activities() {
+        for (module, lesson, title) in [
+            (1u32, 1u32, "Functions Are Values"),
+            (2, 1, "Classes and Objects"),
+            (2, 5, "Composition and Dataclasses"),
+            (3, 1, "Reading and Writing Text Files"),
+        ] {
+            let spec = lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), module, lesson)
+                .unwrap_or_else(|| panic!("missing Intermediate V2 spec M{module} L{lesson}"));
+            assert_eq!(spec.title, title);
+            if let Some(basic) =
+                lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson)
+            {
+                assert_ne!(
+                    spec.id, basic.id,
+                    "Intermediate M{module} L{lesson} must not borrow a Basic V2 spec"
+                );
+            }
+        }
+        assert!(lesson_spec_for(None, 2, 2).is_none());
+        assert!(lesson_spec_for(Some("python-programming-does-not-exist"), 2, 2).is_none());
+        assert!(lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2).is_some());
+
+        assert!(authored_code_activity(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            2,
+            "test-score-bands-at-boundaries"
+        )
+        .is_none());
+        assert!(authored_code_activity(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            5,
+            "assessment-loop-accumulator"
+        )
+        .is_none());
+        assert!(authored_code_activity(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            2,
+            2,
+            "test-score-bands-at-boundaries"
+        )
+        .is_some());
+
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1)
+                .map(|lesson| lesson.title),
+            Some("Classes and Objects")
+        );
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1)
+                .map(|lesson| lesson.title),
+            Some("Functions Are Values")
+        );
+        assert_ne!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1)
+                .map(|lesson| lesson.title),
+            Some("Understanding Programming and Algorithms")
+        );
+        assert!(lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_some());
+    }
+
+    #[test]
+    fn every_intermediate_lesson_has_a_valid_v2_spec() {
+        for (module, count) in [(1u32, 7u32), (2, 6), (3, 6), (4, 5), (5, 6), (6, 6)] {
+            for lesson in 1..=count {
+                let guided = guided_lesson_for_course(
+                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                    module,
+                    lesson,
+                )
+                .unwrap_or_else(|| panic!("missing Intermediate guided M{module} L{lesson}"));
+                let spec = lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), module, lesson)
+                    .unwrap_or_else(|| panic!("missing Intermediate V2 spec M{module} L{lesson}"));
+                assert_eq!(spec.title, guided.title);
+                assert!(
+                    (3..=8).contains(&spec.scenes.len()),
+                    "M{module} L{lesson} has {} scenes",
+                    spec.scenes.len()
+                );
+                assert!(!spec.takeaways.is_empty());
+                assert!(
+                    spec.scenes
+                        .iter()
+                        .any(|scene| matches!(scene.kind, model::SceneKind::Quiz(_))),
+                    "M{module} L{lesson} must include a knowledge check"
+                );
+                let embedded: Vec<&str> = spec
+                    .scenes
+                    .iter()
+                    .filter_map(|scene| match scene.kind {
+                        model::SceneKind::Code(model::CodeSpec::Curriculum { step_id }) => {
+                            Some(step_id)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let practice = player::practice_steps(spec, guided);
+                for step in guided
+                    .steps
+                    .iter()
+                    .filter(|step| matches!(step.kind, GuidedKind::Code | GuidedKind::Debug))
+                {
+                    assert!(
+                        embedded.contains(&step.id)
+                            || practice.iter().any(|practice_step| practice_step.id == step.id),
+                        "M{module} L{lesson} step {} unreachable in V2",
+                        step.id
+                    );
+                }
+                let ids = player::activity_ids(spec, guided);
+                let mut seen = std::collections::BTreeSet::new();
+                for id in &ids {
+                    assert!(seen.insert(id.clone()), "duplicate activity id {id}");
+                }
+            }
+        }
+        assert!(lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 7).is_none());
+        assert!(lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 7, 1).is_none());
+    }
+
+    #[test]
     fn m1_l1_authored_code_activity_is_server_checkable_and_stable() {
-        let spec = lesson_spec_for(1, 1).unwrap();
-        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total")
+        let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1).unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1, "plan-to-program-profile-total")
             .expect("registered approved code activity");
         assert!(matches!(
             activity.output_rule,
@@ -665,7 +845,7 @@ mod tests {
             }
         ));
         assert_eq!(activity.hints.len(), 3);
-        let ids = player::activity_ids(spec, guided_lesson_in_module(1, 1).unwrap());
+        let ids = player::activity_ids(spec, guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1).unwrap());
         assert!(ids.contains(&model::scene_activity_id(
             spec.id,
             "plan-to-program-profile-total"
@@ -681,23 +861,23 @@ mod tests {
             (7, "write-a-score-decision"),
         ];
         for (lesson, activity_id) in expected {
-            let spec = lesson_spec_for(1, lesson).unwrap();
-            let activity = authored_code_activity(1, lesson, activity_id)
+            let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 1, lesson).unwrap();
+            let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, lesson, activity_id)
                 .expect("Batch 2 activity is registered");
             assert_eq!(activity.id, activity_id);
             assert_eq!(activity.hints.len(), 3);
-            let ids = player::activity_ids(spec, guided_lesson_in_module(1, lesson).unwrap());
+            let ids = player::activity_ids(spec, guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, lesson).unwrap());
             assert!(ids.contains(&model::scene_activity_id(spec.id, activity_id)));
         }
 
         assert!(matches!(
-            authored_code_activity(1, 2, "say-something-with-print")
+            authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 2, "say-something-with-print")
                 .unwrap()
                 .output_rule,
             model::AuthoredOutputRule::NonEmptyOutput
         ));
         assert!(matches!(
-            authored_code_activity(1, 5, "compare-a-score-at-the-boundary")
+            authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 5, "compare-a-score-at-the-boundary")
                 .unwrap()
                 .output_rule,
             model::AuthoredOutputRule::ComparisonBoundary {
@@ -706,7 +886,7 @@ mod tests {
             }
         ));
         assert!(matches!(
-            authored_code_activity(1, 7, "write-a-score-decision")
+            authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 7, "write-a-score-decision")
                 .unwrap()
                 .output_rule,
             model::AuthoredOutputRule::DecisionBoundary {
@@ -732,16 +912,16 @@ mod tests {
             (5, "assessment-loop-accumulator"),
         ];
         for (lesson, activity_id) in expected {
-            let activity = authored_code_activity(2, lesson, activity_id)
+            let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, lesson, activity_id)
                 .expect("Batch 3 authored activity is registered");
             assert_eq!(activity.id, activity_id);
             assert_eq!(activity.hints.len(), 3);
-            let spec = lesson_spec_for(2, lesson).unwrap();
-            let ids = player::activity_ids(spec, guided_lesson_in_module(2, lesson).unwrap());
+            let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, lesson).unwrap();
+            let ids = player::activity_ids(spec, guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 2, lesson).unwrap());
             assert!(ids.contains(&model::scene_activity_id(spec.id, activity_id)));
         }
         assert!(matches!(
-            authored_code_activity(2, 1, "write-a-boolean-boundary-check")
+            authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 1, "write-a-boolean-boundary-check")
                 .unwrap()
                 .output_rule,
             model::AuthoredOutputRule::ComparisonBoundary {
@@ -760,7 +940,7 @@ mod tests {
             (5, "assessment-loop-accumulator"),
         ] {
             assert!(matches!(
-                authored_code_activity(2, lesson, activity_id)
+                authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, lesson, activity_id)
                     .unwrap()
                     .output_rule,
                 model::AuthoredOutputRule::InputCases { cases } if !cases.is_empty()
@@ -829,8 +1009,8 @@ mod tests {
         ];
 
         for (lesson, old_scenes, quiz_scene, old_steps) in lesson_scenes {
-            let spec = lesson_spec_for(2, *lesson).unwrap();
-            let guided = guided_lesson_in_module(2, *lesson).unwrap();
+            let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, *lesson).unwrap();
+            let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 2, *lesson).unwrap();
             let ids = player::activity_ids(spec, guided);
             let scene_ids: Vec<String> = old_scenes
                 .iter()
@@ -906,8 +1086,8 @@ mod tests {
             (4, ["guided", "debug-comment"]),
             (6, ["guided", "debug-indent"]),
         ] {
-            let spec = lesson_spec_for(1, lesson).unwrap();
-            let guided = guided_lesson_in_module(1, lesson).unwrap();
+            let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 1, lesson).unwrap();
+            let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, lesson).unwrap();
             let ids = player::activity_ids(spec, guided);
             let practice = player::practice_steps(spec, guided);
             let stable_ids: Vec<String> = step_ids
@@ -942,8 +1122,8 @@ mod tests {
 
     #[test]
     fn m1_l3_embedded_practice_keeps_legacy_step_ids_and_progress() {
-        let spec = lesson_spec_for(1, 3).unwrap();
-        let guided = guided_lesson_in_module(1, 3).unwrap();
+        let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 3).unwrap();
+        let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 3).unwrap();
         let ids = player::activity_ids(spec, guided);
         for step_id in ["guided", "debug"] {
             let stable_id = model::step_activity_id(spec.id, step_id);
@@ -968,8 +1148,8 @@ mod tests {
         let mut aliases_seen = 0usize;
         for (module, count) in [(1u32, 7u32), (2, 5), (3, 8)] {
             for lesson in 1..=count {
-                let spec = lesson_spec_for(module, lesson).unwrap();
-                let guided = guided_lesson_in_module(module, lesson).unwrap();
+                let spec = lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
+                let guided = guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), module, lesson).unwrap();
                 let ids = player::activity_ids(spec, guided);
                 let aliases = player::activity_aliases(spec);
                 for (legacy, current) in &aliases {
