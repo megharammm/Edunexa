@@ -282,6 +282,12 @@
 #username-status:not(:empty) { color: #ffaca6; }
 #username-status[data-state="available"] { color: #7adeae; }
 #username-status:is([data-state="checking"], [data-state="current"]) { color: var(--color-mist); }
+#settings-notifications > .btn-primary {
+  justify-self: end;
+  min-height: 40px;
+  padding-inline: var(--space-16);
+}
+
 #settings-account, #settings-notifications { scroll-margin-top: 100px; }
 @media (max-width: 640px) {
   .username-controls { flex-direction: column; }

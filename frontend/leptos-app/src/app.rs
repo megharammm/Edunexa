@@ -23,6 +23,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <script inner_html=crate::runtime_config::hydrate_config_script()></script>
+                <script type="module" src="/assets/strict-exam.js"></script>
                 <HydrationScripts options=options.clone() />
                 <MetaTags />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-overview.css" />
@@ -180,6 +181,7 @@ pub fn App() -> impl IntoView {
                 <Route path=StaticSegment("sign-up") view=RegisterPage />
                 <Route path=StaticSegment("create-account") view=RegisterPage />
                 <Route path=StaticSegment("admin") view=AdminCoursesPage />
+                <Route path=(StaticSegment("admin"), StaticSegment("login")) view=AdminLoginPage />
                 <Route path=StaticSegment("search") view=SearchPage />
                 <Route
                     path=(StaticSegment("admin"), StaticSegment("courses"))
@@ -623,22 +625,27 @@ pub struct AnnouncementItem {
     pub created_at: Option<String>,
 }
 
-#[cfg(feature = "ssr")]
-async fn load_active_announcements(user: &SessionUser) -> Vec<AnnouncementItem> {
-    if !StudentIdentity::current().announcements { return Vec::new(); }
-    let rows: Vec<AnnouncementItem> = sb_post(
+#[server]
+async fn load_active_announcements() -> Result<Vec<AnnouncementItem>, ServerFnError> {
+    let unavailable = || ServerFnError::new("Announcements unavailable");
+    let user = ssr_session_user().ok_or_else(unavailable)?;
+    // Refresh requests run outside the page middleware's identity context.
+    let enabled = if let Some(identity) = use_context::<StudentIdentity>() {
+        identity.announcements
+    } else {
+        let identity: serde_json::Value = sb_post(
+            &user.token, "/rest/v1/rpc/student_identity", serde_json::json!({}),
+        ).await.ok_or_else(unavailable)?;
+        identity["announcements"].as_bool().ok_or_else(unavailable)?
+    };
+    if !enabled {
+        return Ok(Vec::new());
+    }
+    sb_post(
         &user.token,
         "/rest/v1/rpc/list_active_announcements",
         serde_json::json!({}),
-    )
-    .await
-    .unwrap_or_default();
-    rows
-}
-
-#[cfg(not(feature = "ssr"))]
-async fn load_active_announcements(_user: &SessionUser) -> Vec<AnnouncementItem> {
-    Vec::new()
+    ).await.ok_or_else(unavailable)
 }
 
 /// Formats an RFC 3339 timestamp as IST "DD Mon YYYY, HH:MM" with integer math only, so the
@@ -1025,7 +1032,7 @@ fn Sidebar(active: &'static str) -> impl IntoView {
                 <Suspense fallback=|| view! { <span></span> }>
                         {move || {
                             if is_admin.get().unwrap_or(false) {
-                                view! { <a class="side-link" href="/admin/courses">"Course administration"</a> }.into_any()
+                                view! { <a class="side-link" href="/admin/courses" rel="external">"Publishing"</a> }.into_any()
                             } else {
                                 view! { <span></span> }.into_any()
                             }
@@ -1084,19 +1091,11 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
     );
     let announcements = Resource::new(
         || (),
-        move |()| async move {
-            match ssr_session_user() {
-                Some(user) => load_active_announcements(&user).await,
-                None => Vec::new(),
-            }
-        },
+        |()| async { load_active_announcements().await.ok() },
     );
+    let has_announcements = move || announcements.get().flatten().is_some_and(|rows| !rows.is_empty());
     let notif_label = move || {
-        if announcements
-            .get()
-            .map(|items| !items.is_empty())
-            .unwrap_or(false)
-        {
+        if has_announcements() {
             "Notifications, announcements"
         } else {
             "Notifications"
@@ -1131,7 +1130,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                     })}
                     <input id="globalSearch" name="q" type="search" placeholder="Search courses, competitions, certificates..." aria-label="Global search" value=search_value />
                 </form>
-                <Suspense fallback=|| view! {
+                <Transition fallback=|| view! {
                     <details class="notif-menu" style="position:relative">
                         <summary class="icon-btn" id="notificationBtn" aria-label="Notifications">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1144,23 +1143,30 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                         </div>
                     </details>
                 }>
-                    <details class="notif-menu" style="position:relative">
+                    <details class="notif-menu" style="position:relative"
+                        on:toggle=move |_| {
+                            if document().query_selector("details.notif-menu[open]").ok().flatten().is_some() {
+                                announcements.refetch();
+                            }
+                        }>
                         <summary class="icon-btn" id="notificationBtn" aria-label=notif_label>
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
                                 <path d="M13.7 21a2 2 0 0 1-3.4 0" />
                             </svg>
                             {move || {
-                                announcements
-                                    .get()
-                                    .map(|items| !items.is_empty())
-                                    .unwrap_or(false)
+                                has_announcements()
                                     .then(|| view! { <span class="notif-dot" aria-hidden="true"></span> })
                             }}
                         </summary>
                         <div class="user-pop notif-pop" data-glass="panel">
                             {move || {
-                                let items = announcements.get().unwrap_or_default();
+                                let Some(items) = announcements.get().flatten() else {
+                                    return view! {
+                                        <p class="notif-text" role="alert">"Couldn’t load announcements."</p>
+                                        <button type="button" on:click=move |_| announcements.refetch()>"Retry"</button>
+                                    }.into_any();
+                                };
                                 if items.is_empty() {
                                     view! { <p class="notif-text">"No announcements"</p> }.into_any()
                                 } else {
@@ -1186,7 +1192,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                             }}
                         </div>
                     </details>
-                </Suspense>
+                </Transition>
                 <details class="user-menu">
                     <summary class="user-btn" id="userMenuBtn" aria-label="Account menu" aria-haspopup="true" aria-controls="userMenu">
                         <Suspense fallback=move || view! {
@@ -1219,7 +1225,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                         <Suspense fallback=|| view! { <span></span> }>
                             {move || {
                                 if is_admin.get().unwrap_or(false) {
-                                    view! { <a class="user-pop-link" href="/admin/courses">"Course administration"</a> }.into_any()
+                                    view! { <a class="user-pop-link" href="/admin/courses" rel="external">"Publishing"</a> }.into_any()
                                 } else {
                                     view! { <span></span> }.into_any()
                                 }
@@ -1232,7 +1238,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                 </details>
             </div>
         </header>
-        
+
     }
 }
 
@@ -18790,7 +18796,7 @@ fn build_lesson_dialog(
                 <PlaygroundPanel student_id=student_id.clone() open=playground_open />
             </div>
         </dialog>
-        
+
     }.into_any()
 }
 
@@ -19069,31 +19075,22 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
     }
 }
 
-#[cfg(feature = "ssr")]
 fn oauth_google_href() -> String {
-    let parts = use_context::<axum::http::request::Parts>();
-    let host = parts
-        .as_ref()
-        .and_then(|p| p.headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).map(|s| s.to_string()))
-        .unwrap_or_else(|| "127.0.0.1:3000".to_string());
-    let scheme = parts
-        .and_then(|p| {
-            p.headers
-                .get("x-forwarded-proto")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_else(|| "http".to_string());
-    format!("{}/auth/v1/authorize?provider=google&redirect_to={scheme}://{host}/login", supabase_url())
+    google_authorize_url(&supabase_url(), &oauth_origin())
 }
 
-#[cfg(not(feature = "ssr"))]
-fn oauth_google_href() -> String {
-    let origin = oauth_origin();
-    format!("{}/auth/v1/authorize?provider=google&redirect_to={origin}/login", supabase_url())
+fn google_authorize_url(base: &str, origin: &str) -> String {
+    format!("{base}/auth/v1/authorize?provider=google&prompt=select_account&redirect_to={origin}/login")
 }
 
-#[allow(dead_code)]
+#[test]
+fn google_sign_in_requires_account_selection() {
+    let url = google_authorize_url("https://auth.example", "https://app.example");
+    let params: Vec<_> = url.split_once('?').unwrap().1.split('&').collect();
+    assert!(params.contains(&"prompt=select_account"));
+    assert!(params.contains(&"provider=google"));
+    assert!(params.contains(&"redirect_to=https://app.example/login"));
+}
 fn oauth_origin() -> String {
     #[cfg(feature = "ssr")]
     {
@@ -19482,8 +19479,8 @@ fn SearchPage() -> impl IntoView {
             </div>
         </div>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
+
+
     }
 }
 
@@ -20001,23 +19998,15 @@ pub struct AdminCourse {
 }
 
 #[cfg(feature = "ssr")]
-async fn load_admin_courses(user: &SessionUser) -> Vec<AdminCourse> {
-    if let Some(cached) = user_cache_get("admincourses", &user.sub) {
-        return cached;
-    }
-    let out: Vec<AdminCourse> = sb_post(
-        &user.token,
-        "/rest/v1/rpc/admin_list_courses",
-        serde_json::json!({}),
-    )
-    .await
-    .unwrap_or_default();
-    user_cache_put("admincourses", &user.sub, out.clone());
-    out
+async fn load_admin_courses(user: &SessionUser) -> Result<Vec<AdminCourse>, String> {
+    let mut courses: Vec<AdminCourse> = sb_post(&user.token, "/rest/v1/rpc/admin_list_courses", serde_json::json!({}))
+        .await.ok_or_else(|| "Could not load courses.".to_owned())?;
+    courses.sort_by_key(|course| !course.is_published);
+    Ok(courses)
 }
 #[cfg(not(feature = "ssr"))]
-async fn load_admin_courses(_user: &SessionUser) -> Vec<AdminCourse> {
-    Vec::new()
+async fn load_admin_courses(_user: &SessionUser) -> Result<Vec<AdminCourse>, String> {
+    Err("Courses require a server session.".into())
 }
 
 #[derive(Clone, Debug, Default, serde::Deserialize)]
@@ -20074,15 +20063,27 @@ fn merge_local_module_three(modules: &mut [ModuleData]) {
     }
 }
 
-#[cfg(feature = "ssr")]
 pub async fn load_admin_content(token: &str, course_id: &str) -> Vec<ModuleData> {
-    let rows: Vec<AdminContentRow> = sb_post(
+    checked_admin_content(token, course_id).await.unwrap_or_default()
+}
+
+#[cfg(feature = "ssr")]
+async fn checked_admin_content(token: &str, course_id: &str) -> Result<Vec<ModuleData>, String> {
+    admin_modules(sb_post(
         token,
         "/rest/v1/rpc/admin_get_course_content",
         serde_json::json!({ "p_course_id": course_id }),
-    )
-    .await
-    .unwrap_or_default();
+    ).await)
+}
+
+#[cfg(not(feature = "ssr"))]
+async fn checked_admin_content(_token: &str, _course_id: &str) -> Result<Vec<ModuleData>, String> {
+    Err("Course content requires a server session.".into())
+}
+
+#[cfg(feature = "ssr")]
+fn admin_modules(rows: Option<Vec<AdminContentRow>>) -> Result<Vec<ModuleData>, String> {
+    let rows = rows.ok_or_else(|| "Could not load modules.".to_owned())?;
     let mut modules: Vec<ModuleData> = Vec::new();
     for row in rows {
         let idx = match modules.iter().position(|m| m.id == row.module_id) {
@@ -20111,71 +20112,7 @@ pub async fn load_admin_content(token: &str, course_id: &str) -> Vec<ModuleData>
     if local_draft_preview_enabled() {
         merge_local_module_three(&mut modules);
     }
-    modules
-}
-
-#[cfg(not(feature = "ssr"))]
-pub async fn load_admin_content(_token: &str, _course_id: &str) -> Vec<ModuleData> {
-    Vec::new()
-}
-
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct CompetitionQuestion {
-    pub id: String,
-    pub question_text: String,
-    pub options: Vec<serde_json::Value>,
-}
-
-#[cfg(feature = "ssr")]
-async fn load_exam_questions(user: &SessionUser, competition_id: &str) -> Vec<CompetitionQuestion> {
-    sb_post(
-        &user.token,
-        "/rest/v1/rpc/get_competition_questions",
-        serde_json::json!({ "p_competition_id": competition_id }),
-    )
-    .await
-    .unwrap_or_default()
-}
-
-#[cfg(not(feature = "ssr"))]
-async fn load_exam_questions(_user: &SessionUser, _competition_id: &str) -> Vec<CompetitionQuestion> {
-    Vec::new()
-}
-
-fn option_value(option: &serde_json::Value) -> String {
-    match option {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::Object(map) => map
-            .get("value")
-            .or_else(|| map.get("id"))
-            .map(|v| match v {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Number(n) => n.to_string(),
-                _ => String::new(),
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
-fn option_label(option: &serde_json::Value) -> String {
-    match option {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::Object(map) => map
-            .get("label")
-            .or_else(|| map.get("text"))
-            .or_else(|| map.get("value"))
-            .or_else(|| map.get("id"))
-            .map(|v| match v {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Number(n) => n.to_string(),
-                _ => String::new(),
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
+    Ok(modules)
 }
 
 #[component]
@@ -21012,7 +20949,7 @@ fn CoursesPage() -> impl IntoView {
                                     <section class="explore" id="courses">
                                         <h2 class="heading-sm">"Explore Courses"</h2>
                                         <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
-                                        
+
                                         <div class="chips" id="topicChips" role="group" aria-label="Topics">
                                             <a class=if effective_language == "all" { "chip active" } else { "chip" } href=courses_href(&q, &level, "all", &sort) aria-pressed=if effective_language == "all" { "true" } else { "false" }>"All Courses"</a>
                                             {languages.iter().map(|lang| {
@@ -21054,8 +20991,8 @@ fn CoursesPage() -> impl IntoView {
                         }}
         </Suspense>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-                
-        
+
+
     }
 }
 
@@ -21580,9 +21517,9 @@ fn LandingPage() -> impl IntoView {
                 </div>
             </div>
         </footer>
-        
-        
-        
+
+
+
     }
 }
 
@@ -21787,6 +21724,12 @@ fn CompetitionsPage() -> impl IntoView {
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
                                             {comp_tabs(&tab, &q, &sort, Some(counts))}
+                                            // The Live filter hides upcoming cards, including their timers.
+                                            {if tab == "live" {
+                                                q_matches.iter().filter(|c| c.status == "upcoming")
+                                                    .min_by_key(|c| comp_epoch(&c.start_at))
+                                                    .map(|c| view! { <span hidden=true data-start=c.start_at.clone()></span> })
+                                            } else { None }}
                                             <nav class="comp-search-row" aria-label="Sort competitions">
                                                 <span class="caption">"Sort by:"</span>
                                                 {[("default", "Schedule"), ("newest", "Newest"), ("points", "Points"), ("participants", "Participants")].into_iter().map(|(key, label)| {
@@ -21867,7 +21810,17 @@ fn CompetitionsPage() -> impl IntoView {
                                             }}
                                             {if visible.is_empty() && cancelled.is_empty() {
                                                 if d.competitions.is_empty() {
-                                                    view! { <p class="empty-state" id="compEmpty">"No competitions are scheduled yet. Check back soon."</p> }.into_any()
+                                                    view! {
+                                                        <div class="empty-state" id="compEmpty">
+                                                            <iframe
+                                                                title="Python Mastery preview — hover or swipe to rotate"
+                                                                src="/assets/python-competition-preview.html"
+                                                                sandbox="allow-scripts"
+                                                                style="display:block;width:min(100%,340px);aspect-ratio:1;height:auto;margin:0 auto 12px;border:0;border-radius:12px"
+                                                            ></iframe>
+                                                            "Python Mastery · Preview only"
+                                                        </div>
+                                                    }.into_any()
                                                 } else if !q.is_empty() {
                                                     view! {
                                                         <p class="empty-state" id="compEmpty">
@@ -22028,19 +21981,12 @@ fn comp_countdown_text(end_at: &str, _now: i64) -> String {
     comp_date_text(end_at)
 }
 
-fn comp_starts_view(comp: &CompetitionRow, now: i64) -> AnyView {
-    let start = comp_epoch(&comp.start_at);
-    let prefix = if start != i64::MIN && now > 0 && start > now {
-        let days = (start - now + 86399) / 86400;
-        if days >= 1 {
-            format!("Starts in {} day{} • ", days, if days == 1 { "" } else { "s" })
-        } else {
-            "Starts ".to_string()
-        }
-    } else {
-        "Starts ".to_string()
-    };
-    view! { <span>{prefix}<span class="comp-local-time" data-local-time=comp.start_at.clone()>{comp_date_text(&comp.start_at)}</span></span> }.into_any()
+fn comp_starts_view(comp: &CompetitionRow) -> AnyView {
+    view! {
+        <span>"Starts "<span data-start=comp.start_at.clone()></span>
+            <span class="comp-local-time" data-local-time=comp.start_at.clone()>{comp_date_text(&comp.start_at)}</span>
+        </span>
+    }.into_any()
 }
 
 fn comp_ended_view(comp: &CompetitionRow) -> AnyView {
@@ -22063,19 +22009,16 @@ fn competition_action(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: 
         view! { <a class="btn btn-outline btn-sm" href=format!("/competitions/{}/result", comp.id)>"View result"</a> }.into_any()
     } else if is_live && comp.is_registered {
         let label = if featured { "Enter Exam Room" } else { "Join Exam" };
-        view! { <a class="btn btn-primary btn-sm" href=format!("/competitions/{}/exam", comp.id)>{label}</a> }.into_any()
+        view! { <a class="btn btn-primary btn-sm" rel="external" data-exam-start="" href=format!("/competitions/{}/exam", comp.id)>{label}</a> }.into_any()
     } else if comp.status == "upcoming" && comp.is_registered {
         view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Registered"</button> }.into_any()
+    } else if registration_open && comp.entry_fee_inr > 0 {
+        view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Paid registration unavailable"</button> }.into_any()
     } else if registration_open {
-        let label = if comp.entry_fee_inr > 0 {
-            format!("Register • ₹{}", indian_grouped(comp.entry_fee_inr))
-        } else {
-            "Register".to_string()
-        };
         view! {
             <form method="post" action="/competitions/register" style="display:contents">
                 <input type="hidden" name="competition_id" value=comp.id.clone() />
-                <button class="btn btn-primary btn-sm" type="submit">{label}</button>
+                <button class="btn btn-primary btn-sm" type="submit">"Register"</button>
             </form>
         }.into_any()
     } else {
@@ -22200,7 +22143,7 @@ fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>
                     {if comp.status == "live" {
                         view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
                     } else if comp.status == "upcoming" {
-                        comp_starts_view(comp, now)
+                        comp_starts_view(comp)
                     } else {
                         comp_ended_view(comp)
                     }}
@@ -22250,7 +22193,7 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
                         {if comp.status == "live" {
                             view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
                         } else if comp.status == "upcoming" {
-                            comp_starts_view(comp, now)
+                            comp_starts_view(comp)
                         } else {
                             comp_ended_view(comp)
                         }}
@@ -22290,94 +22233,29 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
 #[component]
 fn ExamPage() -> impl IntoView {
     let params = leptos_router::hooks::use_params_map();
-    let competition_id = params.with(|p| p.get("id").unwrap_or_default());
-    let query = leptos_router::hooks::use_query_map();
-    let err_flag = query.with(|p| p.get("err").as_deref() == Some("1"));
-    let competition_id_for_res = competition_id.clone();
     let data = Resource::new(
-        move || competition_id_for_res.clone(),
+        move || params.with(|p| p.get("id").unwrap_or_default()),
         move |cid| async move {
-            let Some(user) = ssr_session_user() else {
-                return (None::<String>, Vec::new());
-            };
+            let user = ssr_session_user()?;
             let comps = load_competitions_data(&user).await;
-            let title = comps
-                .competitions
-                .iter()
+            let title = comps.competitions.iter()
                 .find(|c| c.id == cid)
-                .map(|c| c.title.clone());
-            let questions = load_exam_questions(&user, &cid).await;
-            (title, questions)
+                .map(|c| c.title.clone())
+                .unwrap_or_else(|| "Competition".into());
+            Some((cid, user.sub, title))
         },
     );
     view! {
         <Title text="Competition - EduNexa" />
-        <Stylesheet href="/assets/raycast/tokens.css" />
-        <Stylesheet href="/assets/raycast/base.css" />
-        <Stylesheet href="/assets/raycast/app-shell.css" />
-        <Stylesheet href="/assets/raycast/app-ui.css" />
-        <Stylesheet href="/assets/raycast/glass.css" />
-        <Stylesheet href="/assets/edunexa-glass-island.css" />
-        <Stylesheet href="/assets/raycast/page-competitions.css" />
-        <div class="dash-layout">
-            <Sidebar active="competitions" />
-            <div class="main">
-                <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/search" search_value=String::new() />
-                <main class="content">
-                    <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
-                    <Suspense fallback=|| view! { <p class="body-sm">"Loading exam questions…"</p> }>
-                        {move || {
-                            data.get().map(|(title, questions)| {
-                                let heading = title.clone().unwrap_or_else(|| "Competition".to_string());
-                                view! {
-                                    <h2 class="heading-sm" style="margin-top: var(--space-16);">{heading}</h2>
-                                    {if err_flag {
-                                        view! { <p class="empty-state" role="alert">"The exam could not be submitted."</p> }.into_any()
-                                    } else {
-                                        view! { <span></span> }.into_any()
-                                    }}
-                                    {if questions.is_empty() {
-                                        view! { <p class="empty-state">"No questions are available for this competition yet."</p> }.into_any()
-                                    } else {
-                                        view! {
-                                            <form method="post" action=format!("/competitions/{}/submit", competition_id)>
-                                                {questions.iter().enumerate().map(|(qi, q)| {
-                                                    view! {
-                                                        <div class="exam-question">
-                                                            <p class="caption">{format!("Question {} of {}", qi + 1, questions.len())}</p>
-                                                            <h3 class="heading-sm">{q.question_text.clone()}</h3>
-                                                            <div class="exam-options">
-                                                                {q.options.iter().map(|option| {
-                                                                    let value = option_value(option);
-                                                                    if value.is_empty() {
-                                                                        view! { <span></span> }.into_any()
-                                                                    } else {
-                                                                        view! {
-                                                                            <label class="exam-option">
-                                                                                <input type="radio" name=format!("q_{}", q.id) value=value.clone() />
-                                                                                <span>{option_label(option)}</span>
-                                                                            </label>
-                                                                        }.into_any()
-                                                                    }
-                                                                }).collect::<Vec<_>>()}
-                                                            </div>
-                                                        </div>
-                                                    }.into_any()
-                                                }).collect::<Vec<_>>()}
-                                                <button class="btn btn-primary btn-sm" type="submit">"Submit exam"</button>
-                                            </form>
-                                        }.into_any()
-                                    }}
-                                }
-                            })
-                        }}
-                    </Suspense>
-                </main>
-            </div>
-        </div>
-        <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
+        <Stylesheet href="/assets/strict-exam.css" />
+        <Suspense fallback=|| view! { <p>"Loading exam…"</p> }>
+            {move || data.get().map(|session| match session {
+                Some((cid, sub, title)) => view! {
+                    <div id="strictExam" data-exam-id=cid data-exam-user=sub data-title=title></div>
+                }.into_any(),
+                None => view! { <a href="/login">"Sign in to continue"</a> }.into_any(),
+            })}
+        </Suspense>
     }
 }
 
@@ -22443,8 +22321,8 @@ fn ResultPage() -> impl IntoView {
             </div>
         </div>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
+
+
     }
 }
 
@@ -22516,7 +22394,7 @@ fn CompetitionDetailPage() -> impl IntoView {
                                                     {if comp.status == "live" {
                                                         view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
                                                     } else if comp.status == "upcoming" {
-                                                        comp_starts_view(&comp, now)
+                                                        comp_starts_view(&comp)
                                                     } else {
                                                         comp_ended_view(&comp)
                                                     }}
@@ -23003,8 +22881,8 @@ fn ProfilePage() -> impl IntoView {
         </div>
         <p class=format!("toast{}", if toast_show { " show" } else { "" }) data-glass="panel" id="toast" role="status" aria-live="polite">{toast_text.clone()}
         </p>
-                                
-        
+
+
     }
 }
 
@@ -23166,8 +23044,8 @@ fn SettingsPage() -> impl IntoView {
         </div>
         <p class=format!("toast{}", if toast_show { " show" } else { "" }) data-glass="panel" id="toast" role="status" aria-live="polite">{toast_text.clone()}
         </p>
-        
-        
+
+
     }
 }
 
@@ -23287,9 +23165,19 @@ fn PrivacyPage() -> impl IntoView {
 }
 #[component]
 fn LoginPage() -> impl IntoView {
+    login_form(false)
+}
+
+#[component]
+fn AdminLoginPage() -> impl IntoView {
+    login_form(true)
+}
+
+fn login_form(admin: bool) -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
     let recovery_flag = query.with(|p| p.get("mode").as_deref() == Some("recovery"));
-    let redirect_param = query.with(|p| p.get("redirect").unwrap_or_default());
+    let redirect_param = if admin { "/admin".to_string() } else { query.with(|p| p.get("redirect").unwrap_or_default()) };
+    let login = if admin { "/admin/login" } else { "/login" };
     let err_email = query.with(|p| p.get("err_email").as_deref() == Some("1"));
     let err_pw = query.with(|p| p.get("err_pw").as_deref() == Some("1"));
     let err_auth = query.with(|p| p.get("err_auth").filter(|s| !s.is_empty()));
@@ -23298,8 +23186,8 @@ fn LoginPage() -> impl IntoView {
     let reset_sent = query.with(|p| p.get("reset_sent").as_deref() == Some("1"));
     let reset_err = query.with(|p| p.get("reset_err").as_deref() == Some("1"));
     let reset_email_value = query.with(|p| p.get("reset_email").unwrap_or_default());
-    let google_href = oauth_google_href();
-    let forgot_href = format!("/login?reset=1&redirect={}", pct_encode(&redirect_param));
+    let google_href = if admin { format!("{}%3Fredirect%3D%2Fadmin", oauth_google_href()) } else { oauth_google_href() };
+    let forgot_href = format!("{login}?reset=1&redirect={}", pct_encode(&redirect_param));
     let toast_text = err_auth.clone().unwrap_or_else(|| if reset_sent { format!("Password reset link sent to {}.", reset_email_value) } else { String::new() });
     let toast_show = err_auth.is_some() || reset_sent;
     view! {
@@ -23318,12 +23206,12 @@ fn LoginPage() -> impl IntoView {
                     <img class="brand-word" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18" />
                 </div>
                 <h1 class="auth-title">
-                    {if recovery_flag { "Set a new password" } else { "Welcome Back" }}
+                    {if recovery_flag { "Set a new password" } else if admin { "Administrator sign in" } else { "Welcome Back" }}
                 </h1>
                 <p class="auth-sub">
-                    {if recovery_flag { "Choose a new password for your EduNexa account." } else { "Sign in to continue your learning journey." }}
+                    {if recovery_flag { "Choose a new password for your EduNexa account." } else if admin { "Use your EduNexa administrator account." } else { "Sign in to continue your learning journey." }}
                 </p>
-                <form id="authForm" novalidate=true method="post" action="/login">
+                <form id="authForm" novalidate=true method="post" action=login>
                     <input type="hidden" name="redirect" value=redirect_param.clone() />
                     <input type="hidden" name="mode" value=if recovery_flag { "recovery" } else { "" } />
                     <div class="field" hidden=recovery_flag>
@@ -23399,7 +23287,7 @@ fn LoginPage() -> impl IntoView {
                     </svg>
                     {" Continue with Google "}
                 </a>
-                <p class="switch" hidden=recovery_flag>
+                <p class="switch" hidden=move || recovery_flag || admin>
                     {"New to EduNexa? "}
                     <a href="/register">
                         {"Register."}
@@ -23439,10 +23327,10 @@ fn LoginPage() -> impl IntoView {
                 </div>
             </div></form>
         </dialog>
-        
-        
-        
-        
+
+
+
+
     }
 }
 
@@ -23685,9 +23573,9 @@ fn RegisterPage() -> impl IntoView {
         </main>
         <div class=format!("toast{}", if toast_show { " show" } else { "" }) data-glass="panel" id="toast" role="status" aria-live="polite">{toast_text}
         </div>
-        
-        
-        
+
+
+
     }
 }
 
@@ -23695,9 +23583,27 @@ fn RegisterPage() -> impl IntoView {
 enum AdminLoad {
     NoSession,
     Denied,
+    Failed(String),
     Ready(Vec<AdminCourse>),
 }
 
+fn admin_access(result: Option<bool>) -> Result<(), AdminLoad> {
+    match result {
+        Some(true) => Ok(()),
+        Some(false) => Err(AdminLoad::Denied),
+        None => Err(AdminLoad::Failed("Could not verify administrator access.".into())),
+    }
+}
+
+#[cfg(feature = "ssr")]
+async fn checked_admin(user: &SessionUser) -> Result<(), AdminLoad> {
+    admin_access(sb_post(&user.token, "/rest/v1/rpc/is_course_admin", serde_json::json!({})).await)
+}
+
+#[cfg(not(feature = "ssr"))]
+async fn checked_admin(_user: &SessionUser) -> Result<(), AdminLoad> {
+    Err(AdminLoad::NoSession)
+}
 #[component]
 fn AdminCompetitionsPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
@@ -23706,14 +23612,15 @@ fn AdminCompetitionsPage() -> impl IntoView {
         || (),
         move |()| async move {
             match ssr_session_user() {
-                Some(user) => sb_is_admin(&user).await,
-                None => false,
+                Some(user) => checked_admin(&user).await,
+                None => Err(AdminLoad::NoSession),
             }
         },
     );
     let notice_for_view = notice.clone();
     view! {
-        <Title text="Competition administration - EduNexa" />
+        <Title text="Create exam - EduNexa" />
+        <script src="/assets/publishing.js?v=2" defer=true></script>
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/app-shell.css" />
@@ -23722,21 +23629,18 @@ fn AdminCompetitionsPage() -> impl IntoView {
         <Stylesheet href="/assets/edunexa-glass-island.css" />
         <Stylesheet href="/assets/raycast/page-admin.css" />
         <div class="dash-layout">
-            <Suspense fallback=|| view! { <span></span> }>{move || access.get().map(|is_admin| if is_admin { view! {
+            <Suspense fallback=|| view! { <span></span> }>{move || access.get().map(|is_admin| if is_admin.is_ok() { view! {
             <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
                 <div class="side-brand">
-                    <a href="/dashboard" aria-label="EduNexa dashboard">
+                    <a href="/admin" aria-label="EduNexa administration">
                         <img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22" />
                         <img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18" />
                     </a>
                     <span class="badge student-badge">"Admin"</span>
                 </div>
-                <nav class="side-nav" aria-label="Dashboard sections">
-                    <a class="side-link" href="/dashboard">"Dashboard"</a>
-                    <a class="side-link" href="/courses">"Courses"</a>
-                    <a class="side-link" href="/competitions">"Competitions"</a>
-                    <a class="side-link" href="/admin/courses">"Course administration"</a>
-                    <a class="side-link active" href="/admin/competitions" aria-current="page">"Competition administration"</a>
+                <nav class="side-nav" aria-label="Administration">
+                    <a class="side-link" href="/admin/courses" rel="external">"Publishing"</a>
+                    <a class="side-link active" href="/admin/competitions" aria-current="page">"Create exam"</a>
                 </nav>
                 <div class="side-foot">
                     <form method="post" action="/logout" style="display:contents">
@@ -23745,19 +23649,19 @@ fn AdminCompetitionsPage() -> impl IntoView {
                 </div>
             </aside> }.into_any() } else { view! { <span></span> }.into_any() })} </Suspense>
             <div class="main">
-            <Suspense fallback=|| view! { <span></span> }>{move || access.get().map(|is_admin| if is_admin { view! {
+            <Suspense fallback=|| view! { <span></span> }>{move || access.get().map(|is_admin| if is_admin.is_ok() { view! {
                 <header class="topbar" data-glass>
                     <div class="page-head">
-                        <h1 class="heading-md">"Launch a competition"</h1>
-                        <p class="body-sm page-sub">"Set the dates, points and optional prize in rupees, and upload the card image."</p>
+                        <h1 class="heading-md">"Create exam"</h1>
+                        <p class="body-sm page-sub">"Step 1 · Exam details. Times are in India Standard Time (IST)."</p>
                     </div>
-                </header> }.into_any() } else { view! { <header class="topbar" data-glass><div class="page-head"><h1 class="heading-md">"Access denied"</h1><p class="body-sm page-sub">"This area is for administrators."</p></div></header> }.into_any() })} </Suspense>
+                </header> }.into_any() } else { view! { <header class="topbar" data-glass><div class="page-head"><h1 class="heading-md">"Create exam"</h1><p class="body-sm page-sub">"Administrator access required."</p></div></header> }.into_any() })} </Suspense>
                 <main class="content">
                     <Suspense fallback=|| view! {
                         <p class="empty-state" role="status">"Verifying administrator access..."</p>
                     }>
                         {move || access.get().map(|is_admin| {
-                            if is_admin {
+                            if is_admin.is_ok() {
                                 view! {
                                     <section class="panel admin-panel">
                                         <form method="post" action="/admin/competitions/create" enctype="multipart/form-data">
@@ -23798,16 +23702,18 @@ fn AdminCompetitionsPage() -> impl IntoView {
                                                 <span class="control"><input type="file" name="image" accept="image/png,image/jpeg,image/webp" /></span>
                                             </label>
                                             <div class="admin-editor-actions">
-                                                <button class="btn btn-primary btn-sm" type="submit">"Launch competition"</button>
+                                                <button class="btn btn-primary btn-sm" type="submit">"Save draft and add questions"</button>
                                             </div>
                                         </form>
                                     </section>
                                 }.into_any()
+                            } else if let Err(AdminLoad::Failed(message)) = is_admin {
+                                view! { <p role="alert">{message} <a href="/admin/competitions" rel="external">"Retry"</a></p> }.into_any()
                             } else {
                                 view! {
                                     <div class="admin-error" role="alert">
                                         <p>"This signed-in account does not have administrator access."</p>
-                                        <a class="btn btn-outline btn-sm" href="/dashboard">"Return to dashboard"</a>
+                                        <form method="post" action="/logout"><button class="btn btn-outline btn-sm" type="submit">"Sign out"</button></form>
                                     </div>
                                 }.into_any()
                             }
@@ -23818,6 +23724,74 @@ fn AdminCompetitionsPage() -> impl IntoView {
         </div>
         <p class=format!("toast{}", if notice_for_view.is_empty() { "" } else { " show" }) data-glass="panel" id="toast" role="status" aria-live="polite">{notice_for_view.clone()}</p>
     }
+}
+
+#[cfg(any(test, feature = "hydrate"))]
+fn catalog_filters(query: Option<&str>, saved: &str) -> [String; 4] {
+    if let Some(q) = query {
+        return [q.into(), String::new(), String::new(), String::new()];
+    }
+    serde_json::from_str(saved).unwrap_or_default()
+}
+
+#[cfg(feature = "hydrate")]
+const CATALOG_FILTERS: &str = "edunexa.admin.course-filters";
+
+#[test]
+fn catalog_filters_restore_after_navigation_but_explicit_search_wins() {
+    let saved = r#"["python","Python","Basic","pending"]"#;
+    assert_eq!(
+        catalog_filters(None, saved),
+        ["python", "Python", "Basic", "pending"]
+    );
+    assert_eq!(catalog_filters(Some("Java"), saved), ["Java", "", "", ""]);
+    assert_eq!(catalog_filters(Some(""), saved), ["", "", "", ""]);
+    assert_eq!(catalog_filters(None, "invalid"), ["", "", "", ""]);
+}
+
+fn course_matches(
+    course: &AdminCourse,
+    query: &str,
+    language: &str,
+    level: &str,
+    status: &str,
+) -> bool {
+    let lang = course.programming_language.as_deref().unwrap_or_default();
+    let difficulty = course.level.as_deref().unwrap_or_default();
+    let status_matches = match status {
+        "" => true,
+        "published" => course.is_published,
+        "unpublished" => !course.is_published,
+        "pending" => !course.price_approved,
+        _ => false,
+    };
+    status_matches
+        && (language.is_empty() || language == lang)
+        && (level.is_empty() || level == difficulty)
+        && (query.trim().is_empty()
+            || format!("{} {lang} {difficulty}", course.title)
+                .to_lowercase()
+                .contains(&query.trim().to_lowercase()))
+}
+
+#[test]
+fn course_matches_combines_search_metadata_and_status() {
+    let course = AdminCourse {
+        title: "Python Basic".into(),
+        programming_language: Some("Python".into()),
+        level: Some("Basic".into()),
+        ..Default::default()
+    };
+    assert!(course_matches(&course, "", "", "", ""));
+    assert!(course_matches(&course, " python ", "Python", "Basic", "pending"));
+    assert!(course_matches(&course, "", "", "", "unpublished"));
+    assert!(!course_matches(&course, "python", "", "", "published"));
+    assert!(!course_matches(&course, "python", "Java", "", "pending"));
+    assert!(!course_matches(&course, "", "", "Advanced", ""));
+    assert!(!course_matches(&course, "rust", "", "", ""));
+    let approved = AdminCourse { price_approved: true, is_published: true, ..course };
+    assert!(!course_matches(&approved, "", "", "", "pending"));
+    assert!(course_matches(&approved, "", "", "", "published"));
 }
 
 #[component]
@@ -23832,10 +23806,13 @@ fn AdminCoursesPage() -> impl IntoView {
             let Some(user) = ssr_session_user() else {
                 return AdminLoad::NoSession;
             };
-            if !sb_is_admin(&user).await {
-                return AdminLoad::Denied;
+            if let Err(load) = checked_admin(&user).await {
+                return load;
             }
-            AdminLoad::Ready(load_admin_courses(&user).await)
+            match load_admin_courses(&user).await {
+                Ok(courses) => AdminLoad::Ready(courses),
+                Err(message) => AdminLoad::Failed(message),
+            }
         },
     );
     let course_param_for_res = course_param.clone();
@@ -23843,20 +23820,24 @@ fn AdminCoursesPage() -> impl IntoView {
         move || course_param_for_res.clone(),
         move |cid| async move {
             if cid.is_empty() {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             match ssr_session_user() {
-                Some(user) => load_admin_content(&user.token, &cid).await,
-                None => Vec::new(),
+                Some(user) => checked_admin_content(&user.token, &cid).await,
+                None => Err("Sign in to view modules.".into()),
             }
         },
     );
-    let q_for_view = q.clone();
     let q_for_panel_head = q.clone();
+    let search = RwSignal::new(q.clone());
+    let language = RwSignal::new(String::new());
+    let level = RwSignal::new(String::new());
+    let status = RwSignal::new(String::new());
     let course_for_dialog = course_param.clone();
     let notice_for_view = notice.clone();
     view! {
-        <Title text="Course administration - EduNexa" />
+        <Title text="Publishing - EduNexa" />
+        <script src="/assets/publishing.js?v=2" defer=true></script>
         <Stylesheet href="/assets/raycast/tokens.css" />
         <Stylesheet href="/assets/raycast/base.css" />
         <Stylesheet href="/assets/raycast/app-shell.css" />
@@ -23868,18 +23849,15 @@ fn AdminCoursesPage() -> impl IntoView {
             <Suspense fallback=|| view! { <span></span> }>{move || data.get().map(|load| if matches!(load, AdminLoad::Ready(_)) { view! {
             <aside class="sidebar" data-glass="rail" aria-label="Sidebar">
                 <div class="side-brand">
-                    <a href="/dashboard" aria-label="EduNexa dashboard">
+                    <a href="/admin" aria-label="EduNexa administration">
                         <img class="side-mark" src="/assets/logos/logo-obj-white.svg" alt="" width="31" height="22" />
                         <img class="side-logo" src="/assets/logos/whitetext-transparentbg.svg" alt="EduNexa" width="93" height="18" />
                     </a>
                     <span class="badge student-badge">"Admin"</span>
                 </div>
-                <nav class="side-nav" aria-label="Dashboard sections">
-                    <a class="side-link" href="/dashboard">"Dashboard"</a>
-                    <a class="side-link" href="/courses">"Courses"</a>
-                    <a class="side-link" href="/competitions">"Competitions"</a>
-                    <a class="side-link active" href="/admin/courses" aria-current="page">"Course administration"</a>
-                    <a class="side-link" href="/admin/competitions">"Competition administration"</a>
+                <nav class="side-nav" aria-label="Administration">
+                    <a class="side-link active" href="/admin/courses" aria-current="page">"Publishing"</a>
+                    <a class="side-link" href="/admin/competitions" rel="external">"Create exam"</a>
                 </nav>
                 <div class="side-foot">
                     <form method="post" action="/logout" style="display:contents">
@@ -23891,8 +23869,8 @@ fn AdminCoursesPage() -> impl IntoView {
             <Suspense fallback=|| view! { <span></span> }>{move || data.get().map(|load| if matches!(load, AdminLoad::Ready(_)) { view! {
                 <header class="topbar" data-glass>
                     <div class="page-head">
-                        <h1 class="heading-md">"Course administration"</h1>
-                        <p class="body-sm page-sub">"Manage course pricing, content, and publication."</p>
+                        <h1 class="heading-md">"Publishing"</h1>
+                        <p class="body-sm page-sub">"Prepare questions, preview and publish exams."</p>
                     </div>
                     <div class="topbar-tools">
                         <details class="user-menu">
@@ -23902,7 +23880,7 @@ fn AdminCoursesPage() -> impl IntoView {
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
                             </summary>
                             <div class="user-pop" id="userMenu" data-glass="panel">
-                                <a class="user-pop-link" href="/dashboard">"Dashboard"</a>
+                                <a class="user-pop-link" href="/admin">"Administration"</a>
                                 <form method="post" action="/logout" style="display:contents">
                                     <button class="user-pop-link" type="submit">"Log out"</button>
                                 </form>
@@ -23911,29 +23889,35 @@ fn AdminCoursesPage() -> impl IntoView {
                     </div>
                 </header> }.into_any() } else { view! { <header class="topbar" data-glass><div class="page-head"><h1 class="heading-md">"Access denied"</h1><p class="body-sm page-sub">"This area is for administrators."</p></div></header> }.into_any() })} </Suspense>
                 <main class="content">
-                    <section class="panel admin-panel" aria-labelledby="adminCoursesTitle">
+                    <section class="panel admin-panel" aria-label="Publishing inventory">
                         <Suspense fallback=|| view! { <span></span> }>{move || data.get().map(|load| if matches!(load, AdminLoad::Ready(_)) { view! {
-                        <div class="panel-head admin-panel-head">
-                            <div>
-                                <h2 class="heading-sm" id="adminCoursesTitle">"Course catalog"</h2>
-                                <p class="body-sm">"Review prices and approval before publishing."</p>
+                        <div id="publishing">
+                            <div class="pub-tools">
+                                <a class="btn btn-primary" href="/admin/competitions" rel="external">"Create exam"</a>
                             </div>
-                            <form method="get" action="/admin/courses" style="display:contents">
-                                <label class="control admin-search-label">
-                                    <span class="sr-only">"Search courses"</span>
-                                    <input id="adminCourseSearch" name="q" type="search" placeholder="Search courses..." autocomplete="off" value=q_for_panel_head.clone() />
-                                </label>
-                            </form>
-                        </div> }.into_any() } else { view! { <span></span> }.into_any() })} </Suspense>
+                            <div class="pub-tools">
+                                <button type="button" class="btn btn-sm" id="showExams" aria-pressed="true">"Exams"</button>
+                                <button type="button" class="btn btn-sm" id="showCourses" aria-pressed="false">"Courses"</button>
+                                <input id="pubSearch" type="search" placeholder="Search by name" aria-label="Search records" value=q_for_panel_head.clone() />
+                                <select id="pubStatus" aria-label="Status"><option value="">"All statuses"</option></select>
+                                <input id="pubTag" type="search" list="tagChoices" placeholder="Filter by tag" aria-label="Filter by tag" />
+                                <datalist id="tagChoices"></datalist>
+                            </div>
+                            <div id="pubMessage" role="status"></div>
+                            <div id="pubExams" hidden=true></div>
+                            <dialog id="pubEditor" aria-labelledby="editorTitle"></dialog>
+                        </div>
+                         }.into_any() } else { view! { <span></span> }.into_any() })} </Suspense>
+
                         <Suspense fallback=|| view! {
                             <p class="empty-state" id="adminState" role="status">"Verifying administrator access..."</p>
                             <div class="admin-error" id="adminDenied" role="alert" hidden=true>
                                 <p id="adminDeniedMessage"></p>
-                                <a class="btn btn-outline btn-sm" href="/dashboard">"Return to dashboard"</a>
+                                <form method="post" action="/logout"><button class="btn btn-outline btn-sm" type="submit">"Sign out"</button></form>
                             </div>
                             <div id="adminApp" hidden=true>
                                 <p class="empty-state" id="adminLoading" role="status" hidden=true>"Loading courses..."</p>
-                                <div class="admin-course-grid" id="adminCourseGrid"></div>
+                                <div class="pub-list" id="adminCourseGrid"></div>
                                 <p class="empty-state" id="adminEmpty" hidden=true>"No courses are available to manage."</p>
                                 <div class="admin-error" id="adminError" role="alert" hidden=true>
                                     <p id="adminErrorMessage"></p>
@@ -23948,11 +23932,11 @@ fn AdminCoursesPage() -> impl IntoView {
                                             <p class="empty-state" id="adminState" role="status">"Verifying administrator access..."</p>
                                             <div class="admin-error" id="adminDenied" role="alert" hidden=true>
                                                 <p id="adminDeniedMessage"></p>
-                                                <a class="btn btn-outline btn-sm" href="/dashboard">"Return to dashboard"</a>
+                                                <form method="post" action="/logout"><button class="btn btn-outline btn-sm" type="submit">"Sign out"</button></form>
                                             </div>
                                             <div id="adminApp" hidden=true>
                                                 <p class="empty-state" id="adminLoading" role="status" hidden=true>"Loading courses..."</p>
-                                                <div class="admin-course-grid" id="adminCourseGrid"></div>
+                                                <div class="pub-list" id="adminCourseGrid"></div>
                                                 <p class="empty-state" id="adminEmpty" hidden=true>"No courses are available to manage."</p>
                                                 <div class="admin-error" id="adminError" role="alert" hidden=true>
                                                     <p id="adminErrorMessage"></p>
@@ -23964,11 +23948,11 @@ fn AdminCoursesPage() -> impl IntoView {
                                             <p class="empty-state" id="adminState" role="status" hidden=true>"Verifying administrator access..."</p>
                                             <div class="admin-error" id="adminDenied" role="alert">
                                                 <p id="adminDeniedMessage">"This signed-in account does not have course administrator access."</p>
-                                                <a class="btn btn-outline btn-sm" href="/dashboard">"Return to dashboard"</a>
+                                                <form method="post" action="/logout"><button class="btn btn-outline btn-sm" type="submit">"Sign out"</button></form>
                                             </div>
                                             <div id="adminApp" hidden=true>
                                                 <p class="empty-state" id="adminLoading" role="status" hidden=true>"Loading courses..."</p>
-                                                <div class="admin-course-grid" id="adminCourseGrid"></div>
+                                                <div class="pub-list" id="adminCourseGrid"></div>
                                                 <p class="empty-state" id="adminEmpty" hidden=true>"No courses are available to manage."</p>
                                                 <div class="admin-error" id="adminError" role="alert" hidden=true>
                                                     <p id="adminErrorMessage"></p>
@@ -23976,50 +23960,108 @@ fn AdminCoursesPage() -> impl IntoView {
                                                 </div>
                                             </div>
                                         }.into_any(),
+                                        AdminLoad::Failed(message) => view! { <p role="alert">{message} <a href="/admin/courses" rel="external">"Retry"</a></p> }.into_any(),
                                         AdminLoad::Ready(courses) => {
-                                            let query_lower = q_for_view.trim().to_lowercase();
-                                            let filtered: Vec<&AdminCourse> = courses
-                                                .iter()
-                                                .filter(|c| {
-                                                    query_lower.is_empty()
-                                                        || format!(
-                                                            "{} {} {}",
-                                                            c.title,
-                                                            c.programming_language.clone().unwrap_or_default(),
-                                                            c.level.clone().unwrap_or_default()
-                                                        )
-                                                        .to_lowercase()
-                                                        .contains(&query_lower)
-                                                })
-                                                .collect();
+                                            // Restore only after hydration so SSR and the initial view agree.
+                                            #[cfg(feature = "hydrate")]
+                                            {
+                                                let explicit = query.with_untracked(|p| p.get("q"));
+                                                Effect::new(move |previous: Option<()>| {
+                                                    let Some(storage) = web_sys::window()
+                                                        .and_then(|w| w.session_storage().ok().flatten())
+                                                    else { return };
+                                                    if previous.is_none() {
+                                                        let saved = storage.get_item(CATALOG_FILTERS).ok().flatten().unwrap_or_default();
+                                                        let [term, lang, difficulty, state] = catalog_filters(explicit.as_deref(), &saved);
+                                                        search.set(term);
+                                                        language.set(lang);
+                                                        level.set(difficulty);
+                                                        status.set(state);
+                                                    }
+                                                    let filters = [search.get(), language.get(), level.get(), status.get()];
+                                                    if let Ok(json) = serde_json::to_string(&filters) {
+                                                        let _ = storage.set_item(CATALOG_FILTERS, &json);
+                                                    }
+                                                });
+                                            }
+                                            let total = courses.len();
+                                            let published = courses.iter().filter(|c| c.is_published).count();
+                                            let pending = courses.iter().filter(|c| !c.price_approved).count();
+                                            let statuses = [
+                                                ("", "All courses", total),
+                                                ("published", "Published", published),
+                                                ("unpublished", "Unpublished", total - published),
+                                                ("pending", "Awaiting approval", pending),
+                                            ];
+                                            let options = |field: fn(&AdminCourse) -> &Option<String>| {
+                                                courses.iter().filter_map(|c| field(c).clone())
+                                                    .filter(|s| !s.trim().is_empty())
+                                                    .collect::<std::collections::BTreeSet<_>>()
+                                                    .into_iter().map(|s| view! { <option value=s.clone()>{s.clone()}</option> })
+                                                    .collect::<Vec<_>>()
+                                            };
+                                            let languages = options(|c| &c.programming_language);
+                                            let levels = options(|c| &c.level);
                                             view! {
-                                                <p class="empty-state" id="adminState" role="status" hidden=true>"Verifying administrator access..."</p>
-                                                <div class="admin-error" id="adminDenied" role="alert" hidden=true>
-                                                    <p id="adminDeniedMessage"></p>
-                                                    <a class="btn btn-outline btn-sm" href="/dashboard">"Return to dashboard"</a>
-                                                </div>
                                                 <div id="adminApp">
-                                                    <p class="empty-state" id="adminLoading" role="status" hidden=true>"Loading courses..."</p>
-                                                    <div class="admin-course-grid" id="adminCourseGrid">
-                                                        {filtered.iter().map(|course| admin_course_card(course).into_any()).collect::<Vec<_>>()}
-                                                    </div>
-                                                    {if filtered.is_empty() {
+                                                <h2 id="adminCoursesTitle" class="sr-only">"Course catalog"</h2>
+                                                <div class="catalog-status" role="group" aria-label="Course status">
+                                                    {statuses.into_iter().map(|(key, label, count)| view! {
+                                                        <button type="button" aria-pressed=move || (status.get() == key).to_string()
+                                                            on:click=move |_| status.set(key.to_string())>
+                                                            {label}<strong>{count}</strong>
+                                                        </button>
+                                                    }).collect::<Vec<_>>()}
+                                                </div>
+                                                <form class="catalog-filters" method="get" action="/admin/courses"
+                                                    on:submit=move |ev| ev.prevent_default()>
+                                                    <input id="adminCourseSearch" name="q" type="search" aria-label="Search courses"
+                                                        placeholder="Search courses..." autocomplete="off" value=q.clone()
+                                                        prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev)) />
+                                                    <select aria-label="Language" prop:value=move || language.get()
+                                                        on:change=move |ev| language.set(event_target_value(&ev))>
+                                                        <option value="">"All languages"</option>{languages}
+                                                    </select>
+                                                    <select aria-label="Level" prop:value=move || level.get()
+                                                        on:change=move |ev| level.set(event_target_value(&ev))>
+                                                        <option value="">"All levels"</option>{levels}
+                                                    </select>
+                                                    <button type="button" on:click=move |_| {
+                                                        search.set(String::new());
+                                                        language.set(String::new());
+                                                        level.set(String::new());
+                                                        status.set(String::new());
+                                                        #[cfg(feature = "hydrate")]
+                                                        if query.with_untracked(|p| p.get("q").is_some()) {
+                                                            if let Some(window) = web_sys::window() {
+                                                                if let Ok(Some(storage)) = window.session_storage() {
+                                                                    let _ = storage.remove_item(CATALOG_FILTERS);
+                                                                }
+                                                                let _ = window.location().replace("/admin/courses");
+                                                            }
+                                                        }
+                                                    }>"Clear"</button>
+                                                </form>
+
+                                                    {move || {
+                                                        let (q, lang, difficulty, state) = (search.get(), language.get(), level.get(), status.get());
+                                                        let cards = courses.iter()
+                                                            .filter(|c| course_matches(c, &q, &lang, &difficulty, &state))
+                                                            .map(publishing_row).collect::<Vec<_>>();
+                                                        let shown = cards.len();
                                                         view! {
-                                                            <p class="empty-state" id="adminEmpty">
-                                                                {if courses.is_empty() {
-                                                                    "No courses are available to manage."
+                                                            <div class="admin-course-grid" id="adminCourseGrid">{cards}</div>
+                                                            <p class="body-sm" role="status" id="adminEmpty">
+                                                                {if total == 0 {
+                                                                    "No courses are available to manage.".to_string()
+                                                                } else if shown == 0 {
+                                                                    "No matching courses. Clear filters to see all courses.".to_string()
                                                                 } else {
-                                                                    "No courses match your search."
+                                                                    format!("Showing {shown} of {total} courses")
                                                                 }}
                                                             </p>
-                                                        }.into_any()
-                                                    } else {
-                                                        view! { <p class="empty-state" id="adminEmpty" hidden=true>"No courses match your search."</p> }.into_any()
+                                                        }
                                                     }}
-                                                    <div class="admin-error" id="adminError" role="alert" hidden=true>
-                                                        <p id="adminErrorMessage"></p>
-                                                        <button class="btn btn-outline btn-sm" type="button" id="adminRetry">"Try again"</button>
-                                                    </div>
                                                 </div>
                                             }.into_any()
                                         }
@@ -24049,7 +24091,11 @@ fn AdminCoursesPage() -> impl IntoView {
                             <div id="moduleEditorList">
                                 <Suspense fallback=|| view! { <p class="empty-state" role="status">"Loading modules and lessons..."</p> }>
                                     {move || {
-                                        content_data.get().map(|modules| {
+                                        content_data.get().map(|result| {
+                                            let modules = match result {
+                                                Ok(modules) => modules,
+                                                Err(message) => return view! { <p role="alert">{message} <a rel="external" href=format!("/admin/courses?course={cid_inner}")>"Retry"</a></p> }.into_any(),
+                                            };
                                             if modules.is_empty() {
                                                 view! { <p class="empty-state">"This course has no modules yet. Module creation is not available in this admin version."</p> }.into_any()
                                             } else {
@@ -24063,13 +24109,67 @@ fn AdminCoursesPage() -> impl IntoView {
                             </div>
                         </div>
                     </dialog>
-                    
+
                 }.into_any()
             }
         }}
-        
-        
+
+
     }
+}
+
+fn publishing_row(course: &AdminCourse) -> AnyView {
+    let status = if course.is_published { "Published" } else { "Draft" };
+    view! {
+        <details class="pub-row" data-id=course.id.clone() data-status=status
+            data-search=format!("{} {} {}",course.title,course.programming_language.as_deref().unwrap_or(""),course.level.as_deref().unwrap_or(""))>
+            <summary>
+                <strong>{course.title.clone()}</strong>
+                <span>{format!("{} lessons",course.lesson_count)}</span>
+                <span class=if course.is_published { "admin-status published" } else { "admin-status" }>{status}</span>
+                <span class="pub-tags"></span>
+                <span class="pub-view">"View"</span>
+            </summary>
+            <div class="tag-edit"></div>
+            {admin_course_card(course)}
+        </details>
+    }.into_any()
+}
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn admin_course_card_requires_confirmation() {
+    use leptos::tachys::view::RenderHtml;
+    Owner::new().with(|| {
+        let mut course = AdminCourse {
+            id: "fixture".into(),
+            title: "Example".into(),
+            price_inr: Some(0.0),
+            ..Default::default()
+        };
+        let html = admin_course_card(&course).to_html();
+        let (card, dialog) = html.split_once("<dialog").expect("Manage dialog");
+        assert_eq!(card.matches("<button").count(), 1);
+        assert!(card.contains("aria-label=\"Manage Example\""));
+        assert!(!card.contains("<form"));
+        assert!(dialog.contains("Approve ₹0 as free"));
+        assert!(dialog.contains("/admin/courses?course=fixture"));
+        assert!(dialog.contains("method=\"dialog\""));
+        assert!(!dialog.contains("type=\"submit\""));
+        let publish_disabled = |markup: &str| {
+            let (before, _) = markup.split_once("Publish course").expect("publish action");
+            before.rsplit_once("<button").unwrap().1.contains("disabled")
+        };
+        assert!(publish_disabled(dialog));
+        assert!(!dialog.contains("method=\"post\""));
+        course.price_approved = true;
+        course.price_inr = Some(500.0);
+        let approved = admin_course_card(&course).to_html();
+        assert!(!publish_disabled(&approved));
+        course.is_published = true;
+        let published = admin_course_card(&course).to_html();
+        assert!(published.contains("Unpublish course"));
+        assert!(!published.contains("Save price"));
+    });
 }
 
 fn admin_course_card(course: &AdminCourse) -> AnyView {
@@ -24078,6 +24178,31 @@ fn admin_course_card(course: &AdminCourse) -> AnyView {
         "Approve ₹0 as free".to_string()
     } else {
         format!("Approve {}", format_price_inr(price))
+    };
+    #[derive(Clone, Copy)]
+    enum Action {
+        Save(i32),
+        Approve,
+        Publish,
+        Unpublish,
+    }
+    let saved = price.round() as i64;
+    let approved = course.price_approved;
+    let published = course.is_published;
+    let id = course.id.clone();
+    let title_id = format!("manage-title-{id}");
+    let dialog = NodeRef::<leptos::html::Dialog>::new();
+    let cancel = NodeRef::<leptos::html::Button>::new();
+    let draft = RwSignal::new(saved.to_string());
+    let amount = move || draft.with(|value| value.parse::<i32>().ok().filter(|v| *v >= 0));
+    let changed = move || amount().map(i64::from) != Some(saved);
+    let pending = RwSignal::new(None::<Action>);
+    let confirm = move |action| {
+        pending.set(Some(action));
+        #[cfg(feature = "hydrate")]
+        if let Some(button) = cancel.get() {
+            let _ = button.focus();
+        }
     };
     view! {
         <article class="admin-course-card" data-course-id=course.id.clone()>
@@ -24092,67 +24217,107 @@ fn admin_course_card(course: &AdminCourse) -> AnyView {
                 </div>
             </div>
             <div class="admin-course-facts">
-                <div class="admin-course-fact">"Current price"<strong>{format_price_inr(price)}</strong></div>
                 <div class="admin-course-fact">"Modules"<strong>{course.module_count.to_string()}</strong></div>
                 <div class="admin-course-fact">"Lessons"<strong>{course.lesson_count.to_string()}</strong></div>
             </div>
-            <div class="admin-price-section">
-                <div class="admin-price-row">
-                    <form method="post" action="/admin/courses/price" style="display:contents">
-                        <input type="hidden" name="course_id" value=course.id.clone() />
-                        <label class="admin-field">
-                            <span class="caption">"Price in INR"</span>
-                            <span class="control"><input class="admin-price-input" name="price" type="number" min="0" max="2147483647" step="1" inputmode="numeric" data-field="price" value=format!("{}", price.round() as i64) /></span>
-                        </label>
-                        <div class="admin-price-actions">
-                            <button class="btn btn-outline btn-sm" type="submit">"Save price"</button>
-                        </div>
-                    </form>
-                    <form method="post" action="/admin/courses/approve" style="display:contents">
-                        <input type="hidden" name="course_id" value=course.id.clone() />
-                        <input type="hidden" name="price" value=format!("{}", price.round() as i64) />
-                        <div class="admin-price-actions">
-                            <button class="btn btn-primary btn-sm" type="submit" disabled=course.price_approved>{if course.price_approved { "Price approved".to_string() } else { approve_text.clone() }}</button>
-                        </div>
-                    </form>
-                </div>
-                <p class="admin-approval-note">
-                    {if course.price_approved {
-                        format!(
-                            "Approved by {} ({}) on {}.",
-                            course.price_approved_by_name.clone().unwrap_or_else(|| "Administrator".to_string()),
-                            course.price_approved_by.clone().unwrap_or_default(),
-                            course.price_approved_at.as_deref().map(fmt_datetime_med).unwrap_or_else(|| "date unavailable".to_string())
-                        )
-                    } else if price == 0.0 {
-                        "₹0 is not treated as free pricing until an administrator explicitly approves it.".to_string()
-                    } else {
-                        "This price must be explicitly approved before the course can be published.".to_string()
-                    }}
-                </p>
-            </div>
             <div class="admin-course-foot">
-                <div class="admin-course-actions">
-                    <a class="btn btn-outline btn-sm" href=format!("/admin/courses?course={}", course.id)>"Manage modules and lessons"</a>
-                    {if course.is_published {
-                        view! {
-                            <form method="post" action="/admin/courses/publish" style="display:contents">
-                                <input type="hidden" name="course_id" value=course.id.clone() />
-                                <input type="hidden" name="published" value="0" />
-                                <button class="btn btn-outline btn-sm" type="submit">"Unpublish course"</button>
-                            </form>
-                        }.into_any()
-                    } else {
-                        view! {
-                            <form method="post" action="/admin/courses/publish" style="display:contents">
-                                <input type="hidden" name="course_id" value=course.id.clone() />
-                                <input type="hidden" name="published" value="1" />
-                                <button class="btn btn-primary btn-sm" type="submit">"Publish course"</button>
-                            </form>
-                        }.into_any()
-                    }}
-                </div>
+                <strong>{if price == 0.0 && !approved { "₹0".to_string() } else { format_price_inr(price) }}</strong>
+                <button class="btn btn-outline btn-sm" type="button" aria-haspopup="dialog"
+                    aria-label=format!("Manage {}", course.title)
+                    on:click=move |_| {
+                        #[cfg(feature = "hydrate")]
+                        if let Some(element) = dialog.get() {
+                            let _ = element.show_modal();
+                        }
+                    }>"Manage"</button>
             </div>
+            <dialog class="admin-dialog admin-manage" data-glass="panel" node_ref=dialog
+                aria-labelledby=title_id.clone()
+                on:close=move |_| {
+                    pending.set(None);
+                    draft.set(saved.to_string());
+                }>
+                <h2 id=title_id.clone()>{course.title.clone()}</h2>
+                <div class="admin-price-section" hidden=move || pending.get().is_some()>
+                    <a href=format!("/admin/courses?course={}", course.id)>"Manage modules and lessons"</a>
+                    <label class="admin-field">
+                        <span class="caption">"Price in INR"</span>
+                        <span class="control">
+                            <input class="admin-price-input" name="price" type="number" min="0" max="2147483647"
+                                step="1" inputmode="numeric" data-field="price" required disabled=published
+                                value=saved.to_string() prop:value=move || draft.get()
+                                on:input=move |ev| draft.set(event_target_value(&ev)) />
+                        </span>
+                    </label>
+                    <p class="admin-approval-note">
+                        {if course.price_approved {
+                            format!(
+                                "Approved by {} ({}) on {}.",
+                                course.price_approved_by_name.clone().unwrap_or_else(|| "Administrator".to_string()),
+                                course.price_approved_by.clone().unwrap_or_default(),
+                                course.price_approved_at.as_deref().map(fmt_datetime_med).unwrap_or_else(|| "date unavailable".to_string())
+                            )
+                        } else if price == 0.0 {
+                            "₹0 is not treated as free pricing until an administrator explicitly approves it.".to_string()
+                        } else {
+                            "This price must be explicitly approved before the course can be published.".to_string()
+                        }}
+                    </p>
+                    <p class="admin-approval-note" role="status">
+                        {move || if published {
+                            "Unpublish before editing the price."
+                        } else if amount().is_none() {
+                            "Enter a whole number from 0 to 2147483647."
+                        } else if changed() {
+                            "Save the changed price before approving or publishing."
+                        } else { "" }}
+                    </p>
+                    <div class="admin-course-actions">
+                        {if published {
+                            view! {
+                                <button class="btn btn-outline btn-sm" type="button"
+                                    on:click=move |_| confirm(Action::Unpublish)>"Unpublish course"</button>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <button class="btn btn-outline btn-sm" type="button"
+                                    disabled=move || !changed() || amount().is_none()
+                                    on:click=move |_| {
+                                        if let Some(value) = amount() { confirm(Action::Save(value)); }
+                                    }>"Save price"</button>
+                                <button class="btn btn-outline btn-sm" type="button"
+                                    disabled=move || approved || changed()
+                                    on:click=move |_| confirm(Action::Approve)>
+                                    {if approved { "Price approved".to_string() } else { approve_text.clone() }}
+                                </button>
+                                <button class="btn btn-primary btn-sm" type="button"
+                                    disabled=move || !approved || changed()
+                                    on:click=move |_| confirm(Action::Publish)>"Publish course"</button>
+                            }.into_any()
+                        }}
+                    </div>
+                </div>
+                <div class="admin-course-actions">
+                    <form method="dialog">
+                        <button class="btn btn-outline btn-sm" node_ref=cancel autofocus>"Cancel"</button>
+                    </form>
+                    {move || pending.get().map(|action| {
+                        let (endpoint, field, value, label) = match action {
+                            Action::Save(value) => ("price", "price", value.to_string(), format!("Save ₹{value} and reset approval")),
+                            Action::Approve => ("approve", "price", saved.to_string(), approve_text.clone()),
+                            Action::Publish => ("publish", "published", "1".into(), "Publish course".into()),
+                            Action::Unpublish => ("publish", "published", "0".into(), "Unpublish course".into()),
+                        };
+                        view! {
+                            <form method="post" action=format!("/admin/courses/{endpoint}")>
+                                <input type="hidden" name="course_id" value=id.clone() />
+                                <input type="hidden" name=field value=value />
+                                <button class="btn btn-primary btn-sm" type="submit">{format!("Confirm: {label}")}</button>
+                            </form>
+                        }
+                    })}
+                </div>
+            </dialog>
         </article>
     }.into_any()
 }
@@ -24875,4 +25040,14 @@ mod dashboard_tests {
         assert_eq!(dash_lang_tint(Some("Rust")), "");
         assert_eq!(dash_lang_tint(None), "");
     }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn publishing_failed_reads_are_retryable() {
+    assert!(matches!(admin_access(None), Err(AdminLoad::Failed(_))));
+    assert!(matches!(admin_access(Some(false)), Err(AdminLoad::Denied)));
+    assert!(admin_access(Some(true)).is_ok());
+    assert!(admin_modules(None).is_err());
+    assert!(admin_modules(Some(vec![])).is_ok());
 }
