@@ -52,6 +52,36 @@ fn continue_label(done_count: usize, total: usize) -> &'static str {
     }
 }
 
+/// Hero mark in the shared 50px hero slot. Python courses keep the exact
+/// approved inline two-tone mark; other languages reuse the same catalog
+/// logo assets as the course cards, in the identical layout box.
+fn hero_logo(course: &Course) -> AnyView {
+    let language = course.programming_language.clone().unwrap_or_default();
+    let (_, logo) = course_lang_theme(&language);
+    match logo {
+        Some("python") | None => {
+            view! {
+                <svg class="lv-home-python" viewBox="0 0 48 48" aria-hidden="true">
+                    <path fill="#77b8ff" fill-rule="evenodd" d=PYTHON_HALF />
+                    <path fill="#ffda65" fill-rule="evenodd" transform="rotate(180 24 24)" d=PYTHON_HALF />
+                </svg>
+            }
+            .into_any()
+        }
+        Some(logo_slug) => {
+            view! {
+                <img
+                    class="lv-home-python"
+                    src=format!("/assets/course-logos/{logo_slug}.svg")
+                    alt=""
+                    aria-hidden="true"
+                />
+            }
+            .into_any()
+        }
+    }
+}
+
 pub fn build_course_home(src: &LessonSource, stage: Option<&str>) -> Option<AnyView> {
     render_home(src, stage, current_student_id().is_some())
 }
@@ -79,7 +109,8 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
             let rows = lessons
                 .into_iter()
                 .map(|lesson| {
-                    let guided = guided_lesson_in_module(
+                    let guided = guided_lesson_for_course(
+                        Some(course_slug.as_str()),
                         module.sort_order as u32,
                         lesson.sort_order as u32,
                     );
@@ -88,6 +119,7 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
                             .map(|guided| guided.title.to_string())
                             .unwrap_or_else(|| lesson.title.clone()),
                         minutes: super::lesson_minutes(
+                            &course_slug,
                             module.sort_order as u32,
                             lesson.sort_order as u32,
                         )
@@ -238,13 +270,21 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
                 <main class="lv-home-main">
                     <a class="lv-home-back" href="/courses">{home_icon("M20 12H4m6-6-6 6 6 6")}"All courses"</a>
                     <section class="lv-home-hero">
-                        <svg class="lv-home-python" viewBox="0 0 48 48" aria-hidden="true">
-                            <path fill="#77b8ff" fill-rule="evenodd" d=PYTHON_HALF />
-                            <path fill="#ffda65" fill-rule="evenodd" transform="rotate(180 24 24)" d=PYTHON_HALF />
-                        </svg>
+                        {hero_logo(course)}
                         <h1>{course_title}</h1>
                         <p>
-                            "Three modules, twenty lessons and three projects - short scenes, real animations and a check at the end of each lesson."
+                            {if course_slug == PYTHON_INTERMEDIATE_COURSE_SLUG {
+                                "Six modules, thirty-six lessons and a final project - short scenes, real animations and a check at the end of each lesson.".to_string()
+                            } else if course_slug == PYTHON_GUIDED_COURSE_SLUG {
+                                "Three modules, twenty lessons and three projects - short scenes, real animations and a check at the end of each lesson.".to_string()
+                            } else {
+                                // Unenrolled students cannot see lesson rows yet
+                                // (RLS), so derive the hero counts from the
+                                // authored curriculum itself, exactly like the
+                                // fixed Basic/Intermediate copy above.
+                                let guided_total = guided_lessons_for_course(&course_slug).len();
+                                format!("{} modules, {} lessons - short scenes, real animations and a check at the end of each lesson.", modules.len(), if guided_total > 0 { guided_total } else { total })
+                            }}
                         </p>
                         <div class="lv-home-progress">
                             <span>{format!("{done_count} of {total} completed")}</span>
@@ -306,6 +346,92 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_guided_course_renders_the_shared_v2_home_from_its_own_data() {
+        // (slug, DB title, language, modules, lessons, hero logo asset or "#77b8ff" for the inline Python mark)
+        let courses: &[(&str, &str, &str, usize, usize, &str)] = &[
+            (PYTHON_GUIDED_COURSE_SLUG, "Python Programming - Basic", "Python", 3, 20, "#77b8ff"),
+            (PYTHON_INTERMEDIATE_COURSE_SLUG, "Python Programming - Intermediate", "Python", 6, 36, "#77b8ff"),
+            (PYTHON_ADVANCED_COURSE_SLUG, "Python Programming - Advanced", "Python", 6, 39, "#77b8ff"),
+            (C_BASIC_COURSE_SLUG, "C Programming - Basic", "C", 4, 23, "/assets/course-logos/c.svg"),
+            (C_INTERMEDIATE_COURSE_SLUG, "C Programming - Intermediate", "C", 4, 21, "/assets/course-logos/c.svg"),
+            (C_ADVANCED_COURSE_SLUG, "C Programming - Advanced", "C", 4, 21, "/assets/course-logos/c.svg"),
+            (JAVA_BASIC_COURSE_SLUG, "Java Programming - Basic", "Java", 4, 22, "/assets/course-logos/java.svg"),
+            (JAVA_INTERMEDIATE_COURSE_SLUG, "Java Programming - Intermediate", "Java", 4, 21, "/assets/course-logos/java.svg"),
+            (JAVA_ADVANCED_COURSE_SLUG, "Java Programming - Advanced", "Java", 4, 20, "/assets/course-logos/java.svg"),
+        ];
+        for &(slug, title, language, module_count, lesson_count, logo) in courses {
+            let course = Course {
+                id: format!("course-{slug}"),
+                title: Some(title.to_string()),
+                slug: Some(slug.to_string()),
+                programming_language: Some(language.to_string()),
+                ..Course::default()
+            };
+            let guided = guided_lessons_for_course(slug);
+            assert_eq!(guided.len(), lesson_count, "{slug} guided lesson count");
+            let mut modules: Vec<ModuleData> = Vec::new();
+            for lesson in &guided {
+                let module = modules
+                    .iter_mut()
+                    .find(|m: &&mut ModuleData| m.sort_order == lesson.module_sort_order as i64);
+                let row = LessonData {
+                    id: format!("{slug}-{}-{}", lesson.module_sort_order, lesson.sort_order),
+                    title: lesson.title.to_string(),
+                    content: String::new(),
+                    sort_order: lesson.sort_order as i64,
+                    is_published: true,
+                };
+                match module {
+                    Some(module) => module.lessons.push(row),
+                    None => modules.push(ModuleData {
+                        id: format!("{slug}-module-{}", lesson.module_sort_order),
+                        title: format!("Module {}", lesson.module_sort_order),
+                        sort_order: lesson.module_sort_order as i64,
+                        lessons: vec![row],
+                        ..ModuleData::default()
+                    }),
+                }
+            }
+            assert_eq!(modules.len(), module_count, "{slug} module count");
+            let src = LessonSource {
+                catalogue: CatalogueData {
+                    enrollments: vec![Enrollment { course_id: course.id.clone() }],
+                    ..CatalogueData::default()
+                },
+                course: Some(course),
+                detail: Some(CourseDetail { modules, ..CourseDetail::default() }),
+            };
+            let html = leptos::tachys::view::RenderHtml::to_html(
+                render_home(&src, None, true).unwrap_or_else(|| panic!("{slug} home must render")),
+            );
+            assert!(html.contains(title), "{slug} hero title");
+            assert_eq!(html.matches("<details").count(), module_count, "{slug} module cards");
+            assert!(html.contains(&format!("0 of {lesson_count} completed")), "{slug} progress total");
+            assert!(html.contains(logo), "{slug} hero logo");
+            assert!(html.contains("Continue learning"), "{slug} continue learning");
+            let first = guided[0];
+            assert!(
+                html.contains(&format!("/courses/{slug}/{}", slugify_rust(first.title))),
+                "{slug} first lesson href"
+            );
+            assert!(html.contains(first.title), "{slug} first lesson title rendered");
+            // Hero copy: Basic/Intermediate keep their approved exact strings;
+            // the seven additional courses derive counts from their own data.
+            let hero = match slug {
+                PYTHON_GUIDED_COURSE_SLUG => "Three modules, twenty lessons and three projects - short scenes, real animations and a check at the end of each lesson.".to_string(),
+                PYTHON_INTERMEDIATE_COURSE_SLUG => "Six modules, thirty-six lessons and a final project - short scenes, real animations and a check at the end of each lesson.".to_string(),
+                _ => format!("{module_count} modules, {lesson_count} lessons - short scenes, real animations and a check at the end of each lesson."),
+            };
+            assert!(html.contains(&hero), "{slug} hero copy");
+            // Stage selection stays inside the same shared home.
+            let staged = leptos::tachys::view::RenderHtml::to_html(
+                render_home(&src, Some("2"), true).expect("staged home"),
+            );
+            assert!(staged.contains(&format!("id=\"module-2\" open")), "{slug} stage 2 expanded");
+        }
+    }
 
     #[test]
     fn project_links_keep_the_host_lesson_and_select_the_requested_project() {

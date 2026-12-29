@@ -1,0 +1,278 @@
+#!/usr/bin/env node
+// Generates frontend/leptos-app/src/app/learn_v2/<course>_specs.rs for any
+// course that follows the shared-curriculum index conventions, mirroring the
+// Python Intermediate generator exactly (same LessonSpec shapes, same scene
+// derivation, same 3..=8 scene bound, same Quiz requirement).
+//
+// Usage:
+//   node scripts/generate-course-v2-specs.mjs <course-key>   (one course)
+//   node scripts/generate-course-v2-specs.mjs all             (every course below)
+//
+// <course-key> is the curriculum directory suffix, e.g. python-advanced for
+// frontend/static/assets/python-advanced-curriculum. The script discovers
+// <COURSE>_MODULE_<WORD>_LESSONS exports automatically, so new lessons and
+// modules need no generator edits - author the lesson, list it in the course
+// index, re-run.
+import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const COURSES = [
+  "python-advanced",
+  "c-basic",
+  "c-intermediate",
+  "c-advanced",
+  "java-basic",
+  "java-intermediate",
+  "java-advanced",
+];
+
+const MODULE_WORDS = [
+  ["ONE", 1],
+  ["TWO", 2],
+  ["THREE", 3],
+  ["FOUR", 4],
+  ["FIVE", 5],
+  ["SIX", 6],
+  ["SEVEN", 7],
+  ["EIGHT", 8],
+  ["NINE", 9],
+  ["TEN", 10],
+];
+
+function slugify(value) {
+  let out = "";
+  let lastDash = true;
+  for (const ch of value) {
+    if (/[A-Za-z0-9]/.test(ch)) {
+      out += ch.toLowerCase();
+      lastDash = false;
+    } else if (!lastDash) {
+      out += "-";
+      lastDash = true;
+    }
+  }
+  while (out.endsWith("-")) out = out.slice(0, -1);
+  return out;
+}
+
+function rustStr(value) {
+  const cleaned = String(value)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
+    .replace(/\t/g, " ")
+    .replace(/[\u2028\u2029]/g, " ");
+  return JSON.stringify(cleaned);
+}
+
+function paragraphs(body) {
+  const withoutFences = String(body).replace(/```[\s\S]*?```/g, " ");
+  return withoutFences
+    .split(/\n\s*\n/)
+    .map((block) =>
+      block
+        .replace(/\*\*/g, "")
+        .replace(/`/g, "")
+        .replace(/^#+\s*/gm, "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join(" ")
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+function buildScenes(lesson) {
+  const reads = lesson.steps.filter((s) => s.kind === "read");
+  const scenes = [];
+  if (reads.length > 0) {
+    scenes.push({
+      kind: "explain",
+      id: reads[0].id,
+      title: reads[0].title,
+      body: paragraphs(reads[0].body).slice(0, 2),
+    });
+  }
+  if (reads.length > 1) {
+    const body = [];
+    for (const read of reads.slice(1)) {
+      const first = paragraphs(read.body)[0];
+      if (first) body.push(first);
+    }
+    scenes.push({
+      kind: "explain",
+      id: reads[1].id,
+      title: reads[1].title,
+      body: body.slice(0, 3),
+    });
+  }
+  for (const step of lesson.steps) {
+    if (step.kind === "code" || step.kind === "debug") {
+      scenes.push({ kind: "code", id: step.id, title: step.title, stepId: step.id });
+    } else if (step.kind === "choice") {
+      scenes.push({ kind: "quiz", id: step.id, title: step.title, step });
+    } else if (step.kind === "summary") {
+      const body = paragraphs(step.body).slice(0, 2);
+      for (const mistake of (lesson.commonMistakes || []).slice(0, 2)) {
+        body.push(`${mistake.mistake} Fix: ${mistake.fix}`);
+      }
+      scenes.push({ kind: "appendix", id: step.id, title: step.title, body: body.slice(0, 4), step });
+    }
+  }
+  // Cap at 8 scenes (Basics validity bound): first merge Explain scenes,
+  // then demote trailing Code scenes to the player's practice tail.
+  while (scenes.length > 8) {
+    const a = scenes.findIndex((s) => s.kind === "explain");
+    const b = scenes.findIndex((s, i) => i > a && s.kind === "explain");
+    if (a >= 0 && b >= 0) {
+      const merged = {
+        kind: "explain",
+        id: scenes[a].id,
+        title: scenes[a].title,
+        body: [...scenes[a].body, ...scenes[b].body].slice(0, 3),
+      };
+      scenes.splice(a, 2, merged);
+      continue;
+    }
+    const codeIdx = scenes.map((s, i) => (s.kind === "code" ? i : -1)).filter((i) => i >= 0);
+    if (codeIdx.length <= 1) break;
+    scenes.splice(codeIdx[codeIdx.length - 1], 1);
+  }
+  return scenes;
+}
+
+function snake(courseKey) {
+  return courseKey.replace(/-/g, "_");
+}
+
+async function loadModules(courseKey) {
+  const indexUrl = new URL(
+    `../frontend/static/assets/${courseKey}-curriculum/index.mjs`,
+    import.meta.url,
+  );
+  const mod = await import(indexUrl.href);
+  const found = [];
+  for (const [word, sort] of MODULE_WORDS) {
+    const name = Object.keys(mod).find(
+      (k) => k.endsWith(`_MODULE_${word}_LESSONS`) && Array.isArray(mod[k]),
+    );
+    if (name) found.push([sort, mod[name]]);
+  }
+  if (found.length === 0) {
+    throw new Error(`${courseKey}: no <COURSE>_MODULE_<WORD>_LESSONS exports found`);
+  }
+  return found;
+}
+
+function generate(courseKey, moduleEntries) {
+  const lines = [];
+  lines.push("// @generated by scripts/generate-course-v2-specs.mjs - do not edit by hand.");
+  lines.push(`// Source of truth: frontend/static/assets/${courseKey}-curriculum/*.mjs`);
+  lines.push("// Scenes are derived from the guided steps of each lesson: reads become");
+  lines.push("// condensed Explain scenes, code/debug steps embed as Curriculum scenes,");
+  lines.push("// choices become Quiz scenes, and the summary becomes an Appendix.");
+  lines.push("");
+  lines.push("use super::model::*;");
+  lines.push("");
+
+  let totalLessons = 0;
+  let totalScenes = 0;
+  const matchArms = [];
+
+  for (const [moduleSort, lessons] of moduleEntries) {
+    for (const lesson of lessons) {
+      totalLessons += 1;
+      const constName = `M${moduleSort}_L${lesson.sortOrder}`;
+      const specId = slugify(lesson.title);
+      const takeaways = (lesson.summary && lesson.summary.length > 0
+        ? lesson.summary
+        : lesson.objectives || []
+      ).slice(0, 3);
+      if (takeaways.length === 0) {
+        throw new Error(`${courseKey}: lesson ${lesson.title} has no summary/objectives for takeaways`);
+      }
+      const scenes = buildScenes(lesson);
+      totalScenes += scenes.length;
+      if (scenes.length < 3 || scenes.length > 8) {
+        throw new Error(`${courseKey}: lesson ${lesson.title} produced ${scenes.length} scenes (must be 3..=8)`);
+      }
+      if (!scenes.some((s) => s.kind === "quiz")) {
+        throw new Error(`${courseKey}: lesson ${lesson.title} produced no Quiz scene`);
+      }
+      lines.push(`const ${constName}: LessonSpec = LessonSpec {`);
+      lines.push(`    id: ${rustStr(specId)},`);
+      lines.push(`    title: ${rustStr(lesson.title)},`);
+      lines.push(`    takeaways: &[${takeaways.map(rustStr).join(", ")}],`);
+      lines.push(`    scenes: &[`);
+      scenes.forEach((scene, index) => {
+        lines.push(`        SceneSpec {`);
+        lines.push(`            id: ${rustStr(scene.id)},`);
+        lines.push(`            eyebrow: ${rustStr(`SCENE ${index + 1} - MODULE ${moduleSort}`)},`);
+        lines.push(`            title: ${rustStr(scene.title)},`);
+        if (scene.kind === "explain") {
+          lines.push(`            body: &[${scene.body.map(rustStr).join(", ")}],`);
+          lines.push(`            kind: SceneKind::Explain { visual: None },`);
+        } else if (scene.kind === "code") {
+          lines.push(`            body: &[],`);
+          lines.push(`            kind: SceneKind::Code(CodeSpec::Curriculum { step_id: ${rustStr(scene.stepId)} }),`);
+        } else if (scene.kind === "quiz") {
+          const step = scene.step;
+          lines.push(`            body: &[],`);
+          lines.push(`            kind: SceneKind::Quiz(QuizSpec {`);
+          lines.push(`                question: ${rustStr(step.prompt)},`);
+          lines.push(`                options: &[`);
+          for (const option of step.options) {
+            lines.push(
+              `                    QuizOption { value: ${rustStr(option.value)}, label: ${rustStr(option.label)}, feedback: ${rustStr(option.feedback)} },`,
+            );
+          }
+          lines.push(`                ],`);
+          lines.push(`                correct: ${rustStr(step.correct)},`);
+          const explanation =
+            step.explanation ||
+            (step.options.find((o) => o.value === step.correct) || {}).feedback ||
+            "";
+          lines.push(`                explanation: ${rustStr(explanation)},`);
+          lines.push(`            }),`);
+        } else if (scene.kind === "appendix") {
+          lines.push(`            body: &[],`);
+          lines.push(`            kind: SceneKind::Appendix(AppendixSpec {`);
+          lines.push(`                title: ${rustStr(scene.title)},`);
+          lines.push(`                body: &[${scene.body.map(rustStr).join(", ")}],`);
+          lines.push(`            }),`);
+        }
+        lines.push(`        },`);
+      });
+      lines.push(`    ],`);
+      lines.push(`};`);
+      lines.push(``);
+      matchArms.push(`        (${moduleSort}, ${lesson.sortOrder}) => Some(&${constName}),`);
+    }
+  }
+
+  lines.push(`pub(super) fn lesson(module_sort: u32, lesson_sort: u32) -> Option<&'static LessonSpec> {`);
+  lines.push(`    match (module_sort, lesson_sort) {`);
+  lines.push(...matchArms);
+  lines.push(`        _ => None,`);
+  lines.push(`    }`);
+  lines.push(`}`);
+  lines.push(``);
+
+  const output = lines.join("\n");
+  const target = `frontend/leptos-app/src/app/learn_v2/${snake(courseKey)}_specs.rs`;
+  writeFileSync(new URL(`../${target}`, import.meta.url), output);
+  return { target, bytes: output.length, lessons: totalLessons, scenes: totalScenes };
+}
+
+const requested = process.argv[2] || "all";
+const keys = requested === "all" ? COURSES : [requested];
+if (!COURSES.includes(keys[0])) {
+  console.error(`unknown course key: ${keys[0]} (known: ${COURSES.join(", ")})`);
+  process.exit(1);
+}
+for (const key of keys) {
+  const modules = await loadModules(key);
+  const result = generate(key, modules);
+  console.error(
+    `wrote ${result.target} (${result.bytes} bytes, ${result.lessons} lessons, ${result.scenes} scenes)`,
+  );
+}

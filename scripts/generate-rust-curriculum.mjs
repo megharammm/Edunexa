@@ -6,6 +6,7 @@ import {
   PYTHON_MODULE_ONE_LESSONS,
   PYTHON_MODULE_TWO_LESSONS,
   PYTHON_MODULE_THREE_LESSONS,
+  PYTHON_BEGINNER_COURSE_SLUG,
   MODULE_OUTCOMES,
   MODULE_TWO_OUTCOMES,
   MODULE_THREE_OUTCOMES,
@@ -16,6 +17,66 @@ import {
   MODULE_TWO_PROJECT_BRIEF,
   BEGINNER_FINAL_PROJECT_BRIEF,
 } from "../frontend/static/assets/python-curriculum/index.mjs";
+import {
+  PYTHON_INTERMEDIATE_COURSE_SLUG,
+  PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS,
+  PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS,
+  PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS,
+  PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS,
+  PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS,
+  PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS,
+} from "../frontend/static/assets/python-intermediate-curriculum/index.mjs";
+import {
+  C_BASIC_COURSE_SLUG,
+  C_BASIC_MODULE_ONE_LESSONS,
+  C_BASIC_MODULE_TWO_LESSONS,
+  C_BASIC_MODULE_THREE_LESSONS,
+  C_BASIC_MODULE_FOUR_LESSONS,
+} from "../frontend/static/assets/c-basic-curriculum/index.mjs";
+import {
+  C_INTERMEDIATE_COURSE_SLUG,
+  C_INTERMEDIATE_MODULE_ONE_LESSONS,
+  C_INTERMEDIATE_MODULE_TWO_LESSONS,
+  C_INTERMEDIATE_MODULE_THREE_LESSONS,
+  C_INTERMEDIATE_MODULE_FOUR_LESSONS,
+} from "../frontend/static/assets/c-intermediate-curriculum/index.mjs";
+import {
+  C_ADVANCED_COURSE_SLUG,
+  C_ADVANCED_MODULE_ONE_LESSONS,
+  C_ADVANCED_MODULE_TWO_LESSONS,
+  C_ADVANCED_MODULE_THREE_LESSONS,
+  C_ADVANCED_MODULE_FOUR_LESSONS,
+} from "../frontend/static/assets/c-advanced-curriculum/index.mjs";
+import {
+  JAVA_BASIC_COURSE_SLUG,
+  JAVA_BASIC_MODULE_ONE_LESSONS,
+  JAVA_BASIC_MODULE_TWO_LESSONS,
+  JAVA_BASIC_MODULE_THREE_LESSONS,
+  JAVA_BASIC_MODULE_FOUR_LESSONS,
+} from "../frontend/static/assets/java-basic-curriculum/index.mjs";
+import {
+  JAVA_INTERMEDIATE_COURSE_SLUG,
+  JAVA_INTERMEDIATE_MODULE_ONE_LESSONS,
+  JAVA_INTERMEDIATE_MODULE_TWO_LESSONS,
+  JAVA_INTERMEDIATE_MODULE_THREE_LESSONS,
+  JAVA_INTERMEDIATE_MODULE_FOUR_LESSONS,
+} from "../frontend/static/assets/java-intermediate-curriculum/index.mjs";
+import {
+  JAVA_ADVANCED_COURSE_SLUG,
+  JAVA_ADVANCED_MODULE_ONE_LESSONS,
+  JAVA_ADVANCED_MODULE_TWO_LESSONS,
+  JAVA_ADVANCED_MODULE_THREE_LESSONS,
+  JAVA_ADVANCED_MODULE_FOUR_LESSONS,
+} from "../frontend/static/assets/java-advanced-curriculum/index.mjs";
+import {
+  PYTHON_ADVANCED_COURSE_SLUG,
+  PYTHON_ADVANCED_MODULE_ONE_LESSONS,
+  PYTHON_ADVANCED_MODULE_TWO_LESSONS,
+  PYTHON_ADVANCED_MODULE_THREE_LESSONS,
+  PYTHON_ADVANCED_MODULE_FOUR_LESSONS,
+  PYTHON_ADVANCED_MODULE_FIVE_LESSONS,
+  PYTHON_ADVANCED_MODULE_SIX_LESSONS,
+} from "../frontend/static/assets/python-advanced-curriculum/index.mjs";
 
 function rustStr(value) {
   let out = '"';
@@ -115,13 +176,14 @@ function stepRust(step) {
   return "GuidedStep { " + parts.join(", ") + " }";
 }
 
-function lessonRust(lesson, moduleSortOrder) {
+function lessonRust(lesson, moduleSortOrder, courseSlug) {
   const mistakes = (lesson.commonMistakes || []).map((m) => {
     return "CommonMistake { mistake: " + rustStr(m.mistake) + ", fix: " + rustStr(m.fix) + " }";
   });
   return (
     "GuidedLesson { sort_order: " + lesson.sortOrder +
     ", module_sort_order: " + moduleSortOrder +
+    ", course_slug: " + rustStr(courseSlug) +
     ", prerequisites: " + strArray(lesson.prerequisites || []) +
     ", title: " + rustStr(lesson.title) +
     ", minutes: " + String(lesson.minutes || 0) +
@@ -165,9 +227,109 @@ for (const [name, lessons, expectedLessons, expectedSteps] of [
   }
 }
 
+{
+  const steps = PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.length !== 7 || steps !== 70) {
+    throw new Error(
+      "expected 7 Intermediate Module 1 lessons with 70 steps, got " +
+        PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.length +
+        "/" +
+        steps
+    );
+  }
+}
+
+{
+  const steps = PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.length !== 6 || steps !== 53) {
+    throw new Error(
+      "expected 6 Intermediate Module 3 lessons with 53 steps, got " +
+        PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.length +
+        "/" +
+        steps
+    );
+  }
+}
+
+{
+  const steps = PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.length !== 5 || steps !== 44) {
+    throw new Error(
+      "expected 5 Intermediate Module 4 lessons with 44 steps, got " +
+        PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.length +
+        "/" +
+        steps
+    );
+  }
+}
+
+{
+  const steps = PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.length !== 6 || steps !== 53) {
+    throw new Error(
+      "expected 6 Intermediate Module 5 lessons with 53 steps, got " +
+        PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.length +
+        "/" +
+        steps
+    );
+  }
+}
+
+{
+  const steps = PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS.length !== 6 || steps !== 53) {
+    throw new Error(
+      "expected 6 Intermediate Module 6 lessons with 53 steps, got " +
+        PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS.length +
+        "/" +
+        steps
+    );
+  }
+}
+
+{
+  const steps = PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.flatMap((lesson) => lesson.steps).length;
+  if (PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.length !== 6 || steps === 0) {
+    throw new Error(
+      "expected 6 Intermediate Module 2 lessons, got " + PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.length
+    );
+  }
+}
+
+
+// Additional authored courses (unpublished or published with empty DB
+// content): the Rust GuidedLesson record is the curriculum-step registry the
+// V2 player embeds by step id, so every authored lesson must be present and
+// well formed before generation.
+const ADDITIONAL_COURSES = [
+  ["C_BASIC", C_BASIC_COURSE_SLUG, [C_BASIC_MODULE_ONE_LESSONS, C_BASIC_MODULE_TWO_LESSONS, C_BASIC_MODULE_THREE_LESSONS, C_BASIC_MODULE_FOUR_LESSONS]],
+  ["C_INTERMEDIATE", C_INTERMEDIATE_COURSE_SLUG, [C_INTERMEDIATE_MODULE_ONE_LESSONS, C_INTERMEDIATE_MODULE_TWO_LESSONS, C_INTERMEDIATE_MODULE_THREE_LESSONS, C_INTERMEDIATE_MODULE_FOUR_LESSONS]],
+  ["C_ADVANCED", C_ADVANCED_COURSE_SLUG, [C_ADVANCED_MODULE_ONE_LESSONS, C_ADVANCED_MODULE_TWO_LESSONS, C_ADVANCED_MODULE_THREE_LESSONS, C_ADVANCED_MODULE_FOUR_LESSONS]],
+  ["JAVA_BASIC", JAVA_BASIC_COURSE_SLUG, [JAVA_BASIC_MODULE_ONE_LESSONS, JAVA_BASIC_MODULE_TWO_LESSONS, JAVA_BASIC_MODULE_THREE_LESSONS, JAVA_BASIC_MODULE_FOUR_LESSONS]],
+  ["JAVA_INTERMEDIATE", JAVA_INTERMEDIATE_COURSE_SLUG, [JAVA_INTERMEDIATE_MODULE_ONE_LESSONS, JAVA_INTERMEDIATE_MODULE_TWO_LESSONS, JAVA_INTERMEDIATE_MODULE_THREE_LESSONS, JAVA_INTERMEDIATE_MODULE_FOUR_LESSONS]],
+  ["JAVA_ADVANCED", JAVA_ADVANCED_COURSE_SLUG, [JAVA_ADVANCED_MODULE_ONE_LESSONS, JAVA_ADVANCED_MODULE_TWO_LESSONS, JAVA_ADVANCED_MODULE_THREE_LESSONS, JAVA_ADVANCED_MODULE_FOUR_LESSONS]],
+  ["PYTHON_ADVANCED", PYTHON_ADVANCED_COURSE_SLUG, [PYTHON_ADVANCED_MODULE_ONE_LESSONS, PYTHON_ADVANCED_MODULE_TWO_LESSONS, PYTHON_ADVANCED_MODULE_THREE_LESSONS, PYTHON_ADVANCED_MODULE_FOUR_LESSONS, PYTHON_ADVANCED_MODULE_FIVE_LESSONS, PYTHON_ADVANCED_MODULE_SIX_LESSONS]],
+];
+for (const [prefix, slug, modules] of ADDITIONAL_COURSES) {
+  if (!slug) throw new Error(prefix + " course slug missing");
+  for (const [index, lessons] of modules.entries()) {
+    if (!lessons.length) throw new Error(prefix + " module " + (index + 1) + " has no lessons");
+    for (const [i, lesson] of lessons.entries()) {
+      if (!lesson.title || !lesson.steps?.length) {
+        throw new Error(prefix + " module " + (index + 1) + " lesson " + (i + 1) + " missing title or steps");
+      }
+      if (lesson.sortOrder !== i + 1) {
+        throw new Error(prefix + " module " + (index + 1) + " lesson " + (i + 1) + " sortOrder " + lesson.sortOrder + " is not contiguous");
+      }
+    }
+  }
+}
+
 const lines = [];
 lines.push("// @generated by scripts/generate-rust-curriculum.mjs — do not edit by hand.");
 lines.push("// Source of truth: frontend/static/assets/python-curriculum/*.mjs");
+lines.push("// Python Intermediate: frontend/static/assets/python-intermediate-curriculum/*.mjs");
+lines.push("// Additional courses: frontend/static/assets/*-{basic,intermediate,advanced}-curriculum/*.mjs");
 lines.push("");
 lines.push("#[derive(Clone, Copy, Debug, PartialEq, Eq)]");
 lines.push("pub enum GuidedKind { Read, Choice, Text, Code, Debug, Summary }");
@@ -233,6 +395,7 @@ lines.push("#[derive(Clone, Copy, Debug)]");
 lines.push("pub struct GuidedLesson {");
 lines.push("    pub sort_order: u32,");
 lines.push("    pub module_sort_order: u32,");
+lines.push("    pub course_slug: &'static str,");
 lines.push("    pub prerequisites: &'static [&'static str],");
 lines.push("    pub title: &'static str,");
 lines.push("    pub minutes: u32,");
@@ -284,17 +447,61 @@ lines.push(briefRust("MODULE_TWO_PROJECT_BRIEF", MODULE_TWO_PROJECT_BRIEF));
 lines.push(briefRust("BEGINNER_FINAL_PROJECT_BRIEF", BEGINNER_FINAL_PROJECT_BRIEF));
 lines.push("");
 lines.push("pub const PYTHON_MODULE_ONE_LESSONS: &[GuidedLesson] = &[");
-for (const lesson of PYTHON_MODULE_ONE_LESSONS) lines.push("    " + lessonRust(lesson, 1) + ",");
+for (const lesson of PYTHON_MODULE_ONE_LESSONS) lines.push("    " + lessonRust(lesson, 1, PYTHON_BEGINNER_COURSE_SLUG) + ",");
 lines.push("];");
 lines.push("");
 lines.push("pub const PYTHON_MODULE_TWO_LESSONS: &[GuidedLesson] = &[");
-for (const lesson of PYTHON_MODULE_TWO_LESSONS) lines.push("    " + lessonRust(lesson, 2) + ",");
+for (const lesson of PYTHON_MODULE_TWO_LESSONS) lines.push("    " + lessonRust(lesson, 2, PYTHON_BEGINNER_COURSE_SLUG) + ",");
 lines.push("];");
 lines.push("");
 lines.push("pub const PYTHON_MODULE_THREE_LESSONS: &[GuidedLesson] = &[");
-for (const lesson of PYTHON_MODULE_THREE_LESSONS) lines.push("    " + lessonRust(lesson, 3) + ",");
+for (const lesson of PYTHON_MODULE_THREE_LESSONS) lines.push("    " + lessonRust(lesson, 3, PYTHON_BEGINNER_COURSE_SLUG) + ",");
 lines.push("];");
 lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_COURSE_SLUG: &str = \"" + PYTHON_INTERMEDIATE_COURSE_SLUG + "\";");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER: i64 = 1;");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER: i64 = 2;");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER: i64 = 3;");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_FOUR_SORT_ORDER: i64 = 4;");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_FIVE_SORT_ORDER: i64 = 5;");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_SIX_SORT_ORDER: i64 = 6;");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS) lines.push("    " + lessonRust(lesson, 1, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS) lines.push("    " + lessonRust(lesson, 2, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS) lines.push("    " + lessonRust(lesson, 3, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS) lines.push("    " + lessonRust(lesson, 4, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS) lines.push("    " + lessonRust(lesson, 5, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
+lines.push("");
+lines.push("pub const PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS: &[GuidedLesson] = &[");
+for (const lesson of PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS) lines.push("    " + lessonRust(lesson, 6, PYTHON_INTERMEDIATE_COURSE_SLUG) + ",");
+lines.push("];");
+lines.push("");
+
+for (const [prefix, slug, modules] of ADDITIONAL_COURSES) {
+  lines.push("pub const " + prefix + "_COURSE_SLUG: &str = \"" + slug + "\";");
+  lines.push("");
+  for (const [index, lessons] of modules.entries()) {
+    const word = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"][index];
+    lines.push("pub const " + prefix + "_MODULE_" + word + "_LESSONS: &[GuidedLesson] = &[");
+    for (const lesson of lessons) lines.push("    " + lessonRust(lesson, index + 1, slug) + ",");
+    lines.push("];");
+    lines.push("");
+  }
+}
 lines.push("pub fn lesson_by_sort_order(sort_order: u32) -> Option<&'static GuidedLesson> {");
 lines.push("    PYTHON_MODULE_ONE_LESSONS.iter().find(|l| l.sort_order == sort_order)");
 lines.push("}");
@@ -304,6 +511,47 @@ lines.push("    match module_sort_order {");
 lines.push("        1 => PYTHON_MODULE_ONE_LESSONS.iter().find(|l| l.sort_order == sort_order),");
 lines.push("        2 => PYTHON_MODULE_TWO_LESSONS.iter().find(|l| l.sort_order == sort_order),");
 lines.push("        3 => PYTHON_MODULE_THREE_LESSONS.iter().find(|l| l.sort_order == sort_order),");
+lines.push("        _ => None,");
+lines.push("    }");
+lines.push("}");
+lines.push("");
+lines.push("/// Course-aware guided curriculum lookup. Each course owns its own");
+lines.push("/// module and lesson numbers, so callers must always pass the course slug.");
+lines.push("pub fn lesson_by_course_module(course_slug: &str, module_sort_order: u32, sort_order: u32) -> Option<&'static GuidedLesson> {");
+lines.push("    match course_slug {");
+lines.push("        PYTHON_GUIDED_COURSE_SLUG => lesson_by_module(module_sort_order, sort_order),");
+lines.push("        PYTHON_INTERMEDIATE_COURSE_SLUG => match module_sort_order {");
+lines.push("            1 => PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            6 => PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            5 => PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            4 => PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            3 => PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            2 => PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS");
+lines.push("                .iter()");
+lines.push("                .find(|l| l.sort_order == sort_order),");
+lines.push("            _ => None,");
+lines.push("        },");
+for (const [prefix, slug, modules] of ADDITIONAL_COURSES) {
+  lines.push("        " + prefix + "_COURSE_SLUG => match module_sort_order {");
+  for (const [index] of modules.entries()) {
+    const word = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"][index];
+    lines.push("            " + (index + 1) + " => " + prefix + "_MODULE_" + word + "_LESSONS");
+    lines.push("                .iter()");
+    lines.push("                .find(|l| l.sort_order == sort_order),");
+  }
+  lines.push("            _ => None,");
+  lines.push("        },");
+}
 lines.push("        _ => None,");
 lines.push("    }");
 lines.push("}");

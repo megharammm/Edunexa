@@ -2706,16 +2706,13 @@ pub fn is_python_project_lesson(
     module_sort_order: i64,
     lesson_sort_order: i64,
 ) -> bool {
-    if course_slug != Some(PYTHON_COURSE_SLUG) {
-        return false;
-    }
     let (Ok(module), Ok(lesson)) = (
         u32::try_from(module_sort_order),
         u32::try_from(lesson_sort_order),
     ) else {
         return false;
     };
-    project_def_by_module_lesson(module, lesson).is_some()
+    project_def_for_course_module_lesson(course_slug, module, lesson).is_some()
         && !is_python_guided_lesson(course_slug, module_sort_order, lesson_sort_order)
 }
 
@@ -4010,6 +4007,156 @@ pub struct ProjectDef {
     pub steps: &'static [ProjectStep],
 }
 
+pub const INTERMEDIATE_FINAL_PROJECT_BRIEF: FinalProjectBrief = FinalProjectBrief {
+    title: "Personal Finance Manager",
+    objective: "Build the Python Intermediate final application: a personal finance manager that records income and expense transactions as objects, summarises a month, reports spending per category, warns when a budget is exceeded, exports and imports transactions as CSV, persists them as JSON, and self-checks the result. Use the whole Intermediate course: classes and dunder methods (Module 2), files, JSON and exceptions (Module 3), packages and reuse (Module 4), and structures and sorting (Module 5), stored through the data ideas of Module 6.",
+    scenario: "A household tracks money in a small terminal program. Transactions are objects with a description, a signed amount (positive income, negative expense) and a category. The finished program prints a headed report, a monthly income/expense/net summary, per-category expense totals, budget warnings, a CSV round-trip through transactions.csv, and a JSON persistence self-check ending in all checks passed. Use the sample transactions below unless you change every expected value consistently.",
+    sample_output: "PERSONAL FINANCE MANAGER\nSalary 3000 income\nfood budget 500\nIncome: 3000\nExpenses: 1350\nNet: 1650\nfood: 150\nhousing: 1200\nWARNING food over budget by 50\nfirst imported: Salary\nimported 3\nall checks passed",
+    requirements: &[
+        "Write your program in the workspace file named personal_finance.py, keeping the starter comment at the top.",
+        "Define a Transaction class storing description, amount and category, with __str__ returning description, amount and category separated by single spaces; print one income transaction.",
+        "Define a Budget class storing category and limit, with __str__ returning category, the word budget and the limit; print one budget.",
+        "Keep transactions in a list and print Income: 3000, Expenses: 1350 and Net: 1650 computed by looping (expenses are absolute values of negative amounts).",
+        "Total expenses per category in a dict with get(category, 0); print food: 150 and housing: 1200 in sorted category order.",
+        "Compare the food total against a Budget with limit 100 and print WARNING food over budget by 50.",
+        "Export transactions to transactions.csv as description,amount,category lines with a with block, then read the file back, split each line, and print first imported: Salary and imported 3.",
+        "Persist the transactions as JSON with json.dumps to finance.json, reload with json.loads, verify count and first description, and print all checks passed.",
+    ],
+    milestones: &[
+        "Model a transaction as a class and print the report opening.",
+        "Add budgets as objects with readable text.",
+        "Summarise income, expenses and net for the month.",
+        "Report expense totals per category.",
+        "Warn when a category breaks its budget.",
+        "Export and re-import transactions as CSV.",
+        "Persist as JSON and self-check.",
+    ],
+    self_review: &[
+        "My program runs without errors and every checkpoint line matches the sample labels.",
+        "Transaction and Budget are real classes with __init__ and __str__, not hard-coded prints.",
+        "Income, expenses and net are computed by looping over the transactions list.",
+        "Category totals are accumulated in a dict with get(category, 0) and printed in sorted order.",
+        "The CSV file is written and read back inside with blocks, and prices survive the round-trip.",
+        "JSON persistence uses json.dumps to write and json.loads to read, and the final checks really compare values.",
+    ],
+    no_solution_note: "This final project is checked automatically step by step, and every step rechecks the earlier requirements. Use the hints one at a time. The sample output shows the expected shape of the finished program; it is not code to copy, and no complete solution is provided.",
+};
+
+pub const INTERMEDIATE_FINAL_PROJECT_STEPS: [ProjectStep; 7] = [
+    ProjectStep {
+        title: "Model a transaction as a class",
+        objective: "Define Transaction with description, amount and category, print the heading, then print one income transaction.",
+        instructions: &[
+            "Define class Transaction with __init__ storing self.description, self.amount and self.category.",
+            "Add __str__ returning description, amount and category separated by single spaces.",
+            "Print PERSONAL FINANCE MANAGER, then print Transaction(\"Salary\", 3000, \"income\").",
+        ],
+        expected: "The Console shows PERSONAL FINANCE MANAGER, then Salary 3000 income.",
+        hints: &[
+            "self.amount keeps the sign: income is positive, expenses will be negative.",
+            "__str__ must return text; printing inside __str__ would print None at the call site.",
+            "One print() call for the object shows its __str__ result.",
+        ],
+        success: "Your Transaction class models one money movement and prints readably.",
+    },
+    ProjectStep {
+        title: "Add budgets as objects",
+        objective: "Define Budget with category and limit, and print one budget line.",
+        instructions: &[
+            "Define class Budget storing self.category and self.limit in __init__.",
+            "Add __str__ returning category, the word budget and the limit separated by single spaces.",
+            "Print Budget(\"food\", 500) after the transaction line.",
+        ],
+        expected: "The Console then shows food budget 500.",
+        hints: &[
+            "Budget mirrors Transaction: two stored fields, one __str__.",
+            "f-strings or concatenation both work for the returned text.",
+            "Keep the earlier prints above the new line.",
+        ],
+        success: "Budgets exist as objects with a readable one-line summary.",
+    },
+    ProjectStep {
+        title: "Summarise the month",
+        objective: "Loop over income and expense transactions and print income, expenses and net totals.",
+        instructions: &[
+            "Create a list with Salary 3000 income, Rent -1200 housing and Groceries -150 food transactions.",
+            "Loop: amounts >= 0 add to income; negative amounts add their absolute value to expenses.",
+            "Print Income: 3000, Expenses: 1350 and Net: 1650 on labelled lines.",
+        ],
+        expected: "The Console shows Income: 3000, Expenses: 1350 and Net: 1650 in order.",
+        hints: &[
+            "Expenses are stored negative; add -amount (or abs) to accumulate them positively.",
+            "Net is income minus expenses, computed after the loop.",
+            "Accumulators start at 0 before the loop.",
+        ],
+        success: "Your monthly summary computes from the transaction objects, not hard-coded answers.",
+    },
+    ProjectStep {
+        title: "Report expenses per category",
+        objective: "Accumulate expense totals per category in a dict and print them sorted by category.",
+        instructions: &[
+            "Loop transactions again; for negative amounts, totals[category] = totals.get(category, 0) + (-amount).",
+            "Print each category and total as category: total in sorted(totals) order.",
+            "Expected lines: food: 150 then housing: 1200.",
+        ],
+        expected: "The Console shows food: 150 then housing: 1200.",
+        hints: &[
+            "Only expenses enter the category totals; salary is income, not a category spend.",
+            "sorted(totals) gives alphabetical category order.",
+            "get(category, 0) supplies the starting value for new categories.",
+        ],
+        success: "Category totals accumulate correctly and print in deterministic order.",
+    },
+    ProjectStep {
+        title: "Warn when a budget is exceeded",
+        objective: "Compare the food total against a Budget with limit 100 and print the exact warning line.",
+        instructions: &[
+            "Create Budget(\"food\", 100) and read spent = totals.get(\"food\", 0).",
+            "If spent exceeds budget.limit, print WARNING, the category, over budget by, and the excess.",
+            "The food total is 150 against a limit of 100: over by 50.",
+        ],
+        expected: "The Console shows WARNING food over budget by 50.",
+        hints: &[
+            "The excess is spent - budget.limit, computed, not typed as 50.",
+            "Budget attributes are budget.category and budget.limit.",
+            "The warning prints after the category report lines.",
+        ],
+        success: "Budgets now guard spending with a computed warning.",
+    },
+    ProjectStep {
+        title: "Export and re-import as CSV",
+        objective: "Write transactions to transactions.csv with a with block, read them back, and report the import.",
+        instructions: &[
+            "In a with open(\"transactions.csv\", \"w\") block, write one description,amount,category line per transaction.",
+            "Reopen in read mode; for each line, rstrip then split(\",\") and count imports.",
+            "Print first imported: with the first row's description, then imported with the count.",
+        ],
+        expected: "The Console shows first imported: Salary then imported 3.",
+        hints: &[
+            "f.write with an explicit newline per line, as in Module 3.",
+            "split(\",\") on the stripped line recovers the three fields.",
+            "Count inside the read loop; remember the first description seen.",
+        ],
+        success: "Transactions survive a CSV round-trip through a real file (in-memory here).",
+    },
+    ProjectStep {
+        title: "Persist as JSON and self-check",
+        objective: "Save transactions as JSON, reload them, verify the data, and print the passing line.",
+        instructions: &[
+            "Build a list of dicts with description, amount and category from the transactions.",
+            "Write json.dumps of that list to finance.json with a with block; read it back with json.loads(f.read()).",
+            "Check len is 3 and the first description is Salary; print all checks passed only when both hold.",
+        ],
+        expected: "The Console ends with all checks passed.",
+        hints: &[
+            "import json at the top of the file.",
+            "Loaded rows are dicts again: loaded[0][\"description\"].",
+            "Print all checks passed from the success branch of your if.",
+        ],
+        success: "Your finance manager persists data as JSON and verifies its own round-trip.",
+    },
+];
+
 pub const PROJECT_DEFS: &[ProjectDef] = &[
     ProjectDef {
         id: "personal-introduction",
@@ -4050,7 +4197,10 @@ pub const PROJECT_DEFS: &[ProjectDef] = &[
 ];
 
 pub fn project_def_by_id(id: &str) -> Option<&'static ProjectDef> {
-    PROJECT_DEFS.iter().find(|def| def.id == id)
+    PROJECT_DEFS
+        .iter()
+        .find(|def| def.id == id)
+        .or_else(|| INTERMEDIATE_PROJECT_DEFS.iter().find(|def| def.id == id))
 }
 
 pub fn project_def_by_module_lesson(
@@ -4062,20 +4212,52 @@ pub fn project_def_by_module_lesson(
         .find(|def| def.module_sort_order == module_sort_order && def.lesson_sort_order == lesson_sort_order)
 }
 
+/// Project definitions belong to Python Basics only. Intermediate module and
+/// lesson numbers must never resolve a Beginner project on a numeric match.
+pub const INTERMEDIATE_PROJECT_DEFS: &[ProjectDef] = &[ProjectDef {
+    id: "personal-finance-manager",
+    module_sort_order: 6,
+    lesson_sort_order: 7,
+    title: "Personal Finance Manager",
+    sidebar_label: "FINAL PROJECT",
+    filename: "personal_finance.py",
+    initial_code: "# Personal Finance Manager\n",
+    marker: "# Final Project -- Personal Finance Manager",
+    brief: INTERMEDIATE_FINAL_PROJECT_BRIEF,
+    steps: &INTERMEDIATE_FINAL_PROJECT_STEPS,
+}];
+
+pub fn project_def_for_course_module_lesson(
+    course_slug: Option<&str>,
+    module_sort_order: u32,
+    lesson_sort_order: u32,
+) -> Option<&'static ProjectDef> {
+    match course_slug {
+        Some(PYTHON_COURSE_SLUG) => {
+            project_def_by_module_lesson(module_sort_order, lesson_sort_order)
+        }
+        Some(PYTHON_INTERMEDIATE_COURSE_SLUG) => INTERMEDIATE_PROJECT_DEFS.iter().find(|def| {
+            def.module_sort_order == module_sort_order
+                && def.lesson_sort_order == lesson_sort_order
+        }),
+        _ => None,
+    }
+}
+
 pub fn project_def_for_lesson(
     course_slug: Option<&str>,
     module_sort_order: i64,
     lesson_sort_order: i64,
     lesson_content: &str,
 ) -> Option<&'static ProjectDef> {
-    if course_slug != Some(PYTHON_COURSE_SLUG) {
+    let (Ok(module), Ok(lesson)) = (
+        u32::try_from(module_sort_order),
+        u32::try_from(lesson_sort_order),
+    ) else {
         return None;
-    }
-    PROJECT_DEFS.iter().find(|def| {
-        def.module_sort_order as i64 == module_sort_order
-            && def.lesson_sort_order as i64 == lesson_sort_order
-            && lesson_content.contains(def.marker)
-    })
+    };
+    let def = project_def_for_course_module_lesson(course_slug, module, lesson)?;
+    lesson_content.contains(def.marker).then_some(def)
 }
 pub const PROJECT_INITIAL_CODE: &str = "# Personal Introduction Generator\n";
 pub const MAX_STUDENT_CODE_LENGTH: usize = 20000;
@@ -4497,6 +4679,54 @@ fn final_project_requirement_feedback(index: usize) -> &'static str {
     }
 }
 
+fn finance_project_requirement_passed(index: usize, source: &str, lines: &[String]) -> bool {
+    match index {
+        0 => {
+            source.contains("class Transaction")
+                && project_lines_in_order(
+                    lines,
+                    &["PERSONAL FINANCE MANAGER", "Salary 3000 income"],
+                )
+        }
+        1 => {
+            source.contains("class Budget")
+                && project_lines_in_order(lines, &["food budget 500"])
+        }
+        2 => project_lines_in_order(
+            lines,
+            &["Income: 3000", "Expenses: 1350", "Net: 1650"],
+        ),
+        3 => project_lines_in_order(lines, &["food: 150", "housing: 1200"]),
+        4 => project_lines_in_order(lines, &["WARNING food over budget by 50"]),
+        5 => {
+            source.contains("transactions.csv")
+                && project_lines_in_order(
+                    lines,
+                    &["first imported: Salary", "imported 3"],
+                )
+        }
+        6 => {
+            source.contains("json.dumps")
+                && source.contains("json.loads")
+                && project_lines_in_order(lines, &["all checks passed"])
+        }
+        _ => false,
+    }
+}
+
+fn finance_project_requirement_feedback(index: usize) -> &'static str {
+    match index {
+        0 => "Step 1 needs a Transaction class printing Salary 3000 income under the PERSONAL FINANCE MANAGER heading.",
+        1 => "Step 2 needs a Budget class printing a line such as food budget 500.",
+        2 => "Step 3 needs Income: 3000, Expenses: 1350 and Net: 1650 computed by looping over the transactions.",
+        3 => "Step 4 needs per-category totals in sorted order: food: 150 then housing: 1200.",
+        4 => "Step 5 needs the WARNING food over budget by 50 line from a budget with limit 100.",
+        5 => "Step 6 needs the CSV round-trip through transactions.csv: first imported: Salary and imported 3.",
+        6 => "Step 7 needs JSON persistence with json.dumps and json.loads ending in all checks passed.",
+        _ => "Project step is out of range.",
+    }
+}
+
 pub fn validate_project_step_for(
     project: &ProjectDef,
     step_index: usize,
@@ -4519,12 +4749,14 @@ pub fn validate_project_step_for(
     for index in 0..=step_index {
         let passed = match project.id {
             "study-session-tracker" => module2_project_requirement_passed(index, source, &lines),
+            "personal-finance-manager" => finance_project_requirement_passed(index, source, &lines),
             "study-progress-tracker" => final_project_requirement_passed_hardened(index, source, &lines),
             _ => project_requirement_passed(index, source, &lines),
         };
         if !passed {
             let feedback = match project.id {
                 "study-session-tracker" => module2_project_requirement_feedback(index),
+                "personal-finance-manager" => finance_project_requirement_feedback(index),
                 "study-progress-tracker" => final_project_requirement_feedback(index),
                 _ => project_requirement_feedback(index),
             };
@@ -4873,6 +5105,198 @@ pub struct RunResult {
 use rustpython_parser::ast;
 
 #[cfg(feature = "ssr")]
+struct RegexRef(std::sync::Arc<regex::Regex>);
+#[cfg(feature = "ssr")]
+impl Clone for RegexRef { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for RegexRef { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "RegexRef") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for RegexRef { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for RegexRef { type Target = regex::Regex; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
+struct SharedRows(std::sync::Arc<std::sync::Mutex<Vec<PyVal>>>);
+#[cfg(feature = "ssr")]
+impl Clone for SharedRows { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for SharedRows { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "SharedRows") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for SharedRows { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for SharedRows { type Target = std::sync::Arc<std::sync::Mutex<Vec<PyVal>>>; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct ModuleObjData {
+    name: String,
+    attrs: std::collections::HashMap<String, PyVal>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct ModuleObjRef(std::sync::Arc<std::sync::Mutex<ModuleObjData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for ModuleObjRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct ThreadData {
+    target: PyVal,
+    args: Vec<PyVal>,
+    args_snapshot: Vec<PyVal>,
+    kwargs: Vec<(String, PyVal)>,
+    started: bool,
+    ran: bool,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct ThreadRef(std::sync::Arc<std::sync::Mutex<ThreadData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for ThreadRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct LockData {
+    locked: bool,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct LockRef(std::sync::Arc<std::sync::Mutex<LockData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for LockRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+struct SharedQueue(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<PyVal>>>);
+#[cfg(feature = "ssr")]
+impl Clone for SharedQueue { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for SharedQueue { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "SharedQueue") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for SharedQueue { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for SharedQueue { type Target = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<PyVal>>>; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct XmlData {
+    tag: String,
+    attrib: Vec<(String, String)>,
+    text: String,
+    children: Vec<PyVal>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct XmlRef(std::sync::Arc<std::sync::Mutex<XmlData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for XmlRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct ConfigRef(std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<(String, String)>)>>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for ConfigRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct FutureData {
+    result: Result<PyVal, String>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct FutureRef(std::sync::Arc<std::sync::Mutex<FutureData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for FutureRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+struct CacheMap(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, PyVal>>>);
+#[cfg(feature = "ssr")]
+impl Clone for CacheMap { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for CacheMap { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "CacheMap") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for CacheMap { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for CacheMap { type Target = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, PyVal>>>; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
+struct CacheOrder(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+#[cfg(feature = "ssr")]
+impl Clone for CacheOrder { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for CacheOrder { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "CacheOrder") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for CacheOrder { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for CacheOrder { type Target = std::sync::Arc<std::sync::Mutex<Vec<String>>>; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
+struct SharedF64(std::sync::Arc<std::sync::Mutex<f64>>);
+#[cfg(feature = "ssr")]
+impl Clone for SharedF64 { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for SharedF64 { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "SharedF64") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for SharedF64 { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for SharedF64 { type Target = std::sync::Arc<std::sync::Mutex<f64>>; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
+struct SharedUsize(std::sync::Arc<std::sync::Mutex<usize>>);
+#[cfg(feature = "ssr")]
+impl Clone for SharedUsize { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for SharedUsize { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "SharedUsize") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for SharedUsize { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for SharedUsize { type Target = std::sync::Arc<std::sync::Mutex<usize>>; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
+struct SharedI64(std::sync::Arc<std::sync::Mutex<i64>>);
+#[cfg(feature = "ssr")]
+impl Clone for SharedI64 { fn clone(&self) -> Self { Self(self.0.clone()) } }
+#[cfg(feature = "ssr")]
+impl std::fmt::Debug for SharedI64 { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "SharedI64") } }
+#[cfg(feature = "ssr")]
+impl PartialEq for SharedI64 { fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) } }
+#[cfg(feature = "ssr")]
+impl std::ops::Deref for SharedI64 { type Target = std::sync::Arc<std::sync::Mutex<i64>>; fn deref(&self) -> &Self::Target { &self.0 } }
+
+#[cfg(feature = "ssr")]
 #[derive(Clone, Debug, PartialEq)]
 enum PyVal {
     None,
@@ -4881,6 +5305,7 @@ enum PyVal {
     Float(f64),
     Str(String),
     List(Vec<PyVal>),
+    Set(Vec<PyVal>),
     Tuple(Vec<PyVal>),
     Dict(Vec<(PyVal, PyVal)>),
     Builtin(String),
@@ -4894,12 +5319,144 @@ enum PyVal {
     /// The restricted result of super(): the class to start searching after,
     /// plus the original instance. It exposes no class internals.
     Super(SuperRef),
+    /// A first-class function value (lambda, nested function, or any
+    /// function used as a value). Carries its definition plus a snapshot
+    /// of the scopes visible where it was created, so it stays callable
+    /// after the defining call has returned.
+    Closure(ClosureRef),
+    /// A generator object. Generators are collected eagerly under the
+    /// sandbox step cap and consumed through a shared cursor, matching
+    /// exhaustion semantics (a second list() yields nothing).
+    Generator(GeneratorRef),
+    /// An in-memory text file (see the open builtin).
+    File(FileRef),
+    /// A whitelisted builtin module (json/functools/dataclasses);
+    /// attributes resolve to fixed builtin callables, never host objects.
+    Module(String),
+    /// Marker returned by dataclasses.field(...) before the enclosing
+    /// class definition consumes it as a field default specification.
+    DataclassField {
+        default: Option<Box<PyVal>>,
+        factory: Option<Box<PyVal>>,
+    },
+    /// functools.partial result: stored callable plus frozen arguments.
+    Partial {
+        func: Box<PyVal>,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    },
+    /// functools.lru_cache result: underlying function plus a bounded
+    /// (or unbounded) memo table keyed by an argument representation.
+    CachedFunc {
+        func: Box<PyVal>,
+        cache: CacheMap,
+        order: CacheOrder,
+        maxsize: Option<usize>,
+    },
+    /// itertools.count state (shared cursor, advanced lazily).
+    Counter {
+        current: SharedF64,
+        step: f64,
+    },
+    /// Lazy generator expression over a Counter source (single for, no
+    /// conditions): pulled on demand by islice, never eagerly collected.
+    #[cfg(feature = "ssr")]
+
+    LazyGen {
+        counter: SharedF64,
+        step: f64,
+        target: String,
+        elt: Box<ast::Expr>,
+        scopes: Vec<std::collections::HashMap<String, PyVal>>,
+    },
+    /// itertools.cycle state over a finite snapshot (pulled lazily).
+    Cycle {
+        items: std::sync::Arc<Vec<PyVal>>,
+        index: SharedUsize,
+    },
+    /// itertools.repeat state; remaining < 0 means unbounded.
+    Repeat {
+        value: Box<PyVal>,
+        remaining: SharedI64,
+    },
+    /// io.StringIO in-memory text stream.
+    StringIO(StringIORef),
+    /// Compiled regular expression (re.Pattern).
+    #[cfg(feature = "ssr")]
+
+    RegexPattern {
+        pattern: String,
+        regex: RegexRef,
+    },
+    /// A single regex match result.
+    RegexMatch {
+        groups: Vec<Option<String>>,
+        names: Vec<String>,
+    },
+    /// logging.Logger (shared via LogRef).
+    Logger(LogRef),
+    /// logging.StreamHandler bound to a StringIO/File stream.
+    LogHandler(LogHandlerRef),
+    /// logging.Formatter holding its format string.
+    LogFormatter(String),
+    /// csv.reader/DictReader row cursor.
+    CsvRows {
+        rows: SharedRows,
+        index: SharedUsize,
+    },
+    /// csv.writer bound to a writable stream.
+    CsvWriter {
+        stream: Box<PyVal>,
+        fieldnames: Option<Vec<String>>,
+    },
+    /// Dynamically created module (types.ModuleType) with mutable attrs.
+    ModuleObject(ModuleObjRef),
+    /// Stand-in for module.__spec__ (name / submodule_search_locations).
+    ModuleSpec {
+        name: String,
+    },
+    /// datetime.datetime value (UTC-based seconds; aware flag kept).
+    DateTime {
+        unix_secs: i64,
+        nanos: u32,
+        aware: bool,
+    },
+    /// datetime.timedelta value in microseconds.
+    TimeDelta {
+        micros: i64,
+    },
+    /// Raw bytes (b"..." literals and struct.pack results).
+    Bytes(Vec<u8>),
+    XmlElement(XmlRef),
+    ConfigParser(ConfigRef),
+    ConfigSection {
+        parser: Box<PyVal>,
+        section: String,
+    },
+    ExecutorPool {
+        max_workers: usize,
+    },
+    FutureVal(FutureRef),
+    /// Pending coroutine from an async function call (driven by await /
+    /// asyncio.run / asyncio.gather, sequentially in this workspace).
+    Coroutine {
+        func: Box<PyVal>,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    },
+    /// asyncio.Queue backing store.
+    AsyncQueue(SharedQueue),
+    /// threading.Thread with deferred execution until join().
+    ThreadVal(ThreadRef),
+    /// threading.Lock state.
+    LockVal(LockRef),
 }
 
 /// The only data super() carries: where to continue lookup and which instance
 /// to keep binding as self. There is no general super object.
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct SuperRef {
     class: ClassRef,
     instance: InstanceRef,
@@ -4912,10 +5469,173 @@ impl PartialEq for SuperRef {
     }
 }
 
+/// A callable function value: its definition plus the lexical scopes
+/// captured where the value was created.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct ClosureData {
+    function: UserFunction,
+    captured_scopes: Vec<std::collections::HashMap<String, PyVal>>,
+    /// Function attributes (e.g. a decorator counter `wrapper.calls`).
+    /// Shared across clones of this closure value so reads/writes in the
+    /// function body and by callers observe the same state.
+    attributes: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, PyVal>>>,
+    /// Extra names this closure was originally bound to (filled by
+    /// functools.wraps when the wrapper is renamed), so the function
+    /// body can still resolve its defining name (e.g. `wrapper`).
+    aliases: Vec<String>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct ClosureRef(std::sync::Arc<ClosureData>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for ClosureRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Generator state: eagerly collected values plus a consumption cursor.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct GeneratorData {
+    items: Vec<PyVal>,
+    index: usize,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct GeneratorRef(std::sync::Arc<std::sync::Mutex<GeneratorData>>);
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct StringIOData {
+    content: String,
+    pos: usize,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct StringIORef(std::sync::Arc<std::sync::Mutex<StringIOData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for StringIORef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct LoggerData {
+    name: String,
+    level: i64,
+    handlers: Vec<PyVal>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct LogRef(std::sync::Arc<std::sync::Mutex<LoggerData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for LogRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug)]
+#[cfg(feature = "ssr")]
+struct LogHandlerData {
+    stream: PyVal,
+    formatter: Option<String>,
+    level: i64,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct LogHandlerRef(std::sync::Arc<std::sync::Mutex<LogHandlerData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for LogHandlerRef {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+}
+
+#[cfg(feature = "ssr")]
+impl PartialEq for GeneratorRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// In-memory text file state. pos is a char index; content is synced
+/// back to the interpreter in-memory filesystem on every write.
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct FileData {
+    path: String,
+    content: String,
+    pos: usize,
+    readable: bool,
+    writable: bool,
+    append: bool,
+    closed: bool,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct FileRef(std::sync::Arc<std::sync::Mutex<FileData>>);
+
+#[cfg(feature = "ssr")]
+impl PartialEq for FileRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Walks the single-inheritance chain and returns the class that defines the
 /// method together with a copy of it. The chain is depth-limited when a class
 /// is created, so this walk always terminates; the counter is a defensive
 /// guard against a cycle ever being introduced.
+#[cfg(feature = "ssr")]
+#[cfg(feature = "ssr")]
+fn class_chain(class: &ClassRef) -> Vec<ClassRef> {
+    let mut chain = Vec::new();
+    let mut current = Some(class.clone());
+    let mut depth = 0usize;
+    while let Some(klass) = current {
+        if depth > MAX_INHERITANCE_DEPTH { break; }
+        let next = klass.0.base.clone();
+        chain.push(klass);
+        current = next;
+        depth += 1;
+    }
+    chain
+}
+
+#[cfg(feature = "ssr")]
+fn instance_has_dict(class: &ClassRef) -> bool {
+    class_chain(class).iter().any(|klass| klass.0.slots.is_none())
+}
+
+#[cfg(feature = "ssr")]
+fn instance_slot_allows(class: &ClassRef, name: &str) -> bool {
+    class_chain(class).iter().any(|klass| match &klass.0.slots {
+        None => true,
+        Some(slots) => slots.iter().any(|s| s == name),
+    })
+}
+
 #[cfg(feature = "ssr")]
 fn find_method(class: &ClassRef, name: &str) -> Option<(ClassRef, MethodEntry)> {
     let mut current = Some(class.clone());
@@ -5004,11 +5724,13 @@ fn is_instance_of(instance: &InstanceRef, class: &ClassRef) -> Result<bool, Stri
 #[derive(Clone, Debug)]
 enum MethodAccess {
     Plain,
+    Abstract,
     Property { setter: Option<UserFunction> },
 }
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct MethodEntry {
     function: UserFunction,
     access: MethodAccess,
@@ -5018,6 +5740,7 @@ struct MethodEntry {
 /// has run: no lock is needed and methods cannot be swapped at runtime.
 #[cfg(feature = "ssr")]
 #[derive(Debug)]
+#[cfg(feature = "ssr")]
 struct ClassData {
     name: String,
     methods: std::collections::HashMap<String, MethodEntry>,
@@ -5027,14 +5750,113 @@ struct ClassData {
     attributes: std::sync::Mutex<std::collections::HashMap<String, PyVal>>,
     /// Single parent class, if any. Immutable once the class is created.
     base: Option<ClassRef>,
+    /// Narrow dataclass support (see DataclassSpec) when @dataclass
+    /// decorated this class; None for ordinary classes.
+    dataclass: Option<DataclassSpec>,
+    /// typing.Protocol subclass marker / abc.ABC-derived marker.
+    is_protocol: bool,
+    runtime_checkable: bool,
+    is_abc: bool,
+    /// functools.total_ordering applied (derive missing orderings).
+    total_ordering: bool,
+    /// Declared __slots__ names; None means instances have a __dict__.
+    slots: Option<Vec<String>>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct DataclassFieldSpec {
+    name: String,
+    default: Option<PyVal>,
+    factory: Option<PyVal>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
+struct DataclassSpec {
+    fields: Vec<DataclassFieldSpec>,
+    frozen: bool,
+    eq: bool,
+    repr: bool,
+    slots: bool,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg(feature = "ssr")]
+struct DataclassOptions {
+    frozen: bool,
+    eq: bool,
+    repr: bool,
+    slots: bool,
+}
+
+#[cfg(feature = "ssr")]
+fn dataclass_callable_expr(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::Name(n) => n.id.as_str() == "dataclass",
+        ast::Expr::Attribute(a) => {
+            a.attr.as_str() == "dataclass"
+                && matches!(&*a.value, ast::Expr::Name(n) if n.id.as_str() == "dataclasses")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn is_runtime_or_total_ordering_decorator(expr: &ast::Expr) -> Option<&'static str> {
+    match expr {
+        ast::Expr::Name(n) if n.id.as_str() == "runtime_checkable" => Some("runtime_checkable"),
+        ast::Expr::Name(n) if n.id.as_str() == "total_ordering" => Some("total_ordering"),
+        ast::Expr::Attribute(a) if a.attr.as_str() == "runtime_checkable" => Some("runtime_checkable"),
+        ast::Expr::Attribute(a) if a.attr.as_str() == "total_ordering" => Some("total_ordering"),
+        _ => None,
+    }
+}
+
+/// Parses the narrow @dataclass forms the curriculum uses. Returns None
+/// for anything else (other decorators keep their existing rejection).
+#[cfg(feature = "ssr")]
+fn parse_dataclass_decorator(expr: &ast::Expr) -> Option<DataclassOptions> {
+    let mut options = DataclassOptions { frozen: false, eq: true, repr: true, slots: false };
+    match expr {
+        e if dataclass_callable_expr(e) => Some(options),
+        ast::Expr::Call(call) if dataclass_callable_expr(&call.func) => {
+            if !call.args.is_empty() {
+                return None;
+            }
+            for kw in &call.keywords {
+                let key = kw.arg.as_ref()?.to_string();
+                let ast::Expr::Constant(c) = &kw.value else { return None };
+                let ast::Constant::Bool(value) = c.value else { return None };
+                match key.as_str() {
+                    "frozen" => options.frozen = value,
+                    "eq" => options.eq = value,
+                    "repr" => options.repr = value,
+                    "slots" => options.slots = value,
+                    "order" if !value => {}
+                    _ => return None,
+                }
+            }
+            Some(options)
+        }
+        _ => None,
+    }
 }
 
 /// The only special method names a class may define in this workspace.
 #[cfg(feature = "ssr")]
-const SUPPORTED_DUNDER_METHODS: &[&str] = &["__init__", "__str__", "__repr__", "__eq__", "__len__"];
+const SUPPORTED_DUNDER_METHODS: &[&str] = &[
+    "__init__", "__str__", "__repr__", "__eq__", "__lt__", "__le__", "__gt__", "__ge__",
+    "__hash__", "__len__", "__enter__", "__exit__", "__init_subclass__", "__get__", "__set__", "__set_name__", "__delete__",
+    "__post_init__",
+];
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct ClassRef(std::sync::Arc<ClassData>);
 
 #[cfg(feature = "ssr")]
@@ -5048,6 +5870,7 @@ impl PartialEq for ClassRef {
 /// two names can see the same object - while the Mutex keeps PyVal Send.
 #[cfg(feature = "ssr")]
 #[derive(Debug)]
+#[cfg(feature = "ssr")]
 struct InstanceData {
     class: ClassRef,
     attributes: std::collections::HashMap<String, PyVal>,
@@ -5055,6 +5878,7 @@ struct InstanceData {
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct InstanceRef(std::sync::Arc<std::sync::Mutex<InstanceData>>);
 
 #[cfg(feature = "ssr")]
@@ -5091,6 +5915,7 @@ enum BehaviorInputValue {
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct BehaviorInput {
     variable: &'static str,
     value: BehaviorInputValue,
@@ -5098,6 +5923,7 @@ struct BehaviorInput {
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct BehaviorCallOverride {
     function: &'static str,
     argument_index: usize,
@@ -5106,6 +5932,7 @@ struct BehaviorCallOverride {
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct BehaviorCase {
     inputs: Vec<BehaviorInput>,
     /// Server-owned range() sequences, consumed in call order.
@@ -5121,7 +5948,8 @@ struct BehaviorCase {
 const SAFE_BUILTINS: &[&str] = &[
     "print", "str", "int", "float", "bool", "isinstance", "len", "abs", "round", "range", "list",
     "tuple",
-    "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed",
+    "dict", "min", "max", "sum", "sorted", "enumerate", "zip", "any", "all", "reversed", "map",
+    "filter", "open", "set", "chr", "ord", "hash", "hasattr",
 ];
 
 #[cfg(feature = "ssr")]
@@ -5152,6 +5980,116 @@ const MAX_OOP_CALL_DEPTH: usize = 15;
 const MAX_INHERITANCE_DEPTH: usize = 5;
 
 #[cfg(feature = "ssr")]
+fn builtin_isinstance(value: &PyVal, type_name: &str) -> Result<bool, String> {
+    let matched = match type_name {
+        "int" => matches!(value, PyVal::Int(_) | PyVal::Bool(_)),
+        "float" => matches!(value, PyVal::Float(_)),
+        "bool" => matches!(value, PyVal::Bool(_)),
+        "str" => matches!(value, PyVal::Str(_)),
+        "list" => matches!(value, PyVal::List(_)),
+        "set" => matches!(value, PyVal::Set(_)),
+        "dict" => matches!(value, PyVal::Dict(_)),
+        "tuple" => matches!(value, PyVal::Tuple(_)),
+        _ => {
+            return Err(
+                "TypeError: isinstance() arg 2 must be a class in this workspace".to_string(),
+            )
+        }
+    };
+    Ok(matched)
+}
+
+#[cfg(feature = "ssr")]
+const EXCEPTION_NAMES: &[&str] = &[
+    "BaseException", "Exception", "ArithmeticError", "AssertionError", "AttributeError",
+    "EOFError", "FileExistsError", "FileNotFoundError", "IOError", "ImportError",
+    "IndexError", "JSONDecodeError", "KeyError", "MemoryError", "NameError",
+    "NotImplementedError", "OSError", "OverflowError", "PermissionError", "RecursionError",
+    "RuntimeError", "StopIteration", "SyntaxError", "TypeError", "ValueError",
+    "ZeroDivisionError",
+];
+
+#[cfg(feature = "ssr")]
+fn exception_parent(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "BaseException" => return None,
+        "Exception" => "BaseException",
+        "ArithmeticError" => "Exception",
+        "AssertionError" => "Exception",
+        "AttributeError" => "Exception",
+        "EOFError" => "Exception",
+        "FileExistsError" => "OSError",
+        "FileNotFoundError" => "OSError",
+        "IOError" => "OSError",
+        "ImportError" => "Exception",
+        "IndexError" => "Exception",
+        "JSONDecodeError" => "ValueError",
+        "KeyError" => "Exception",
+        "MemoryError" => "Exception",
+        "NameError" => "Exception",
+        "NotImplementedError" => "RuntimeError",
+        "OSError" => "Exception",
+        "OverflowError" => "ArithmeticError",
+        "PermissionError" => "OSError",
+        "RecursionError" => "RuntimeError",
+        "RuntimeError" => "Exception",
+        "StopIteration" => "Exception",
+        "SyntaxError" => "Exception",
+        "TypeError" => "Exception",
+        "ValueError" => "Exception",
+        "ZeroDivisionError" => "ArithmeticError",
+        _ => return None,
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn class_chain_contains(class: &ClassRef, target: &ClassRef) -> bool {
+    let mut current = Some(class.clone());
+    let mut depth = 0usize;
+    while let Some(entry) = current {
+        if depth > MAX_INHERITANCE_DEPTH + 8 {
+            return false;
+        }
+        if entry == *target || entry.0.name == target.0.name {
+            return true;
+        }
+        current = entry.0.base.clone();
+        depth += 1;
+    }
+    false
+}
+
+#[cfg(feature = "ssr")]
+fn is_exception_lineage(class: &ClassRef) -> bool {
+    let mut current = Some(class.clone());
+    let mut depth = 0usize;
+    while let Some(entry) = current {
+        if depth > MAX_INHERITANCE_DEPTH + 8 {
+            return false;
+        }
+        if EXCEPTION_NAMES.contains(&entry.0.name.as_str()) {
+            return true;
+        }
+        current = entry.0.base.clone();
+        depth += 1;
+    }
+    false
+}
+
+#[cfg(feature = "ssr")]
+fn exception_message_of(instance: &InstanceRef) -> Option<String> {
+    let class = instance.class().ok()?;
+    if !is_exception_lineage(&class) {
+        return None;
+    }
+    let data = instance.lock().ok()?;
+    match data.attributes.get("_message") {
+        Some(PyVal::Str(message)) => Some(message.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "ssr")]
 fn py_type_name(value: &PyVal) -> &'static str {
     match value {
         PyVal::None => "NoneType",
@@ -5160,6 +6098,7 @@ fn py_type_name(value: &PyVal) -> &'static str {
         PyVal::Float(_) => "float",
         PyVal::Str(_) => "str",
         PyVal::List(_) => "list",
+        PyVal::Set(_) => "set",
         PyVal::Tuple(_) => "tuple",
         PyVal::Dict(_) => "dict",
         PyVal::Builtin(_) => "builtin_function_or_method",
@@ -5167,6 +6106,38 @@ fn py_type_name(value: &PyVal) -> &'static str {
         PyVal::Class(_) => "type",
         PyVal::Instance(_) => "object",
         PyVal::Super(_) => "super",
+        PyVal::Closure(_) => "function",
+        PyVal::Generator(_) => "generator",
+        PyVal::File(_) => "file",
+        PyVal::Module(_) => "module",
+        PyVal::DataclassField { .. } => "Field",
+        PyVal::Partial { .. } | PyVal::CachedFunc { .. } => "function",
+        PyVal::Counter { .. } => "count",
+        PyVal::Cycle { .. } => "cycle",
+        PyVal::Repeat { .. } => "repeat",
+        PyVal::StringIO(_) => "StringIO",
+        PyVal::RegexPattern { .. } => "Pattern",
+        PyVal::RegexMatch { .. } => "Match",
+        PyVal::Logger(_) => "Logger",
+        PyVal::LogHandler(_) => "StreamHandler",
+        PyVal::LogFormatter(_) => "Formatter",
+        PyVal::CsvRows { .. } => "reader",
+        PyVal::CsvWriter { .. } => "writer",
+        PyVal::ModuleObject(_) => "module",
+        PyVal::ModuleSpec { .. } => "ModuleSpec",
+        PyVal::DateTime { .. } => "datetime",
+        PyVal::TimeDelta { .. } => "timedelta",
+        PyVal::Bytes(_) => "bytes",
+        PyVal::Coroutine { .. } => "coroutine",
+        PyVal::AsyncQueue(_) => "Queue",
+        PyVal::ThreadVal(_) => "Thread",
+        PyVal::LockVal(_) => "lock",
+        PyVal::XmlElement(_) => "Element",
+        PyVal::ConfigParser(_) => "ConfigParser",
+        PyVal::ConfigSection { .. } => "SectionProxy",
+        PyVal::ExecutorPool { .. } => "ThreadPoolExecutor",
+        PyVal::FutureVal(_) => "Future",
+        PyVal::LazyGen { .. } => "generator",
     }
 }
 
@@ -5178,10 +6149,11 @@ fn py_truthy(value: &PyVal) -> bool {
         PyVal::Int(i) => *i != 0,
         PyVal::Float(f) => *f != 0.0,
         PyVal::Str(s) => !s.is_empty(),
-        PyVal::List(items) => !items.is_empty(),
+        PyVal::Bytes(bytes) => !bytes.is_empty(),
+        PyVal::List(items) | PyVal::Set(items) => !items.is_empty(),
         PyVal::Tuple(items) => !items.is_empty(),
         PyVal::Dict(pairs) => !pairs.is_empty(),
-        PyVal::Builtin(_) | PyVal::Func(_) => true,
+        PyVal::Builtin(_) | PyVal::Func(_) | PyVal::Closure(_) | PyVal::Generator(_) | PyVal::File(_) | PyVal::Module(_) | PyVal::DataclassField { .. } | PyVal::Partial { .. } | PyVal::CachedFunc { .. } | PyVal::Counter { .. } | PyVal::LazyGen { .. } | PyVal::Cycle { .. } | PyVal::Repeat { .. } | PyVal::StringIO(_) | PyVal::RegexPattern { .. } | PyVal::RegexMatch { .. } | PyVal::Logger(_) | PyVal::LogHandler(_) | PyVal::LogFormatter(_) | PyVal::CsvRows { .. } | PyVal::CsvWriter { .. } | PyVal::ModuleObject(_) | PyVal::ModuleSpec { .. } | PyVal::DateTime { .. } | PyVal::TimeDelta { .. } | PyVal::Coroutine { .. } | PyVal::AsyncQueue(_) | PyVal::ThreadVal(_) | PyVal::LockVal(_) | PyVal::XmlElement(_) | PyVal::ConfigParser(_) | PyVal::ConfigSection { .. } | PyVal::ExecutorPool { .. } | PyVal::FutureVal(_) => true,
         // Instances are truthy by default; __len__ is not consulted for truthiness.
         PyVal::Class(_) | PyVal::Instance(_) => true,
         PyVal::Super(_) => true,
@@ -5216,6 +6188,16 @@ fn py_to_str(value: &PyVal) -> String {
             "[{}]",
             items.iter().map(py_repr).collect::<Vec<String>>().join(", ")
         ),
+        PyVal::Set(items) => {
+            if items.is_empty() {
+                "set()".to_string()
+            } else {
+                format!(
+                    "{{{}}}",
+                    items.iter().map(py_repr).collect::<Vec<String>>().join(", ")
+                )
+            }
+        }
         PyVal::Tuple(items) => {
             if items.len() == 1 {
                 format!("({},)", py_repr(&items[0]))
@@ -5238,12 +6220,158 @@ fn py_to_str(value: &PyVal) -> String {
         PyVal::Func(name) => format!("<function {name}>"),
         PyVal::Class(class) => format!("<class '{}'>", class.0.name),
         // Phase 1 has no __str__ dispatch: show a stable label, never a host address.
-        PyVal::Instance(instance) => match instance.class() {
-            Ok(class) => format!("{} object", class.0.name),
-            Err(_) => "object".to_string(),
-        },
+        PyVal::Instance(instance) => {
+            if let Some(message) = exception_message_of(instance) {
+                message
+            } else {
+                match instance.class() {
+                    Ok(class) => format!("{} object", class.0.name),
+                    Err(_) => "object".to_string(),
+                }
+            }
+        }
+        PyVal::File(_) => "<file>".to_string(),
+        PyVal::Module(module) => format!("<module '{module}'>"),
+        PyVal::DataclassField { .. } => "<dataclass field>".to_string(),
+        PyVal::Partial { func, .. } => format!("<functools.partial {}>", py_to_str(func)),
+        PyVal::CachedFunc { func, .. } => format!("<functools.lru_cache {}>", py_to_str(func)),
+        PyVal::Counter { .. } => "<itertools.count object>".to_string(),
+        PyVal::LazyGen { .. } => "<generator object>".to_string(),
+        PyVal::Cycle { .. } => "<itertools.cycle object>".to_string(),
+        PyVal::Repeat { .. } => "<itertools.repeat object>".to_string(),
+        PyVal::StringIO(_) => "<_io.StringIO object>".to_string(),
+        PyVal::RegexPattern { pattern, .. } => format!("<re.Pattern '{pattern}'>"),
+        PyVal::RegexMatch { .. } => "<re.Match object>".to_string(),
+        PyVal::Logger(logger) => format!("<Logger {}>", logger.0.lock().map(|d| d.name.clone()).unwrap_or_default()),
+        PyVal::LogHandler(_) => "<StreamHandler>".to_string(),
+        PyVal::LogFormatter(format) => format!("<Formatter '{format}'>"),
+        PyVal::CsvRows { .. } => "<csv reader>".to_string(),
+        PyVal::CsvWriter { .. } => "<csv writer>".to_string(),
+        PyVal::ModuleObject(module_ref) => format!("<module '{}'>", module_ref.0.lock().map(|d| d.name.clone()).unwrap_or_default()),
+        PyVal::ModuleSpec { name } => format!("ModuleSpec(name='{name}')"),
+        PyVal::DateTime { unix_secs, nanos, aware } => {
+            let base = chrono::DateTime::from_timestamp(*unix_secs, *nanos).map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
+            if *aware { format!("{base}+00:00") } else { base }
+        }
+        PyVal::TimeDelta { micros } => {
+            let total_secs = micros / 1_000_000;
+            let days = total_secs.div_euclid(86_400);
+            let rem = total_secs.rem_euclid(86_400);
+            format!("{days} days, {rem} seconds")
+        }
+        PyVal::Coroutine { .. } => "<coroutine object>".to_string(),
+        PyVal::AsyncQueue(_) => "<asyncio.Queue object>".to_string(),
+        PyVal::ThreadVal(_) => "<Thread object>".to_string(),
+        PyVal::LockVal(_) => "<unlocked _thread.lock object>".to_string(),
+        PyVal::XmlElement(elem_ref) => format!("<Element '{}' at sandbox>", elem_ref.0.lock().map(|d| d.tag.clone()).unwrap_or_default()),
+        PyVal::ConfigParser(_) => "<configparser.ConfigParser object>".to_string(),
+        PyVal::ConfigSection { section, .. } => format!("<Section: {section}>",),
+        PyVal::ExecutorPool { .. } => "<ThreadPoolExecutor object>".to_string(),
+        PyVal::FutureVal(_) => "<Future object>".to_string(),
+        PyVal::Bytes(bytes) => format!("b'{}'", bytes.iter().map(|b| if *b == b'\\' { "\\\\".to_string() } else if *b == b'\'' { "\\'".to_string() } else if *b == b'\n' { "\\n".to_string() } else if *b == b'\r' { "\\r".to_string() } else if *b == b'\t' { "\\t".to_string() } else if (32..127).contains(b) { (*b as char).to_string() } else { format!("\\x{b:02x}") }).collect::<String>()),
         // Never show the wrapped class or instance: no internals leak.
         PyVal::Super(_) => "<super object>".to_string(),
+        PyVal::Closure(closure) => format!("<function {}>", closure.0.function.name),
+        PyVal::Generator(_) => "<generator object>".to_string(),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn py_json_dumps(value: &PyVal, indent: Option<usize>, level: usize) -> Result<String, String> {
+    match value {
+        PyVal::None => Ok("null".to_string()),
+        PyVal::Bool(b) => Ok(if *b { "true" } else { "false" }.to_string()),
+        PyVal::Int(n) => Ok(n.to_string()),
+        PyVal::Float(fr) => Ok(serde_json::Number::from_f64(*fr)
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "null".to_string())),
+        PyVal::Str(s) => Ok(serde_json::to_string(s).unwrap_or_default()),
+        PyVal::List(items) | PyVal::Tuple(items) => {
+            if items.is_empty() {
+                return Ok("[]".to_string());
+            }
+            let mut parts: Vec<String> = Vec::with_capacity(items.len());
+            for item in items {
+                parts.push(py_json_dumps(item, indent, level + 1)?);
+            }
+            Ok(match indent {
+                None => format!("[{}]", parts.join(", ")),
+                Some(spaces) => {
+                    let inner_pad = " ".repeat(spaces * (level + 1));
+                    let outer_pad = " ".repeat(spaces * level);
+                    format!(
+                        "[\n{}{}\n{}]",
+                        inner_pad,
+                        parts.join(&format!(",\n{inner_pad}")),
+                        outer_pad
+                    )
+                }
+            })
+        }
+        PyVal::Dict(pairs) => {
+            if pairs.is_empty() {
+                return Ok("{}".to_string());
+            }
+            let mut parts: Vec<String> = Vec::with_capacity(pairs.len());
+            for (key, val) in pairs {
+                let PyVal::Str(key_text) = key else {
+                    return Err(format!(
+                        "TypeError: keys must be str, int, float, bool or None, not '{}'",
+                        py_type_name(key)
+                    ));
+                };
+                let key_json = serde_json::to_string(key_text).unwrap_or_default();
+                let val_json = py_json_dumps(val, indent, level + 1)?;
+                parts.push(format!("{key_json}: {val_json}"));
+            }
+            Ok(match indent {
+                None => format!("{{{}}}", parts.join(", ")),
+                Some(spaces) => {
+                    let inner_pad = " ".repeat(spaces * (level + 1));
+                    let outer_pad = " ".repeat(spaces * level);
+                    format!(
+                        "{{\n{}{}\n{}}}",
+                        inner_pad,
+                        parts.join(&format!(",\n{inner_pad}")),
+                        outer_pad
+                    )
+                }
+            })
+        }
+        other => Err(format!(
+            "TypeError: Object of type {} is not JSON serializable",
+            py_type_name(other)
+        )),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn json_value_to_py(value: &serde_json::Value) -> PyVal {
+    match value {
+        serde_json::Value::Null => PyVal::None,
+        serde_json::Value::Bool(b) => PyVal::Bool(*b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                PyVal::Int(i)
+            } else if let Some(u) = n.as_u64() {
+                if u <= i64::MAX as u64 {
+                    PyVal::Int(u as i64)
+                } else {
+                    PyVal::Float(u as f64)
+                }
+            } else {
+                PyVal::Float(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_json::Value::String(s) => PyVal::Str(s.clone()),
+        serde_json::Value::Array(items) => {
+            PyVal::List(items.iter().map(json_value_to_py).collect())
+        }
+        serde_json::Value::Object(map) => PyVal::Dict(
+            map.iter()
+                .map(|(k, v)| (PyVal::Str(k.clone()), json_value_to_py(v)))
+                .collect(),
+        ),
     }
 }
 
@@ -5297,6 +6425,7 @@ fn py_to_int(value: &PyVal) -> Option<i64> {
 fn check_hashable(value: &PyVal) -> Result<(), String> {
     match value {
         PyVal::List(_) => Err("TypeError: unhashable type: 'list'".to_string()),
+        PyVal::Set(_) => Err("TypeError: unhashable type: 'set'".to_string()),
         PyVal::Dict(_) => Err("TypeError: unhashable type: 'dict'".to_string()),
         PyVal::Tuple(items) => {
             for item in items {
@@ -5329,13 +6458,250 @@ fn dict_set(pairs: &mut Vec<(PyVal, PyVal)>, key: PyVal, value: PyVal) {
 fn iterable_to_vec(value: &PyVal) -> Result<Vec<PyVal>, String> {
     match value {
         PyVal::List(items) => Ok(items.clone()),
+        PyVal::Set(items) => Ok(items.clone()),
         PyVal::Tuple(items) => Ok(items.clone()),
         PyVal::Str(s) => Ok(s.chars().map(|c| PyVal::Str(c.to_string())).collect()),
         PyVal::Dict(pairs) => Ok(pairs.iter().map(|(k, _)| k.clone()).collect()),
+        PyVal::File(file) => {
+            let mut data = file
+                .0
+                .lock()
+                .map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+            if data.closed {
+                return Err("ValueError: I/O operation on closed file.".to_string());
+            }
+            if !data.readable {
+                return Err("UnsupportedOperation: not readable".to_string());
+            }
+            let chars: Vec<char> = data.content.chars().collect();
+            let start = data.pos.min(chars.len());
+            let mut lines = Vec::new();
+            let mut cursor = start;
+            while cursor < chars.len() {
+                let mut end = cursor;
+                while end < chars.len() {
+                    let ch = chars[end];
+                    end += 1;
+                    if ch == '\n' {
+                        break;
+                    }
+                }
+                lines.push(PyVal::Str(chars[cursor..end].iter().collect()));
+                cursor = end;
+            }
+            data.pos = chars.len();
+            Ok(lines)
+        }
+        PyVal::Bytes(bytes) => Ok(bytes.iter().map(|b| PyVal::Int(*b as i64)).collect()),
+        PyVal::XmlElement(elem_ref) => {
+            let data = elem_ref.0.lock().map_err(|_| "RuntimeError: element state is unavailable".to_string())?;
+            Ok(data.children.clone())
+        }
+        PyVal::CsvRows { rows, index } => {
+            let mut guard = index.0.lock().map_err(|_| "PermissionError: csv reader state is unavailable".to_string())?;
+            let all = rows.lock().map_err(|_| "PermissionError: csv reader state is unavailable".to_string())?;
+            let start = (*guard).min(all.len());
+            let remaining: Vec<PyVal> = all[start..].to_vec();
+            *guard = all.len();
+            Ok(remaining)
+        }
+        PyVal::Generator(generator) => {
+            let mut state = generator.0.lock().map_err(|_| "PermissionError: generator state is unavailable".to_string())?;
+            let remaining: Vec<PyVal> = state.items[state.index..].to_vec();
+            state.index = state.items.len();
+            Ok(remaining)
+        }
+        PyVal::Counter { .. } | PyVal::Cycle { .. } | PyVal::Repeat { .. } => Err(
+            "OverflowError: unbounded itertools sequence cannot be collected in this workspace; use islice"
+                .to_string(),
+        ),
+        PyVal::LazyGen { .. } => Err(
+            "OverflowError: lazy generator over an unbounded source cannot be collected in this workspace; use islice"
+                .to_string(),
+        ),
         other => Err(format!(
             "TypeError: '{}' object is not iterable",
             py_type_name(other)
         )),
+    }
+}
+
+/// True when a statement suite yields (without descending into nested
+/// function or class definitions, whose yields belong to them).
+#[cfg(feature = "ssr")]
+fn suite_contains_yield(stmts: &[ast::Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        ast::Stmt::Expr(s) => expr_contains_yield(&s.value),
+        ast::Stmt::Assign(s) => expr_contains_yield(&s.value),
+        ast::Stmt::AnnAssign(s) => s.value.as_ref().is_some_and(|v| expr_contains_yield(v)),
+        ast::Stmt::AugAssign(s) => expr_contains_yield(&s.value),
+        ast::Stmt::Return(s) => s.value.as_ref().is_some_and(|v| expr_contains_yield(v)),
+        ast::Stmt::If(s) => {
+            expr_contains_yield(&s.test)
+                || suite_contains_yield(&s.body)
+                || suite_contains_yield(&s.orelse)
+        }
+        ast::Stmt::For(s) => {
+            expr_contains_yield(&s.iter)
+                || suite_contains_yield(&s.body)
+                || suite_contains_yield(&s.orelse)
+        }
+        ast::Stmt::While(s) => {
+            expr_contains_yield(&s.test)
+                || suite_contains_yield(&s.body)
+                || suite_contains_yield(&s.orelse)
+        }
+        ast::Stmt::With(s) => {
+            s.items.iter().any(|item| expr_contains_yield(&item.context_expr))
+                || suite_contains_yield(&s.body)
+        }
+        ast::Stmt::Try(s) => {
+            suite_contains_yield(&s.body)
+                || s.handlers.iter().any(|handler| match handler {
+                    ast::ExceptHandler::ExceptHandler(h) => suite_contains_yield(&h.body),
+                })
+                || suite_contains_yield(&s.orelse)
+                || suite_contains_yield(&s.finalbody)
+        }
+        _ => false,
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn comprehension_contains_yield(generators: &[ast::Comprehension]) -> bool {
+    generators.iter().any(|gen| {
+        expr_contains_yield(&gen.iter)
+            || gen.ifs.iter().any(expr_contains_yield)
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn expr_contains_yield(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) => true,
+        // A lambda body is a new scope; yields there are not the outer yield.
+        ast::Expr::Lambda(_) => false,
+        ast::Expr::BinOp(e) => expr_contains_yield(&e.left) || expr_contains_yield(&e.right),
+        ast::Expr::UnaryOp(e) => expr_contains_yield(&e.operand),
+        ast::Expr::BoolOp(e) => e.values.iter().any(expr_contains_yield),
+        ast::Expr::Compare(e) => {
+            expr_contains_yield(&e.left) || e.comparators.iter().any(expr_contains_yield)
+        }
+        ast::Expr::IfExp(e) => {
+            expr_contains_yield(&e.test)
+                || expr_contains_yield(&e.body)
+                || expr_contains_yield(&e.orelse)
+        }
+        ast::Expr::Call(e) => {
+            expr_contains_yield(&e.func)
+                || e.args.iter().any(expr_contains_yield)
+                || e.keywords.iter().any(|kw| expr_contains_yield(&kw.value))
+        }
+        ast::Expr::List(e) => e.elts.iter().any(expr_contains_yield),
+        ast::Expr::Tuple(e) => e.elts.iter().any(expr_contains_yield),
+        ast::Expr::Set(e) => e.elts.iter().any(expr_contains_yield),
+        ast::Expr::Dict(e) => {
+            e.keys.iter().flatten().any(expr_contains_yield)
+                || e.values.iter().any(expr_contains_yield)
+        }
+        ast::Expr::Subscript(e) => {
+            expr_contains_yield(&e.value) || expr_contains_yield(&e.slice)
+        }
+        ast::Expr::Slice(e) => {
+            e.lower.as_ref().is_some_and(|v| expr_contains_yield(v))
+                || e.upper.as_ref().is_some_and(|v| expr_contains_yield(v))
+                || e.step.as_ref().is_some_and(|v| expr_contains_yield(v))
+        }
+        ast::Expr::Attribute(e) => expr_contains_yield(&e.value),
+        ast::Expr::Starred(e) => expr_contains_yield(&e.value),
+        ast::Expr::JoinedStr(e) => e.values.iter().any(expr_contains_yield),
+        ast::Expr::FormattedValue(e) => {
+            expr_contains_yield(&e.value)
+                || e.format_spec.as_ref().is_some_and(|v| expr_contains_yield(v))
+        }
+        ast::Expr::ListComp(e) => {
+            expr_contains_yield(&e.elt) || comprehension_contains_yield(&e.generators)
+        }
+        ast::Expr::DictComp(e) => {
+            expr_contains_yield(&e.key)
+                || expr_contains_yield(&e.value)
+                || comprehension_contains_yield(&e.generators)
+        }
+        ast::Expr::SetComp(e) => {
+            expr_contains_yield(&e.elt) || comprehension_contains_yield(&e.generators)
+        }
+        ast::Expr::GeneratorExp(e) => {
+            expr_contains_yield(&e.elt) || comprehension_contains_yield(&e.generators)
+        }
+        _ => false,
+    }
+}
+
+/// Collects every nonlocal name declared in a suite, without descending
+/// into nested function or class definitions.
+#[cfg(feature = "ssr")]
+fn collect_global_names(stmts: &[ast::Stmt], names: &mut Vec<String>) {
+    for stmt in stmts {
+        match stmt {
+            ast::Stmt::Global(s) => {
+                for name in &s.names {
+                    names.push(name.to_string());
+                }
+            }
+            ast::Stmt::If(s) => { collect_global_names(&s.body, names); collect_global_names(&s.orelse, names); }
+            ast::Stmt::For(s) => { collect_global_names(&s.body, names); collect_global_names(&s.orelse, names); }
+            ast::Stmt::While(s) => { collect_global_names(&s.body, names); collect_global_names(&s.orelse, names); }
+            ast::Stmt::With(s) => collect_global_names(&s.body, names),
+            ast::Stmt::Try(s) => {
+                collect_global_names(&s.body, names);
+                for handler in &s.handlers {
+                    let ast::ExceptHandler::ExceptHandler(h) = handler else { continue };
+                    collect_global_names(&h.body, names);
+                }
+                collect_global_names(&s.orelse, names);
+                collect_global_names(&s.finalbody, names);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn collect_nonlocal_names(stmts: &[ast::Stmt], names: &mut Vec<String>) {
+    for stmt in stmts {
+        match stmt {
+            ast::Stmt::Nonlocal(s) => {
+                for name in &s.names {
+                    names.push(name.to_string());
+                }
+            }
+            ast::Stmt::If(s) => {
+                collect_nonlocal_names(&s.body, names);
+                collect_nonlocal_names(&s.orelse, names);
+            }
+            ast::Stmt::For(s) => {
+                collect_nonlocal_names(&s.body, names);
+                collect_nonlocal_names(&s.orelse, names);
+            }
+            ast::Stmt::While(s) => {
+                collect_nonlocal_names(&s.body, names);
+                collect_nonlocal_names(&s.orelse, names);
+            }
+            ast::Stmt::With(s) => collect_nonlocal_names(&s.body, names),
+            ast::Stmt::Try(s) => {
+                collect_nonlocal_names(&s.body, names);
+                for handler in &s.handlers {
+                    match handler {
+                        ast::ExceptHandler::ExceptHandler(h) => {
+                            collect_nonlocal_names(&h.body, names)
+                        }
+                    }
+                }
+                collect_nonlocal_names(&s.orelse, names);
+                collect_nonlocal_names(&s.finalbody, names);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -5350,6 +6716,7 @@ enum Flow {
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct Param {
     name: String,
     has_default: bool,
@@ -5358,13 +6725,23 @@ struct Param {
 
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug)]
+#[cfg(feature = "ssr")]
 struct UserFunction {
+    /// Stable identity assigned when the definition is built; clones of
+    /// the same definition share it so `closure_value` can return one
+    /// persistent closure object per definition (function identity).
+    id: u64,
     name: String,
     params: Vec<Param>,
     vararg: Option<String>,
     kwonly: Vec<Param>,
     kwarg: Option<String>,
     body: Vec<ast::Stmt>,
+    is_generator: bool,
+    nonlocal_cells: Vec<(String, std::sync::Arc<std::sync::Mutex<PyVal>>)>,
+    lambda_body: Option<Box<ast::Expr>>,
+    is_async: bool,
+    global_names: Vec<String>,
 }
 
 #[cfg(feature = "ssr")]
@@ -5385,6 +6762,486 @@ struct Interp {
     /// (defining class, bound instance) for each active method-like call.
     /// super() reads the top entry and nothing else.
     method_context: Vec<(ClassRef, InstanceRef)>,
+    /// Shared nonlocal cells for the active call chain, innermost last.
+    active_cells: Vec<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<PyVal>>>>,
+    active_globals: Vec<Vec<String>>,
+    thread_snapshot: Option<Vec<(String, PyVal)>>,
+    /// Yield collection sink while a generator function body executes.
+    yield_sink: Option<Vec<PyVal>>,
+    /// In-memory filesystem for open(): path -> text content.
+    files: std::collections::HashMap<String, String>,
+    /// Lazily built builtin exception classes, cached per run so identity
+    /// comparisons stay stable within one execution.
+    exception_classes: std::collections::HashMap<String, ClassRef>,
+    /// Persistent closure values by definition id (see UserFunction::id).
+    closure_cache: std::collections::HashMap<u64, PyVal>,
+    loggers: std::collections::HashMap<String, PyVal>,
+    dynamic_modules: std::collections::HashMap<String, PyVal>,
+    next_closure_id: u64,
+    /// The error currently being handled (for bare raise).
+    current_exception: Option<String>,
+}
+
+#[cfg(feature = "ssr")]
+#[cfg(feature = "ssr")]
+fn level_value(value: &PyVal) -> Result<i64, String> {
+    match value {
+        PyVal::Int(n) => Ok(*n),
+        PyVal::Bool(b) => Ok(if *b { 1 } else { 0 }),
+        PyVal::Builtin(name) if name.starts_with("logging.") => match &name["logging.".len()..] {
+            "NOTSET" => Ok(0),
+            "DEBUG" => Ok(10),
+            "INFO" => Ok(20),
+            "WARNING" => Ok(30),
+            "ERROR" => Ok(40),
+            "CRITICAL" => Ok(50),
+            _ => Err(format!("TypeError: unknown logging level '{name}'")),
+        },
+        other => Err(format!("TypeError: expected a logging level, not '{}'", py_type_name(other))),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn regex_match_value(regex: &regex::Regex, caps: &regex::Captures<'_>) -> PyVal {
+    let groups: Vec<Option<String>> = (0..caps.len()).map(|i| caps.get(i).map(|m| m.as_str().to_string())).collect();
+    let names: Vec<String> = regex.capture_names().map(|n| n.unwrap_or("").to_string()).collect();
+    PyVal::RegexMatch { groups, names }
+}
+
+#[cfg(feature = "ssr")]
+fn expand_regex_repl(repl: &str, regex: &regex::Regex, caps: &regex::Captures<'_>) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = repl.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            let next = chars[i + 1];
+            if next == 'g' && i + 2 < chars.len() && chars[i + 2] == '<' {
+                let mut j = i + 3;
+                let mut name = String::new();
+                while j < chars.len() && chars[j] != '>' {
+                    name.push(chars[j]);
+                    j += 1;
+                }
+                if j < chars.len() {
+                    let group_text = if let Ok(index) = name.parse::<usize>() {
+                        caps.get(index).map(|m| m.as_str().to_string()).unwrap_or_default()
+                    } else {
+                        regex.capture_names().position(|n| n == Some(name.as_str())).and_then(|index| caps.get(index)).map(|m| m.as_str().to_string()).unwrap_or_default()
+                    };
+                    out.push_str(&group_text);
+                    i = j + 1;
+                    continue;
+                }
+            }
+            if next.is_ascii_digit() {
+                let index = next.to_digit(10).unwrap() as usize;
+                out.push_str(caps.get(index).map(|m| m.as_str()).unwrap_or(""));
+                i += 2;
+                continue;
+            }
+            if next == '\\' {
+                out.push('\\');
+                i += 2;
+                continue;
+            }
+            out.push(next);
+            i += 2;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+#[cfg(feature = "ssr")]
+fn csv_parse_rows(text: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    let mut row_has_content = false;
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(ch);
+            }
+        } else if ch == '"' && field.is_empty() {
+            in_quotes = true;
+            row_has_content = true;
+        } else if ch == ',' {
+            row.push(std::mem::take(&mut field));
+            row_has_content = true;
+        } else if ch == '\n' || ch == '\r' {
+            if ch == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            row.push(std::mem::take(&mut field));
+            if row_has_content || row.len() > 1 || !row[0].is_empty() {
+                rows.push(std::mem::take(&mut row));
+            } else {
+                row.clear();
+            }
+            row_has_content = false;
+        } else {
+            field.push(ch);
+            row_has_content = true;
+        }
+    }
+    if in_quotes || row_has_content || !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+#[cfg(feature = "ssr")]
+fn csv_format_row(fields: &[String]) -> String {
+    let mut line = String::new();
+    for (index, field) in fields.iter().enumerate() {
+        if index > 0 {
+            line.push(',');
+        }
+        if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
+            line.push('"');
+            line.push_str(&field.replace('"', "\"\""));
+            line.push('"');
+        } else {
+            line.push_str(field);
+        }
+    }
+    line.push_str("\r\n");
+    line
+}
+
+#[cfg(feature = "ssr")]
+fn datetime_parts(unix_secs: i64, nanos: u32) -> Option<(i64, u32, u32, u32, u32, u32, u32)> {
+    use chrono::{Datelike, Timelike};
+    use chrono::{DateTime, Utc};
+    let dt: DateTime<Utc> = DateTime::from_timestamp(unix_secs, nanos)?;
+    let naive = dt.naive_utc();
+    Some((
+        naive.year() as i64,
+        naive.month(),
+        naive.day(),
+        naive.hour(),
+        naive.minute(),
+        naive.second(),
+        naive.nanosecond(),
+    ))
+}
+
+#[cfg(feature = "ssr")]
+fn datetime_from_parts(
+    year: i64,
+    month: i64,
+    day: i64,
+    hour: i64,
+    minute: i64,
+    second: i64,
+    microsecond: i64,
+) -> Result<(i64, u32), String> {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+    let date = NaiveDate::from_ymd_opt(year as i32, month as u32, day as u32)
+        .ok_or_else(|| "ValueError: day is out of range for month".to_string())?;
+    let time = NaiveTime::from_hms_nano_opt(
+        hour as u32,
+        minute as u32,
+        second as u32,
+        (microsecond * 1000) as u32,
+    )
+    .ok_or_else(|| "ValueError: hour must be in 0..23".to_string())?;
+    let naive = NaiveDateTime::new(date, time);
+    let dt = DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc);
+    Ok((dt.timestamp(), dt.timestamp_subsec_nanos()))
+}
+
+#[cfg(feature = "ssr")]
+fn format_datetime_strftime(unix_secs: i64, nanos: u32, aware: bool, fmt: &str) -> String {
+    let Some((year, month, day, hour, minute, second, _nano)) = datetime_parts(unix_secs, nanos) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    let mut chars = fmt.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('Y') => out.push_str(&format!("{year:04}")),
+            Some('y') => out.push_str(&format!("{:02}", (year % 100).rem_euclid(100))),
+            Some('m') => out.push_str(&format!("{month:02}")),
+            Some('d') => out.push_str(&format!("{day:02}")),
+            Some('H') => out.push_str(&format!("{hour:02}")),
+            Some('M') => out.push_str(&format!("{minute:02}")),
+            Some('S') => out.push_str(&format!("{second:02}")),
+            Some('f') => out.push_str(&format!("{:06}", nanos / 1000)),
+            Some('z') => out.push_str(if aware { "+0000" } else { "" }),
+            Some('Z') => out.push_str(if aware { "UTC" } else { "" }),
+            Some('%') => out.push('%'),
+            Some(other) => { out.push('%'); out.push(other); }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+#[cfg(feature = "ssr")]
+struct StructField {
+    kind: char,
+    count: usize,
+}
+
+#[cfg(feature = "ssr")]
+fn parse_struct_format(fmt: &str) -> Result<(bool, Vec<StructField>), String> {
+    let mut big_endian = true;
+    let mut rest = fmt;
+    if let Some(first) = fmt.chars().next() {
+        match first {
+            '>' | '!' => { big_endian = true; rest = &fmt[first.len_utf8()..]; }
+            '<' | '=' | '@' => { big_endian = false; rest = &fmt[first.len_utf8()..]; }
+            _ => {}
+        }
+    }
+    let mut fields: Vec<StructField> = Vec::new();
+    let mut chars = rest.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        let mut count_text = String::new();
+        let mut current = ch;
+        while current.is_ascii_digit() {
+            count_text.push(current);
+            current = chars.next().ok_or_else(|| "struct.error: incomplete format".to_string())?;
+        }
+        let count: usize = if count_text.is_empty() { 1 } else { count_text.parse().map_err(|_| "struct.error: bad format count".to_string())? };
+        match current {
+            'B' | 'b' | 'H' | 'h' | 'I' | 'i' | 'Q' | 'q' | 'f' | 'd' | 's' | 'c' | 'x' => {
+                fields.push(StructField { kind: current, count });
+            }
+            _ => return Err(format!("struct.error: bad format character '{current}'")),
+        }
+    }
+    Ok((big_endian, fields))
+}
+
+#[cfg(feature = "ssr")]
+fn struct_field_size(field: &StructField) -> usize {
+    match field.kind {
+        'B' | 'b' | 'c' | 'x' => field.count,
+        'H' | 'h' => 2 * field.count,
+        'I' | 'i' | 'f' => 4 * field.count,
+        'Q' | 'q' | 'd' => 8 * field.count,
+        's' => field.count,
+        _ => 0,
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn xml_decode_entities(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+#[cfg(feature = "ssr")]
+fn parse_xml_root(text: &str) -> Result<PyVal, String> {
+    struct Cursor {
+        chars: Vec<char>,
+        pos: usize,
+    }
+    impl Cursor {
+        fn peek(&self) -> Option<char> { self.chars.get(self.pos).copied() }
+        fn bump(&mut self) -> Option<char> { let ch = self.peek()?; self.pos += 1; Some(ch) }
+        fn starts_with(&self, lit: &str) -> bool {
+            lit.chars().enumerate().all(|(i, c)| self.chars.get(self.pos + i) == Some(&c))
+        }
+        fn skip_ws(&mut self) { while matches!(self.peek(), Some(c) if c.is_whitespace()) { self.pos += 1; } }
+        fn expect(&mut self, lit: &str) -> Result<(), String> {
+            if self.starts_with(lit) { self.pos += lit.chars().count(); Ok(()) } else { Err("ParseError: unexpected XML content".to_string()) }
+        }
+        fn read_name(&mut self) -> Result<String, String> {
+            let mut name = String::new();
+            while let Some(c) = self.peek() {
+                if c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':') { name.push(c); self.pos += 1; } else { break; }
+            }
+            if name.is_empty() { Err("ParseError: expected an element name".to_string()) } else { Ok(name) }
+        }
+        fn skip_misc(&mut self) -> Result<(), String> {
+            loop {
+                self.skip_ws();
+                if self.starts_with("<?") {
+                    while !self.starts_with("?>") && self.peek().is_some() { self.pos += 1; }
+                    self.expect("?>")?;
+                } else if self.starts_with("<!--") {
+                    while !self.starts_with("-->") && self.peek().is_some() { self.pos += 1; }
+                    self.expect("-->")?;
+                } else if self.starts_with("<!") {
+                    while let Some(c) = self.bump() { if c == '>' { break; } }
+                } else {
+                    return Ok(());
+                }
+            }
+        }
+        fn parse_element(&mut self) -> Result<PyVal, String> {
+            self.expect("<")?;
+            let tag = self.read_name()?;
+            let mut attrib: Vec<(String, String)> = Vec::new();
+            let self_closing = loop {
+                self.skip_ws();
+                if self.starts_with("/>") {
+                    self.pos += 2;
+                    break true;
+                }
+                if self.peek() == Some('>') {
+                    self.pos += 1;
+                    break false;
+                }
+                let attr_name = self.read_name()?;
+                self.skip_ws();
+                self.expect("=")?;
+                self.skip_ws();
+                let quote = self.bump().ok_or_else(|| "ParseError: unexpected end of XML".to_string())?;
+                if quote != '"' && quote != '\'' {
+                    return Err("ParseError: expected quoted attribute value".to_string());
+                }
+                let mut value = String::new();
+                loop {
+                    let c = self.bump().ok_or_else(|| "ParseError: unexpected end of XML".to_string())?;
+                    if c == quote { break; }
+                    value.push(c);
+                }
+                attrib.push((attr_name, xml_decode_entities(&value)));
+            };
+            let mut text = String::new();
+            let mut children: Vec<PyVal> = Vec::new();
+            if !self_closing {
+                loop {
+                    if self.peek().is_none() {
+                        return Err(format!("ParseError: unclosed element '{tag}'"));
+                    }
+                    if self.starts_with("</") {
+                        self.pos += 2;
+                        let close = self.read_name()?;
+                        self.skip_ws();
+                        self.expect(">")?;
+                        if close != tag {
+                            return Err(format!("ParseError: mismatched closing tag '{close}' for '{tag}'"));
+                        }
+                        break;
+                    }
+                    if self.starts_with("<!--") {
+                        while !self.starts_with("-->") && self.peek().is_some() { self.pos += 1; }
+                        self.expect("-->")?;
+                        continue;
+                    }
+                    if self.starts_with("<![CDATA[") {
+                        self.pos += 9;
+                        let mut cdata = String::new();
+                        while !self.starts_with("]]>") && self.peek().is_some() {
+                            cdata.push(self.bump().unwrap());
+                        }
+                        self.expect("]]>")?;
+                        if children.is_empty() { text.push_str(&cdata); }
+                        continue;
+                    }
+                    if self.peek() == Some('<') {
+                        children.push(self.parse_element()?);
+                        continue;
+                    }
+                    let mut chunk = String::new();
+                    while let Some(c) = self.peek() {
+                        if c == '<' { break; }
+                        chunk.push(c);
+                        self.pos += 1;
+                    }
+                    if children.is_empty() {
+                        text.push_str(&xml_decode_entities(&chunk));
+                    }
+                }
+            }
+            Ok(PyVal::XmlElement(XmlRef(std::sync::Arc::new(std::sync::Mutex::new(XmlData {
+                tag,
+                attrib,
+                text,
+                children,
+            })))))
+        }
+    }
+    let mut cursor = Cursor { chars: text.chars().collect(), pos: 0 };
+    cursor.skip_misc()?;
+    let root = cursor.parse_element()?;
+    cursor.skip_misc()?;
+    if cursor.peek().is_some() {
+        return Err("ParseError: junk after document element".to_string());
+    }
+    Ok(root)
+}
+
+#[cfg(feature = "ssr")]
+fn parse_ini_config(text: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let mut sections: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    let mut current: Option<usize> = None;
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let name = trimmed[1..trimmed.len() - 1].trim().to_string();
+            sections.push((name, Vec::new()));
+            current = Some(sections.len() - 1);
+            continue;
+        }
+        let Some(section_idx) = current else { continue };
+        let is_continuation = raw_line.starts_with(|c: char| c == ' ' || c == '\t') && !sections[section_idx].1.is_empty();
+        if is_continuation {
+            let last = sections[section_idx].1.last_mut().unwrap();
+            last.1.push('\n');
+            last.1.push_str(trimmed);
+            continue;
+        }
+        let separator = trimmed.find(|c| c == '=' || c == ':');
+        if let Some(sep) = separator {
+            let key = trimmed[..sep].trim().to_ascii_lowercase();
+            let value = trimmed[sep + 1..].trim().to_string();
+            sections[section_idx].1.push((key, value));
+        }
+    }
+    sections
+}
+
+#[cfg(feature = "ssr")]
+fn xml_find_child(data: &XmlData, tag: &str, recursive: bool) -> Option<PyVal> {
+    for child in &data.children {
+        if let PyVal::XmlElement(child_ref) = child {
+            let child_tag = child_ref.0.lock().map(|d| d.tag.clone()).unwrap_or_default();
+            if child_tag == tag {
+                return Some(child.clone());
+            }
+            if recursive {
+                if let Ok(child_data) = child_ref.0.lock() {
+                    if let Some(hit) = xml_find_child(&child_data, tag, recursive) {
+                        return Some(hit);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 #[cfg(feature = "ssr")]
@@ -5414,6 +7271,17 @@ impl Interp {
             call_depth: 0,
             oop_depth: 0,
             method_context: Vec::new(),
+            active_cells: Vec::new(),
+            active_globals: Vec::new(),
+            thread_snapshot: None,
+            yield_sink: None,
+            files: std::collections::HashMap::new(),
+            exception_classes: std::collections::HashMap::new(),
+            closure_cache: std::collections::HashMap::new(),
+            loggers: std::collections::HashMap::new(),
+            dynamic_modules: std::collections::HashMap::new(),
+            next_closure_id: 1,
+            current_exception: None,
         }
     }
 
@@ -5516,10 +7384,34 @@ impl Interp {
     }
 
     fn get_var(&self, name: &str) -> Option<PyVal> {
+        for cells in self.active_cells.iter().rev() {
+            if let Some(cell) = cells.get(name) {
+                if let Ok(value) = cell.lock() {
+                    return Some(value.clone());
+                }
+            }
+        }
         self.scopes.iter().rev().find_map(|scope| scope.get(name).cloned())
     }
 
     fn set_var(&mut self, name: &str, value: PyVal) {
+        for cells in self.active_cells.iter().rev() {
+            if let Some(cell) = cells.get(name) {
+                if let Ok(mut slot) = cell.lock() {
+                    *slot = value;
+                    return;
+                }
+            }
+        }
+        if self.active_globals.last().map(|names| names.iter().any(|n| n == name)).unwrap_or(false) {
+            if self.scopes.is_empty() {
+                self.scopes.push(std::collections::HashMap::new());
+            }
+            if let Some(first) = self.scopes.first_mut() {
+                first.insert(name.to_string(), value);
+            }
+            return;
+        }
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), value);
         }
@@ -5656,13 +7548,45 @@ impl Interp {
                     self.exec_suite(&w.orelse)
                 }
             }
-            ast::Stmt::FunctionDef(fd) => {
-                if !fd.decorator_list.is_empty() {
+            ast::Stmt::AsyncFunctionDef(fd) => {
+                let fname = fd.name.to_string();
+                if fname.starts_with("__") {
                     return Err(
-                        "PermissionError: Decorators are not supported in this workspace yet."
+                        "PermissionError: Names beginning with double underscores are reserved in this workspace."
                             .to_string(),
                     );
                 }
+                let (params, kwonly, vararg, kwarg) = self.build_param_sets(&fd.args)?;
+                let mut global_names = Vec::new();
+                collect_global_names(&fd.body, &mut global_names);
+                let function = UserFunction {
+                    id: self.next_definition_id(),
+                    name: fname.clone(),
+                    params,
+                    vararg,
+                    kwonly,
+                    kwarg,
+                    body: fd.body.clone(),
+                    is_generator: false,
+                    nonlocal_cells: self.collect_nonlocal_cells(&fd.body)?,
+                    lambda_body: None,
+                    is_async: true,
+                    global_names,
+                };
+                if let Some(frame) = self.funcs.last_mut() {
+                    frame.insert(fname.clone(), function.clone());
+                }
+                if !fd.decorator_list.is_empty() {
+                    let mut current = self.closure_value(function);
+                    for decorator in fd.decorator_list.iter().rev() {
+                        let decorator_value = self.eval(decorator)?;
+                        current = self.call_callable(decorator_value, vec![current], Vec::new())?;
+                    }
+                    self.set_var(&fname, current);
+                }
+                Ok(Flow::Normal)
+            }
+            ast::Stmt::FunctionDef(fd) => {
                 let fname = fd.name.to_string();
                 if fname.starts_with("__") {
                     return Err(
@@ -5672,7 +7596,158 @@ impl Interp {
                 }
                 let function = self.build_user_function(fd)?;
                 if let Some(frame) = self.funcs.last_mut() {
-                    frame.insert(fname, function);
+                    frame.insert(fname.clone(), function.clone());
+                }
+                if !fd.decorator_list.is_empty() {
+                    let mut current = self.closure_value(function);
+                    for decorator in fd.decorator_list.iter().rev() {
+                        let decorator_value = self.eval(decorator)?;
+                        current = self.call_callable(decorator_value, vec![current], Vec::new())?;
+                    }
+                    self.set_var(&fname, current);
+                }
+                Ok(Flow::Normal)
+            }
+            ast::Stmt::Try(t) => {
+                let mut result: Result<Flow, String> = match self.exec_suite(&t.body) {
+                    Ok(Flow::Normal) => self.exec_suite(&t.orelse),
+                    Ok(flow) => Ok(flow),
+                    Err(error) => self.exec_except_handlers(&t.handlers, &error),
+                };
+                if !t.finalbody.is_empty() {
+                    match self.exec_suite(&t.finalbody) {
+                        Ok(Flow::Normal) => {}
+                        Ok(flow) => result = Ok(flow),
+                        Err(finally_error) => result = Err(finally_error),
+                    }
+                }
+                result
+            }
+            ast::Stmt::Raise(r) => {
+                let raised = match &r.exc {
+                    Some(expr) => Some(self.eval(expr)?),
+                    None => None,
+                };
+                match raised {
+                    None => match &self.current_exception {
+                        Some(error) => Err(error.clone()),
+                        None => Err("RuntimeError: No active exception to reraise".to_string()),
+                    },
+                    Some(PyVal::Instance(instance)) => {
+                        let class = instance.class()?;
+                        if !is_exception_lineage(&class) {
+                            return Err(
+                                "TypeError: exceptions must derive from BaseException".to_string(),
+                            );
+                        }
+                        let message = exception_message_of(&instance).unwrap_or_default();
+                        Err(format!("{}: {}", class.0.name, message))
+                    }
+                    Some(PyVal::Class(class)) => {
+                        if !is_exception_lineage(&class) {
+                            return Err(
+                                "TypeError: exceptions must derive from BaseException".to_string(),
+                            );
+                        }
+                        Err(format!("{}: ", class.0.name))
+                    }
+                    Some(_) => Err(
+                        "TypeError: exceptions must derive from BaseException".to_string(),
+                    ),
+                }
+            }
+            ast::Stmt::With(w) => self.exec_with_items(&w.items, 0, &w.body),
+            ast::Stmt::Import(s) => {
+                for alias in &s.names {
+                    let module = alias.name.to_string();
+                    let root = module.split('.').next().unwrap_or_default().to_string();
+                    let bound_name = alias
+                        .asname
+                        .clone()
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| root.clone());
+                    if matches!(root.as_str(), "json" | "functools" | "dataclasses" | "itertools" | "time" | "math" | "abc" | "typing" | "io" | "logging" | "re" | "csv" | "asyncio" | "threading" | "sys" | "types" | "datetime" | "struct" | "xml" | "configparser" | "pickle" | "concurrent") {
+                        let value = PyVal::Module(module.clone());
+                        self.dynamic_modules.insert(module.clone(), value.clone());
+                        self.set_var(&bound_name, value);
+                    } else if let Some(value) = self.dynamic_modules.get(&module).cloned() {
+                        self.set_var(&bound_name, value);
+                    } else if let Some(value) = self.dynamic_modules.get(&root).cloned() {
+                        self.set_var(&bound_name, value);
+                    } else {
+                        return Err(format!("ModuleNotFoundError: No module named '{module}'"));
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            ast::Stmt::ImportFrom(s) => {
+                let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
+                let root_module = module.split('.').next().unwrap_or_default().to_string();
+                if !matches!(root_module.as_str(), "json" | "functools" | "dataclasses" | "itertools" | "time" | "math" | "abc" | "typing" | "io" | "logging" | "re" | "csv" | "asyncio" | "threading" | "sys" | "types" | "datetime" | "struct" | "xml" | "configparser" | "pickle" | "concurrent") {
+                    match self.dynamic_modules.get(&module).cloned() {
+                        Some(PyVal::ModuleObject(module_ref)) => {
+                            for alias in &s.names {
+                                let imported = alias.name.to_string();
+                                let bound_name = alias.asname.clone().map(|name| name.to_string()).unwrap_or_else(|| imported.clone());
+                                let data = module_ref.0.lock().map_err(|_| "RuntimeError: module state is unavailable".to_string())?;
+                                match data.attrs.get(&imported) {
+                                    Some(value) => {
+                                        let value = value.clone();
+                                        drop(data);
+                                        self.set_var(&bound_name, value);
+                                    }
+                                    None => {
+                                        return Err(format!(
+                                            "ImportError: cannot import name '{imported}' from '{module}'"
+                                        ))
+                                    }
+                                }
+                            }
+                            return Ok(Flow::Normal);
+                        }
+                        _ => {
+                            return Err(format!("ModuleNotFoundError: No module named '{module}'"));
+                        }
+                    }
+                }
+                self.dynamic_modules.entry(module.clone()).or_insert_with(|| PyVal::Module(module.clone()));
+                for alias in &s.names {
+                    let imported = alias.name.to_string();
+                    let allowed = match module.as_str() {
+                        "json" => imported == "dumps" || imported == "loads",
+                        "functools" => imported == "wraps" || imported == "partial" || imported == "lru_cache" || imported == "reduce" || imported == "total_ordering",
+                    "itertools" => matches!(imported.as_str(), "count" | "islice" | "chain" | "cycle" | "repeat"),
+                    "time" => matches!(imported.as_str(), "perf_counter" | "time" | "monotonic" | "sleep"),
+                    "math" => matches!(imported.as_str(), "factorial" | "sqrt" | "isqrt" | "gcd"),
+                    "sys" => imported == "modules",
+                    "types" => imported == "ModuleType",
+                    "datetime" => matches!(imported.as_str(), "datetime" | "timezone" | "date" | "timedelta" | "time"),
+                    "struct" => matches!(imported.as_str(), "pack" | "unpack" | "calcsize"),
+                    "asyncio" => matches!(imported.as_str(), "run" | "gather" | "sleep" | "Queue"),
+                    "threading" => matches!(imported.as_str(), "Thread" | "Lock"),
+                    "pickle" => matches!(imported.as_str(), "dumps" | "loads"),
+                    "concurrent.futures" => imported == "ThreadPoolExecutor",
+                    "xml.etree.ElementTree" => imported == "fromstring",
+                    "configparser" => imported == "ConfigParser",
+                    "abc" => matches!(imported.as_str(), "ABC" | "abstractmethod"),
+                    "typing" => matches!(imported.as_str(), "Protocol" | "runtime_checkable" | "Any" | "Optional" | "List" | "Dict" | "Set" | "Tuple"),
+                    "io" => imported == "StringIO",
+                    "logging" => matches!(imported.as_str(), "getLogger" | "StreamHandler" | "Formatter" | "INFO" | "WARNING" | "DEBUG" | "ERROR" | "CRITICAL"),
+                    "re" => matches!(imported.as_str(), "compile" | "search" | "match" | "fullmatch" | "findall" | "finditer" | "sub" | "split"),
+                    "csv" => matches!(imported.as_str(), "reader" | "DictReader" | "writer" | "DictWriter"),
+                        _ => imported == "dataclass" || imported == "field",
+                    };
+                    if !allowed {
+                        return Err(format!(
+                            "ImportError: cannot import name '{imported}' from '{module}'"
+                        ));
+                    }
+                    let bound_name = alias
+                        .asname
+                        .clone()
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| imported.clone());
+                    self.set_var(&bound_name, PyVal::Builtin(format!("{module}.{imported}")));
                 }
                 Ok(Flow::Normal)
             }
@@ -5686,6 +7761,8 @@ impl Interp {
             }
             ast::Stmt::Break(_) => Ok(Flow::Break),
             ast::Stmt::Continue(_) => Ok(Flow::Continue),
+            ast::Stmt::Nonlocal(_) => Ok(Flow::Normal),
+            ast::Stmt::Global(_) => Ok(Flow::Normal),
             ast::Stmt::Pass(_) => Ok(Flow::Normal),
             ast::Stmt::Delete(d) => {
                 for target in &d.targets {
@@ -5697,11 +7774,39 @@ impl Interp {
         }
     }
 
-    /// Builds a callable from a function definition. Shared by plain functions
-    /// and by class methods so both get identical argument handling.
-    fn build_user_function(&mut self, fd: &ast::StmtFunctionDef) -> Result<UserFunction, String> {
+    /// Creates shared cells for every nonlocal name declared in a function
+    /// body, seeded from the enclosing scopes visible at definition time.
+    fn collect_nonlocal_cells(
+        &mut self,
+        body: &[ast::Stmt],
+    ) -> Result<Vec<(String, std::sync::Arc<std::sync::Mutex<PyVal>>)>, String> {
+        let mut names: Vec<String> = Vec::new();
+        collect_nonlocal_names(body, &mut names);
+        let mut cells = Vec::new();
+        for name in names {
+            if self.scopes.len() < 2 {
+                return Err(format!(
+                    "SyntaxError: no binding for nonlocal '{name}' found"
+                ));
+            }
+            let value = self.scopes[1..]
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(&name).cloned())
+                .ok_or_else(|| format!("SyntaxError: no binding for nonlocal '{name}' found"))?;
+            if !cells.iter().any(|(existing, _)| existing == &name) {
+                cells.push((name, std::sync::Arc::new(std::sync::Mutex::new(value))));
+            }
+        }
+        Ok(cells)
+    }
+
+    fn build_param_sets(
+        &mut self,
+        args: &ast::Arguments,
+    ) -> Result<(Vec<Param>, Vec<Param>, Option<String>, Option<String>), String> {
         let mut params: Vec<Param> = Vec::new();
-        for argw in fd.args.posonlyargs.iter().chain(fd.args.args.iter()) {
+        for argw in args.posonlyargs.iter().chain(args.args.iter()) {
             let has_default = argw.default.is_some();
             let default_value = match &argw.default {
                 Some(expr) => self.eval(expr)?,
@@ -5714,7 +7819,7 @@ impl Interp {
             });
         }
         let mut kwonly: Vec<Param> = Vec::new();
-        for argw in &fd.args.kwonlyargs {
+        for argw in &args.kwonlyargs {
             let has_default = argw.default.is_some();
             let default_value = match &argw.default {
                 Some(expr) => self.eval(expr)?,
@@ -5726,22 +7831,95 @@ impl Interp {
                 default_value,
             });
         }
+        Ok((
+            params,
+            kwonly,
+            args.vararg.as_ref().map(|a| a.arg.to_string()),
+            args.kwarg.as_ref().map(|a| a.arg.to_string()),
+        ))
+    }
+
+    /// Builds a callable from a function definition. Shared by plain functions
+    /// and by class methods so both get identical argument handling.
+    fn build_user_function(&mut self, fd: &ast::StmtFunctionDef) -> Result<UserFunction, String> {
+        let (params, kwonly, vararg, kwarg) = self.build_param_sets(&fd.args)?;
+        let is_generator = suite_contains_yield(&fd.body);
+        let nonlocal_cells = self.collect_nonlocal_cells(&fd.body)?;
         Ok(UserFunction {
+            id: self.next_definition_id(),
             name: fd.name.to_string(),
             params,
-            vararg: fd.args.vararg.as_ref().map(|a| a.arg.to_string()),
+            vararg,
             kwonly,
-            kwarg: fd.args.kwarg.as_ref().map(|a| a.arg.to_string()),
+            kwarg,
             body: fd.body.clone(),
+            is_generator,
+            nonlocal_cells,
+            lambda_body: None,
+            is_async: false,
+            global_names: {
+                let mut names = Vec::new();
+                collect_global_names(&fd.body, &mut names);
+                names
+            },
         })
     }
 
     /// Executes a class statement. Phase 1 supports a plain class with method
     /// definitions only: no bases, no decorators, no class-level data.
     fn exec_class_def(&mut self, cd: &ast::StmtClassDef) -> Result<Flow, String> {
-        if !cd.decorator_list.is_empty() {
+        let mut dataclass_options: Option<DataclassOptions> = None;
+        let mut runtime_checkable_declared = false;
+        let mut total_ordering_declared = false;
+        for decorator in &cd.decorator_list {
+            if let Some(options) = parse_dataclass_decorator(decorator) {
+                if dataclass_options.is_some() {
+                    return Err(
+                        "PermissionError: Decorators are not supported in this workspace yet."
+                            .to_string(),
+                    );
+                }
+                let func_expr = match decorator {
+                    ast::Expr::Call(call) => &*call.func,
+                    other => other,
+                };
+                let resolved = self.eval(func_expr)?;
+                if !matches!(&resolved, PyVal::Builtin(name) if name == "dataclasses.dataclass") {
+                    return Err(
+                        "PermissionError: Only the imported dataclasses.dataclass decorator is supported in this workspace yet."
+                            .to_string(),
+                    );
+                }
+                dataclass_options = Some(options);
+            } else if let Some(kind) = is_runtime_or_total_ordering_decorator(decorator) {
+                let resolved = self.eval(decorator)?;
+                let expected = if kind == "runtime_checkable" {
+                    "typing.runtime_checkable"
+                } else {
+                    "functools.total_ordering"
+                };
+                if !matches!(&resolved, PyVal::Builtin(name) if name == expected) {
+                    return Err(
+                        "PermissionError: Only the imported runtime_checkable/total_ordering decorators are supported in this workspace yet."
+                            .to_string(),
+                    );
+                }
+                if kind == "runtime_checkable" {
+                    runtime_checkable_declared = true;
+                } else {
+                    total_ordering_declared = true;
+                }
+            } else {
+                return Err(
+                    "PermissionError: Decorators are not supported in this workspace yet."
+                        .to_string(),
+                );
+            }
+        }
+        if dataclass_options.is_some() && !cd.bases.is_empty() {
             return Err(
-                "PermissionError: Decorators are not supported in this workspace yet.".to_string(),
+                "PermissionError: dataclass inheritance is not supported in this workspace yet."
+                    .to_string(),
             );
         }
         if cd.bases.len() > 1 {
@@ -5756,9 +7934,18 @@ impl Interp {
                     .to_string(),
             );
         }
+        let mut abc_base_declared = false;
+        let mut protocol_base_declared = false;
         let base = match cd.bases.first() {
             Some(base_expr) => {
                 let base = self.eval(base_expr)?;
+                if matches!(&base, PyVal::Builtin(name) if name == "abc.ABC") {
+                    abc_base_declared = true;
+                    None
+                } else if matches!(&base, PyVal::Builtin(name) if name == "typing.Protocol") {
+                    protocol_base_declared = true;
+                    None
+                } else {
                 let PyVal::Class(base_class) = base else {
                     return Err(format!(
                         "TypeError: base class must be a class defined in this workspace, not '{}'",
@@ -5772,6 +7959,7 @@ impl Interp {
                     );
                 }
                 Some(base_class)
+                }
             }
             None => None,
         };
@@ -5786,6 +7974,8 @@ impl Interp {
             std::collections::HashMap::new();
         let mut attributes: std::collections::HashMap<String, PyVal> =
             std::collections::HashMap::new();
+        let mut dataclass_fields: Vec<DataclassFieldSpec> = Vec::new();
+        let mut declared_slots: Option<Vec<String>> = None;
         for stmt in &cd.body {
             match stmt {
                 ast::Stmt::FunctionDef(fd) => {
@@ -5801,6 +7991,9 @@ impl Interp {
                     let mut store_method = true;
                     for decorator in &fd.decorator_list {
                         match decorator {
+                            ast::Expr::Name(n) if n.id.as_str() == "abstractmethod" => {
+                                access = MethodAccess::Abstract;
+                            }
                             ast::Expr::Name(n) if n.id.as_str() == "property" => {
                                 access = MethodAccess::Property { setter: None };
                             }
@@ -5845,6 +8038,52 @@ impl Interp {
                         methods.insert(fname, MethodEntry { function, access });
                     }
                 }
+                ast::Stmt::AnnAssign(a) => {
+                    if dataclass_options.is_none() {
+                        return Err(
+                            "PermissionError: Class bodies support only method definitions and simple name assignments in this workspace."
+                                .to_string(),
+                        );
+                    }
+                    let ast::Expr::Name(target) = &*a.target else {
+                        return Err(
+                            "PermissionError: Class bodies support only simple name assignments in this workspace."
+                                .to_string(),
+                        );
+                    };
+                    let field_name = target.id.to_string();
+                    if field_name.starts_with("__") {
+                        return Err(
+                            "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                                .to_string(),
+                        );
+                    }
+                    if dataclass_fields.len() >= MAX_COLLECTION_ITEMS {
+                        return Err(
+                            "OverflowError: dataclass has too many fields for this workspace"
+                                .to_string(),
+                        );
+                    }
+                    let (default, factory) = match &a.value {
+                        None => (None, None),
+                        Some(expr) => {
+                            let value = self.eval(expr)?;
+                            match value {
+                                PyVal::DataclassField { default, factory } => {
+                                    (default.map(|boxed| *boxed), factory.map(|boxed| *boxed))
+                                }
+                                PyVal::List(_) | PyVal::Dict(_) | PyVal::Set(_) => {
+                                    return Err(
+                                        "ValueError: mutable default is not allowed in a dataclass: use field(default_factory=...)"
+                                            .to_string(),
+                                    )
+                                }
+                                other => (Some(other), None),
+                            }
+                        }
+                    };
+                    dataclass_fields.push(DataclassFieldSpec { name: field_name, default, factory });
+                }
                 ast::Stmt::Assign(a) => {
                     if a.targets.len() != 1 {
                         return Err(
@@ -5858,6 +8097,20 @@ impl Interp {
                                 .to_string(),
                         );
                     };
+                    if target.id.as_str() == "__slots__" {
+                        let value = self.eval(&a.value)?;
+                        let items = iterable_to_vec(&value)?;
+                        let mut slot_names: Vec<String> = Vec::new();
+                        for item in &items {
+                            match item {
+                                PyVal::Str(s) => slot_names.push(s.clone()),
+                                other => return Err(format!("TypeError: __slots__ must contain strings, not '{}'", py_type_name(other))),
+                            }
+                        }
+                        attributes.insert("__slots__".to_string(), PyVal::Tuple(slot_names.iter().map(|s| PyVal::Str(s.clone())).collect()));
+                        declared_slots = Some(slot_names);
+                        continue;
+                    }
                     if target.id.as_str().starts_with("__") {
                         return Err(
                             "PermissionError: Names beginning with double underscores are reserved in this workspace."
@@ -5891,13 +8144,125 @@ impl Interp {
                 }
             }
         }
+        let dataclass_spec = match dataclass_options {
+            Some(options) => {
+                if methods.contains_key("__init__") {
+                    return Err(
+                        "PermissionError: a dataclass with generated __init__ must not define __init__ in this workspace."
+                            .to_string(),
+                    );
+                }
+                let mut seen_default = false;
+                let mut seen_names: Vec<String> = Vec::new();
+                for field in &dataclass_fields {
+                    if seen_names.contains(&field.name) {
+                        return Err(format!(
+                            "TypeError: duplicate dataclass field '{}'",
+                            field.name
+                        ));
+                    }
+                    seen_names.push(field.name.clone());
+                    let has_default = field.default.is_some() || field.factory.is_some();
+                    if has_default {
+                        seen_default = true;
+                    } else if seen_default {
+                        return Err(format!(
+                            "TypeError: non-default argument '{}' follows default argument",
+                            field.name
+                        ));
+                    }
+                }
+                Some(DataclassSpec {
+                    fields: dataclass_fields,
+                    frozen: options.frozen,
+                    eq: options.eq,
+                    repr: options.repr,
+                    slots: options.slots,
+                })
+            }
+            None => None,
+        };
+        if total_ordering_declared
+            && !(methods.contains_key("__eq__")
+                && ["__lt__", "__le__", "__gt__", "__ge__"].iter().any(|m| methods.contains_key(*m)))
+        {
+            return Err(
+                "TypeError: Total ordering requires __eq__ and one of <, <=, >, or >="
+                    .to_string(),
+            );
+        }
+        let inherited_abc = base.as_ref().map(|b| b.0.is_abc).unwrap_or(false);
+        let dataclass_slots = dataclass_spec.as_ref().filter(|spec| spec.slots).map(|spec| spec.fields.iter().map(|f| f.name.clone()).collect::<Vec<String>>());
+        let declared_slots = declared_slots.or(dataclass_slots);
         let class = ClassRef(std::sync::Arc::new(ClassData {
             name: class_name.clone(),
             methods,
             attributes: std::sync::Mutex::new(attributes),
             base,
+            dataclass: dataclass_spec,
+            is_protocol: protocol_base_declared,
+            runtime_checkable: runtime_checkable_declared,
+            is_abc: abc_base_declared || inherited_abc,
+            total_ordering: total_ordering_declared,
+            slots: declared_slots,
         }));
-        self.set_var(&class_name, PyVal::Class(class));
+        self.set_var(&class_name, PyVal::Class(class.clone()));
+        // __set_name__ hooks for descriptor class attributes.
+        {
+            let attr_pairs: Vec<(String, PyVal)> = class
+                .0
+                .attributes
+                .lock()
+                .map(|attrs| attrs.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
+            for (attr_name, descriptor_value) in &attr_pairs {
+                if let PyVal::Instance(descriptor_instance) = descriptor_value {
+                    let descriptor_class = descriptor_instance.class()?;
+                    if let Some((owner, entry)) = find_method(&descriptor_class, "__set_name__") {
+                        if matches!(entry.access, MethodAccess::Plain) {
+                            self.call_method_entry(
+                                owner,
+                                descriptor_instance.clone(),
+                                entry.function,
+                                vec![
+                                    PyVal::Instance(descriptor_instance.clone()),
+                                    PyVal::Class(class.clone()),
+                                    PyVal::Str(attr_name.clone()),
+                                ],
+                                Vec::new(),
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+        // __init_subclass__ hooks from each ancestor, nearest first.
+        {
+            let mut hook_owners: Vec<(ClassRef, UserFunction)> = Vec::new();
+            let mut current = class.0.base.clone();
+            let mut depth = 0usize;
+            while let Some(klass) = current {
+                if depth > MAX_INHERITANCE_DEPTH { break; }
+                if let Some(entry) = klass.0.methods.get("__init_subclass__") {
+                    if matches!(entry.access, MethodAccess::Plain) {
+                        hook_owners.push((klass.clone(), entry.function.clone()));
+                    }
+                }
+                current = klass.0.base.clone();
+                depth += 1;
+            }
+            for (owner, function) in hook_owners {
+                let dummy = InstanceRef(std::sync::Arc::new(std::sync::Mutex::new(InstanceData {
+                    class: class.clone(),
+                    attributes: std::collections::HashMap::new(),
+                })));
+                self.method_context.push((owner, dummy));
+                let hook_result =
+                    self.call_user_function_inner(function, vec![PyVal::Class(class.clone())], Vec::new());
+                self.method_context.pop();
+                hook_result?;
+            }
+        }
         Ok(Flow::Normal)
     }
 
@@ -5947,6 +8312,33 @@ impl Interp {
         }
     }
 
+    fn try_sync_instance_dict(&mut self, expr: &ast::Expr, name: &str, value: &PyVal) -> Result<Option<()>, String> {
+        if name != "__dict__" {
+            return Ok(None);
+        }
+        let base = self.eval(expr)?;
+        let PyVal::Instance(instance) = &base else {
+            return Ok(None);
+        };
+        let PyVal::Dict(pairs) = value else {
+            return Err("TypeError: '__dict__' must be set to a dict".to_string());
+        };
+        let class = instance.class()?;
+        let existing = instance.lock()?.attributes.clone();
+        let mut new_attrs: std::collections::HashMap<String, PyVal> = std::collections::HashMap::new();
+        for (key, item_value) in pairs {
+            let PyVal::Str(key_name) = key else {
+                return Err("TypeError: __dict__ keys must be strings".to_string());
+            };
+            if !existing.contains_key(key_name) && !instance_slot_allows(&class, key_name) {
+                return Err(format!("AttributeError: '{}' object has no attribute '{key_name}'", class.0.name));
+            }
+            new_attrs.insert(key_name.clone(), item_value.clone());
+        }
+        instance.lock()?.attributes = new_attrs;
+        Ok(Some(()))
+    }
+
     fn assign_target(&mut self, target: &ast::Expr, value: PyVal) -> Result<(), String> {
         match target {
             ast::Expr::Name(n) => {
@@ -5971,6 +8363,13 @@ impl Interp {
                 match self.eval(&a.value)? {
                     PyVal::Instance(instance) => {
                         let class = instance.class()?;
+                        if let Some(spec) = &class.0.dataclass {
+                            if spec.frozen {
+                                return Err(format!(
+                                    "FrozenInstanceError: cannot assign to field '{name}'"
+                                ));
+                            }
+                        }
                         if let Some((owner, entry)) = find_method(&class, &name) {
                             if let MethodAccess::Property { setter } = &entry.access {
                                 let Some(setter) = setter.clone() else {
@@ -5989,6 +8388,30 @@ impl Interp {
                                 return Ok(());
                             }
                         }
+                        // Data descriptors handle the write themselves.
+                        if let Some(descriptor_value) = find_class_attribute(&class, &name) {
+                            if let PyVal::Instance(descriptor_instance) = &descriptor_value {
+                                let descriptor_class = descriptor_instance.class()?;
+                                if let Some((set_owner, set_entry)) = find_method(&descriptor_class, "__set__") {
+                                    if matches!(set_entry.access, MethodAccess::Plain) {
+                                        self.call_method_entry(
+                                            set_owner,
+                                            descriptor_instance.clone(),
+                                            set_entry.function,
+                                            vec![PyVal::Instance(descriptor_instance.clone()), PyVal::Instance(instance.clone()), value.clone()],
+                                            Vec::new(),
+                                        )?;
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                        }
+                        {
+                            let exists = instance.lock().map(|data| data.attributes.contains_key(&name)).unwrap_or(false);
+                            if !exists && !instance_slot_allows(&class, &name) {
+                                return Err(format!("AttributeError: '{}' object has no attribute '{name}'", class.0.name));
+                            }
+                        }
                         let mut data = instance.lock()?;
                         if !data.attributes.contains_key(&name)
                             && data.attributes.len() >= MAX_COLLECTION_ITEMS
@@ -6000,6 +8423,27 @@ impl Interp {
                         }
                         data.attributes.insert(name, value);
                         Ok(())
+                    }
+                    PyVal::Closure(closure) => {
+                        let mut attrs = closure.0.attributes.lock().map_err(|_| {
+                            "PermissionError: function attributes are unavailable".to_string()
+                        })?;
+                        if !attrs.contains_key(&name) && attrs.len() >= MAX_COLLECTION_ITEMS {
+                            return Err(
+                                "OverflowError: function has too many attributes for this workspace"
+                                    .to_string(),
+                            );
+                        }
+                        attrs.insert(name, value);
+                        Ok(())
+                    }
+                    PyVal::ModuleObject(module_ref) => {
+                        let mut data = module_ref.0.lock().map_err(|_| "RuntimeError: module state is unavailable".to_string())?;
+                        data.attrs.insert(name, value);
+                        Ok(())
+                    }
+                    PyVal::Module(module) if module == "sys" && name == "modules" => {
+                        self.sync_sys_modules(&value)
                     }
                     other => Err(format!(
                         "PermissionError: Attribute assignment is only supported on objects created from classes in this workspace, not '{}'.",
@@ -6081,6 +8525,11 @@ impl Interp {
             }
             ast::Expr::Attribute(a) => {
                 let name = a.attr.to_string();
+                if name == "__dict__" {
+                    if let Some(()) = self.try_sync_instance_dict(&a.value, &name, &new_value)? {
+                        return Ok(());
+                    }
+                }
                 if name.starts_with("__") {
                     return Err(
                         "PermissionError: Access to double-underscore attributes is reserved in this workspace."
@@ -6089,6 +8538,16 @@ impl Interp {
                 }
                 match self.eval(&a.value)? {
                     PyVal::Instance(instance) => {
+                        {
+                            let class = instance.class()?;
+                            if let Some(spec) = &class.0.dataclass {
+                                if spec.frozen {
+                                    return Err(format!(
+                                        "FrozenInstanceError: cannot assign to field '{name}'"
+                                    ));
+                                }
+                            }
+                        }
                         let mut data = instance.lock()?;
                         if data.attributes.contains_key(&name) {
                             data.attributes.insert(name, new_value);
@@ -6110,7 +8569,41 @@ impl Interp {
                                 .insert(name, new_value);
                             return Ok(());
                         }
+                        {
+                            let slot_class = instance.class()?;
+                            let exists = instance.lock().map(|data| data.attributes.contains_key(&name)).unwrap_or(false);
+                            if !exists && !instance_slot_allows(&slot_class, &name) {
+                                return Err(format!("AttributeError: '{}' object has no attribute '{name}'", slot_class.0.name));
+                            }
+                        }
                         instance.lock()?.attributes.insert(name, new_value);
+                        Ok(())
+                    }
+                    PyVal::Closure(closure) => {
+                        let mut attrs = closure.0.attributes.lock().map_err(|_| {
+                            "PermissionError: function attributes are unavailable".to_string()
+                        })?;
+                        if !attrs.contains_key(&name) && attrs.len() >= MAX_COLLECTION_ITEMS {
+                            return Err(
+                                "OverflowError: function has too many attributes for this workspace"
+                                    .to_string(),
+                            );
+                        }
+                        attrs.insert(name, new_value);
+                        Ok(())
+                    }
+                    PyVal::ModuleObject(module_ref) => {
+                        let mut data = module_ref.0.lock().map_err(|_| "RuntimeError: module state is unavailable".to_string())?;
+                        data.attrs.insert(name, new_value);
+                        Ok(())
+                    }
+                    PyVal::Module(module) if module == "sys" && name == "modules" => {
+                        self.sync_sys_modules(&new_value)
+                    }
+                    PyVal::Class(class) => {
+                        let owner = find_class_attribute_owner(&class, &name).unwrap_or_else(|| class.clone());
+                        let mut attrs = owner.0.attributes.lock().map_err(|_| "RuntimeError: class state is unavailable".to_string())?;
+                        attrs.insert(name, new_value);
                         Ok(())
                     }
                     other => Err(format!(
@@ -6128,11 +8621,18 @@ impl Interp {
             ast::Expr::Constant(c) => self.eval_constant(&c.value),
             ast::Expr::Name(n) => {
                 let id = n.id.to_string();
+                if id == "__name__" {
+                    return Ok(PyVal::Str("__main__".to_string()));
+                }
                 if let Some(v) = self.get_var(&id) {
                     return Ok(v);
                 }
-                if self.lookup_function(&id).is_some() {
-                    return Ok(PyVal::Func(id));
+                if let Some(function) = self.lookup_function(&id) {
+                    return Ok(self.closure_value(function));
+                }
+                if EXCEPTION_NAMES.contains(&id.as_str()) {
+                    let class = self.exception_class_for(&id);
+                    return Ok(PyVal::Class(class));
                 }
                 if SAFE_BUILTINS.contains(&id.as_str()) {
                     return Ok(PyVal::Builtin(id));
@@ -6192,6 +8692,8 @@ impl Interp {
                             }
                             None => compare_values(op, &left, &right)?,
                         }
+                    } else if let Some(ordered) = self.try_instance_ordering(op, &left, &right)? {
+                        ordered
                     } else {
                         compare_values(op, &left, &right)?
                     };
@@ -6232,7 +8734,7 @@ impl Interp {
                         items.push(v);
                     }
                 }
-                Ok(PyVal::List(items))
+                Ok(PyVal::Set(items))
             }
             ast::Expr::Dict(d) => {
                 let mut pairs: Vec<(PyVal, PyVal)> = Vec::new();
@@ -6302,6 +8804,90 @@ impl Interp {
                 };
                 Ok(PyVal::Str(format_value(&value, &spec, fv.conversion.to_byte())?))
             }
+            ast::Expr::Lambda(l) => {
+                let (params, kwonly, vararg, kwarg) = self.build_param_sets(&l.args)?;
+                let function = UserFunction {
+                    id: self.next_definition_id(),
+                    name: "<lambda>".to_string(),
+                    params,
+                    vararg,
+                    kwonly,
+                    kwarg,
+                    body: Vec::new(),
+                    is_generator: false,
+                    nonlocal_cells: Vec::new(),
+                    lambda_body: Some(l.body.clone()),
+                    is_async: false,
+                    global_names: Vec::new(),
+                };
+                Ok(self.closure_value(function))
+            }
+            ast::Expr::Yield(y) => {
+                let value = match &y.value {
+                    Some(expr) => self.eval(expr)?,
+                    None => PyVal::None,
+                };
+                match &mut self.yield_sink {
+                    Some(sink) => {
+                        sink.push(value);
+                        Ok(PyVal::None)
+                    }
+                    None => Err("SyntaxError: 'yield' outside function".to_string()),
+                }
+            }
+            ast::Expr::YieldFrom(y) => {
+                let items = iterable_to_vec(&self.eval(&y.value)?)?;
+                match &mut self.yield_sink {
+                    Some(sink) => {
+                        sink.extend(items);
+                        Ok(PyVal::None)
+                    }
+                    None => Err("SyntaxError: 'yield' outside function".to_string()),
+                }
+            }
+            ast::Expr::SetComp(c) => {
+                let mut collected = Vec::new();
+                self.eval_comprehension_list(&c.generators, 0, &c.elt, &mut collected)?;
+                let mut unique_items: Vec<PyVal> = Vec::new();
+                for item in collected {
+                    check_hashable(&item)?;
+                    if !unique_items.iter().any(|existing| values_equal(existing, &item)) {
+                        unique_items.push(item);
+                    }
+                }
+                Ok(PyVal::Set(unique_items))
+            }
+            ast::Expr::Await(a) => {
+                let awaited = self.eval(&a.value)?;
+                match &awaited {
+                    PyVal::Coroutine { .. } => self.run_coroutine(&awaited),
+                    other => Err(format!(
+                        "TypeError: object is not awaitable: '{}'",
+                        py_type_name(other)
+                    )),
+                }
+            }
+            ast::Expr::GeneratorExp(c) => {
+                if c.generators.len() == 1 && c.generators[0].ifs.is_empty() && !c.generators[0].is_async {
+                    if let ast::Expr::Name(target) = &c.generators[0].target {
+                        let source = self.eval(&c.generators[0].iter)?;
+                        if let PyVal::Counter { current, step } = &source {
+                            return Ok(PyVal::LazyGen {
+                                counter: current.clone(),
+                                step: *step,
+                                target: target.id.to_string(),
+                                elt: c.elt.clone(),
+                                scopes: self.scopes.clone(),
+                            });
+                        }
+                    }
+                }
+                let mut items = Vec::new();
+                self.eval_comprehension_list(&c.generators, 0, &c.elt, &mut items)?;
+                Ok(PyVal::Generator(GeneratorRef(std::sync::Arc::new(
+                    std::sync::Mutex::new(GeneratorData { items, index: 0 }),
+                ))))
+            }
             ast::Expr::ListComp(c) => {
                 let mut items = Vec::new();
                 self.eval_comprehension_list(&c.generators, 0, &c.elt, &mut items)?;
@@ -6314,6 +8900,36 @@ impl Interp {
             }
             ast::Expr::Attribute(attr) => {
                 let name = attr.attr.to_string();
+                if name == "__name__" {
+                    let base = self.eval(&attr.value)?;
+                    match &base {
+                        PyVal::Closure(closure) => {
+                            return Ok(PyVal::Str(closure.0.function.name.clone()))
+                        }
+                        PyVal::Func(function) => return Ok(PyVal::Str(function.clone())),
+                        PyVal::Builtin(function) => return Ok(PyVal::Str(function.clone())),
+                        PyVal::Class(class) => return Ok(PyVal::Str(class.0.name.clone())),
+                        _ => {}
+                    }
+                }
+                if name == "__dict__" {
+                    let base = self.eval(&attr.value)?;
+                    if let PyVal::Instance(dict_inst) = &base {
+                        let dict_class = dict_inst.class()?;
+                        if instance_has_dict(&dict_class) {
+                            let data = dict_inst.lock()?;
+                            let pairs: Vec<(PyVal, PyVal)> = data.attributes.iter().map(|(k, v)| (PyVal::Str(k.clone()), v.clone())).collect();
+                            return Ok(PyVal::Dict(pairs));
+                        }
+                        return Err(format!("AttributeError: '{}' object has no attribute '__dict__'", dict_class.0.name));
+                    }
+                }
+                if name == "__spec__" {
+                    let base = self.eval(&attr.value)?;
+                    if let PyVal::Module(module_name) = &base {
+                        return Ok(PyVal::ModuleSpec { name: module_name.clone() });
+                    }
+                }
                 if name.starts_with("__") {
                     return Err(
                         "PermissionError: Access to double-underscore attributes is reserved in this workspace."
@@ -6336,11 +8952,45 @@ impl Interp {
                                 );
                             }
                         }
+                        // Data descriptors (__set__ defined) win over instance dict.
+                        if let Some(descriptor_value) = find_class_attribute(&class, &name) {
+                            if let PyVal::Instance(descriptor_instance) = &descriptor_value {
+                                let descriptor_class = descriptor_instance.class()?;
+                                let has_setter = find_method(&descriptor_class, "__set__").map(|(_, e)| matches!(e.access, MethodAccess::Plain)).unwrap_or(false);
+                                if has_setter {
+                                    if let Some((dict_owner, dict_entry)) = find_method(&descriptor_class, "__get__") {
+                                        if matches!(dict_entry.access, MethodAccess::Plain) {
+                                            return self.call_method_entry(
+                                                dict_owner,
+                                                descriptor_instance.clone(),
+                                                dict_entry.function,
+                                                vec![PyVal::Instance(descriptor_instance.clone()), PyVal::Instance(instance.clone()), PyVal::Class(class.clone())],
+                                                Vec::new(),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if let Some(value) = instance.lock()?.attributes.get(&name).cloned() {
                             return Ok(value);
                         }
                         // Instance attributes shadow class attributes.
                         if let Some(value) = find_class_attribute(&class, &name) {
+                            if let PyVal::Instance(descriptor_instance) = &value {
+                                let descriptor_class = descriptor_instance.class()?;
+                                if let Some((dict_owner, dict_entry)) = find_method(&descriptor_class, "__get__") {
+                                    if matches!(dict_entry.access, MethodAccess::Plain) {
+                                        return self.call_method_entry(
+                                            dict_owner,
+                                            descriptor_instance.clone(),
+                                            dict_entry.function,
+                                            vec![PyVal::Instance(descriptor_instance.clone()), PyVal::Instance(instance.clone()), PyVal::Class(class.clone())],
+                                            Vec::new(),
+                                        );
+                                    }
+                                }
+                            }
                             return Ok(value);
                         }
                         if find_method(&class, &name).is_some() {
@@ -6363,6 +9013,134 @@ impl Interp {
                             "AttributeError: type object '{}' has no attribute '{}'",
                             class.0.name, name
                         )),
+                    },
+                    PyVal::Module(module) => {
+                        if module == "sys" && name == "modules" {
+                            let pairs: Vec<(PyVal, PyVal)> = self.dynamic_modules.iter().map(|(k, v)| (PyVal::Str(k.clone()), v.clone())).collect();
+                            return Ok(PyVal::Dict(pairs));
+                        }
+                        if module == "logging" {
+                            let level = match name.as_str() {
+                                "NOTSET" => Some(0),
+                                "DEBUG" => Some(10),
+                                "INFO" => Some(20),
+                                "WARNING" => Some(30),
+                                "ERROR" => Some(40),
+                                "CRITICAL" => Some(50),
+                                _ => None,
+                            };
+                            if let Some(level) = level {
+                                return Ok(PyVal::Int(level));
+                            }
+                        }
+                        if (module == "json" && (name == "dumps" || name == "loads"))
+                            || (module == "functools" && name == "wraps")
+                            || (module == "dataclasses" && (name == "dataclass" || name == "field"))
+                            || (module == "functools" && matches!(name.as_str(), "partial" | "lru_cache" | "reduce" | "total_ordering"))
+                            || (module == "itertools" && matches!(name.as_str(), "count" | "islice" | "chain" | "cycle" | "repeat"))
+                            || (module == "time" && matches!(name.as_str(), "perf_counter" | "time" | "monotonic" | "sleep"))
+                            || (module == "math" && matches!(name.as_str(), "factorial" | "sqrt" | "isqrt" | "gcd"))
+                            || (module == "abc" && matches!(name.as_str(), "ABC" | "abstractmethod"))
+                            || (module == "typing" && matches!(name.as_str(), "Protocol" | "runtime_checkable" | "Any" | "Optional" | "List" | "Dict" | "Set" | "Tuple"))
+                            || (module == "io" && name == "StringIO")
+                            || (module == "logging" && matches!(name.as_str(), "getLogger" | "StreamHandler" | "Formatter" | "INFO" | "WARNING" | "DEBUG" | "ERROR" | "CRITICAL" | "NOTSET"))
+                            || (module == "re" && matches!(name.as_str(), "compile" | "search" | "match" | "fullmatch" | "findall" | "finditer" | "sub" | "split"))
+                            || (module == "csv" && matches!(name.as_str(), "reader" | "DictReader" | "writer" | "DictWriter"))
+                            || (module == "datetime" && matches!(name.as_str(), "datetime" | "timezone" | "date" | "timedelta" | "time"))
+                            || (module == "struct" && matches!(name.as_str(), "pack" | "unpack" | "calcsize"))
+                            || (module == "asyncio" && matches!(name.as_str(), "run" | "gather" | "sleep" | "Queue"))
+                            || (module == "threading" && matches!(name.as_str(), "Thread" | "Lock"))
+                            || (module == "pickle" && matches!(name.as_str(), "dumps" | "loads"))
+                            || (module == "concurrent.futures" && name == "ThreadPoolExecutor")
+                            || (module == "xml.etree.ElementTree" && name == "fromstring")
+                            || (module == "configparser" && name == "ConfigParser")
+                            || (module == "types" && name == "ModuleType")
+                            || (module == "sys" && name == "getsizeof")
+                        {
+                            Ok(PyVal::Builtin(format!("{module}.{name}")))
+                        } else {
+                            Err(format!(
+                                "AttributeError: module '{module}' has no attribute '{name}'"
+                            ))
+                        }
+                    }
+                    PyVal::Closure(closure) => {
+                        match closure.0.attributes.lock() {
+                            Ok(attrs) => match attrs.get(&name).cloned() {
+                                Some(value) => Ok(value),
+                                None => Err(format!(
+                                    "AttributeError: 'function' object has no attribute '{name}'"
+                                )),
+                            },
+                            Err(_) => Err(
+                                "PermissionError: function attributes are unavailable".to_string(),
+                            ),
+                        }
+                    }
+                    PyVal::Builtin(builtin_name) => match (builtin_name.as_str(), name.as_str()) {
+                        ("datetime.timezone", "utc") => Ok(PyVal::Builtin("datetime.timezone.utc".to_string())),
+                        ("datetime.datetime", "strptime") => Ok(PyVal::Builtin("datetime.datetime.strptime".to_string())),
+                        ("datetime.datetime", "now") => Ok(PyVal::Builtin("datetime.datetime.now".to_string())),
+                        ("datetime.datetime", "utcnow") => Ok(PyVal::Builtin("datetime.datetime.utcnow".to_string())),
+                        ("datetime.datetime", "today") => Ok(PyVal::Builtin("datetime.datetime.today".to_string())),
+                        ("datetime.datetime", "fromtimestamp") => Ok(PyVal::Builtin("datetime.datetime.fromtimestamp".to_string())),
+                        _ => Err(format!("AttributeError: 'builtin_function_or_method' object has no attribute '{name}'")),
+                    },
+                    PyVal::DateTime { unix_secs, nanos, aware } => {
+                        let parts = datetime_parts(unix_secs, nanos).unwrap_or((0, 1, 1, 0, 0, 0, 0));
+                        match name.as_str() {
+                            "year" => Ok(PyVal::Int(parts.0)),
+                            "month" => Ok(PyVal::Int(parts.1 as i64)),
+                            "day" => Ok(PyVal::Int(parts.2 as i64)),
+                            "hour" => Ok(PyVal::Int(parts.3 as i64)),
+                            "minute" => Ok(PyVal::Int(parts.4 as i64)),
+                            "second" => Ok(PyVal::Int(parts.5 as i64)),
+                            "microsecond" => Ok(PyVal::Int((parts.6 / 1000) as i64)),
+                            "tzinfo" => Ok(if aware { PyVal::Builtin("datetime.timezone.utc".to_string()) } else { PyVal::None }),
+                            _ => Err(format!("AttributeError: 'datetime.datetime' object has no attribute '{name}'")),
+                        }
+                    }
+                    PyVal::TimeDelta { micros } => match name.as_str() {
+                        "days" => Ok(PyVal::Int(micros.div_euclid(86_400_000_000))),
+                        "seconds" => Ok(PyVal::Int(micros.rem_euclid(86_400_000_000) / 1_000_000)),
+                        "microseconds" => Ok(PyVal::Int(micros.rem_euclid(1_000_000))),
+                        _ => Err(format!("AttributeError: 'datetime.timedelta' object has no attribute '{name}'")),
+                    },
+                    PyVal::XmlElement(elem_ref) => {
+                        let data = elem_ref.0.lock().map_err(|_| "RuntimeError: element state is unavailable".to_string())?;
+                        match name.as_str() {
+                            "tag" => Ok(PyVal::Str(data.tag.clone())),
+                            "text" => Ok(if data.text.is_empty() { PyVal::None } else { PyVal::Str(data.text.clone()) }),
+                            "attrib" => Ok(PyVal::Dict(data.attrib.iter().map(|(k, v)| (PyVal::Str(k.clone()), PyVal::Str(v.clone()))).collect())),
+                            "tail" => Ok(PyVal::None),
+                            _ => Err(format!("AttributeError: 'xml.etree.ElementTree.Element' object has no attribute '{name}'")),
+                        }
+                    }
+                    PyVal::ConfigParser(_) => Err(format!("AttributeError: 'ConfigParser' object has no attribute '{name}'")),
+                    PyVal::ConfigSection { parser, section } => {
+                        let PyVal::ConfigParser(config_ref) = parser.as_ref() else {
+                            return Err("TypeError: invalid config section proxy".to_string());
+                        };
+                        let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                        let lookup = |sec: &str, key: &str, data: &Vec<(String, Vec<(String, String)>)>| -> Option<String> {
+                            data.iter().find(|(n, _)| n == sec).and_then(|(_, opts)| opts.iter().find(|(k, _)| k == key)).map(|(_, v)| v.clone())
+                        };
+                        match lookup(&section, &name.to_ascii_lowercase(), &data).or_else(|| lookup("DEFAULT", &name.to_ascii_lowercase(), &data)) {
+                            Some(value) => Ok(PyVal::Str(value)),
+                            None => Err(format!("AttributeError: 'SectionProxy' object has no attribute '{name}'")),
+                        }
+                    }
+                    PyVal::ModuleObject(module_ref) => {
+                        let data = module_ref.0.lock().map_err(|_| "RuntimeError: module state is unavailable".to_string())?;
+                        match data.attrs.get(&name) {
+                            Some(value) => Ok(value.clone()),
+                            None => Err(format!("AttributeError: module '{}' has no attribute '{name}'", data.name)),
+                        }
+                    }
+                    PyVal::ModuleSpec { name: spec_name } => match name.as_str() {
+                        "name" => Ok(PyVal::Str(spec_name.clone())),
+                        "submodule_search_locations" => Ok(PyVal::List(Vec::new())),
+                        _ => Err(format!("AttributeError: 'ModuleSpec' object has no attribute '{name}'")),
                     },
                     other => Err(format!(
                         "PermissionError: Attribute access is only supported for beginner-safe methods such as list.append(), dict.get() and string.upper(), and for attributes of objects created from classes in this workspace, not '{}'.",
@@ -6543,6 +9321,37 @@ impl Interp {
                 check_hashable(&index)?;
                 dict_get(&pairs, &index).ok_or_else(|| format!("KeyError: {}", py_repr(&index)))
             }
+            PyVal::XmlElement(elem_ref) => {
+                let index_int = match &index { PyVal::Int(n) => *n, _ => return Err("TypeError: element indices must be integers".to_string()) };
+                let data = elem_ref.0.lock().map_err(|_| "RuntimeError: element state is unavailable".to_string())?;
+                let pos = if index_int < 0 { data.children.len() as i64 + index_int } else { index_int };
+                if pos < 0 || pos as usize >= data.children.len() {
+                    return Err("IndexError: list index out of range".to_string());
+                }
+                Ok(data.children[pos as usize].clone())
+            }
+            PyVal::ConfigParser(ref config_ref) => {
+                let section = match &index { PyVal::Str(s) => s.clone(), _ => return Err("TypeError:section name must be str".to_string()) };
+                let exists = config_ref.0.lock().map(|data| data.iter().any(|(n, _)| n == &section)).unwrap_or(false);
+                if !exists && section != "DEFAULT" {
+                    return Err(format!("KeyError: '{section}'"));
+                }
+                Ok(PyVal::ConfigSection { parser: Box::new(container.clone()), section })
+            }
+            PyVal::ConfigSection { parser, section } => {
+                let key = match &index { PyVal::Str(s) => s.to_ascii_lowercase(), _ => return Err("TypeError: option name must be str".to_string()) };
+                let PyVal::ConfigParser(config_ref) = parser.as_ref() else {
+                    return Err("TypeError: invalid config section proxy".to_string());
+                };
+                let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                let lookup = |sec: &str, data: &Vec<(String, Vec<(String, String)>)>| -> Option<String> {
+                    data.iter().find(|(n, _)| n == sec).and_then(|(_, opts)| opts.iter().find(|(k, _)| k == &key)).map(|(_, v)| v.clone())
+                };
+                match lookup(&section, &data).or_else(|| lookup("DEFAULT", &data)) {
+                    Some(value) => Ok(PyVal::Str(value)),
+                    None => Err(format!("KeyError: '{key}'")),
+                }
+            }
             other => Err(format!(
                 "TypeError: '{}' object is not subscriptable",
                 py_type_name(&other)
@@ -6555,7 +9364,7 @@ impl Interp {
             ast::Constant::None => Ok(PyVal::None),
             ast::Constant::Bool(b) => Ok(PyVal::Bool(*b)),
             ast::Constant::Str(s) => Ok(PyVal::Str(s.clone())),
-            ast::Constant::Bytes(b) => Ok(PyVal::Str(String::from_utf8_lossy(b).into_owned())),
+            ast::Constant::Bytes(b) => Ok(PyVal::Bytes(b.clone())),
             ast::Constant::Int(big) => {
                 let text = big.to_string();
                 match text.parse::<i64>() {
@@ -6626,26 +9435,34 @@ impl Interp {
             }
             ast::Expr::Name(func) => {
                 let fn_name = func.id.to_string();
+                if let Some(PyVal::Closure(closure)) = self.get_var(&fn_name) {
+                    let (args, kwargs) = self.collect_call_args(call)?;
+                    return self.call_closure(closure, args, kwargs);
+                }
                 let (args, kwargs) = self.collect_call_args(call)?;
                 if let Some(function) = self.lookup_function(&fn_name) {
                     return self.call_user_function(function, args, kwargs);
                 }
                 if let Some(existing) = self.get_var(&fn_name) {
-                    return match existing {
-                        PyVal::Builtin(name) => self.call_builtin(&name, args, kwargs),
-                        PyVal::Func(name) => match self.lookup_function(&name) {
-                            Some(function) => self.call_user_function(function, args, kwargs),
-                            None => Err(self.name_error(&name)),
-                        },
-                        PyVal::Class(class) => self.construct_instance(class, args, kwargs),
-                        other => Err(format!(
-                            "TypeError: '{}' object is not callable",
-                            py_type_name(&other)
-                        )),
-                    };
+                    return self.call_callable(existing, args, kwargs);
                 }
                 if SAFE_BUILTINS.contains(&fn_name.as_str()) {
                     return self.call_builtin(&fn_name, args, kwargs);
+                }
+                if EXCEPTION_NAMES.contains(&fn_name.as_str()) {
+                    if !kwargs.is_empty() {
+                        return Err(format!(
+                            "TypeError: {}() got an unexpected keyword argument '{}'",
+                            fn_name, kwargs[0].0
+                        ));
+                    }
+                    let class = self.exception_class_for(&fn_name);
+                    let message = match args.len() {
+                        0 => String::new(),
+                        1 => self.display_value(&args[0])?,
+                        _ => py_to_str(&PyVal::Tuple(args.clone())),
+                    };
+                    return Ok(self.make_exception_instance(class, &message, args));
                 }
                 Err(self.name_error(&fn_name))
             }
@@ -6656,23 +9473,170 @@ impl Interp {
             other => {
                 let target = self.eval(other)?;
                 let (args, kwargs) = self.collect_call_args(call)?;
-                match target {
-                    PyVal::Builtin(name) => self.call_builtin(&name, args, kwargs),
-                    PyVal::Func(name) => match self.lookup_function(&name) {
-                        Some(function) => self.call_user_function(function, args, kwargs),
-                        None => Err(self.name_error(&name)),
-                    },
-                    PyVal::Class(class) => self.construct_instance(class, args, kwargs),
-                    other => Err(format!(
-                        "TypeError: '{}' object is not callable",
-                        py_type_name(&other)
-                    )),
-                }
+                self.call_callable(target, args, kwargs)
             }
         }
     }
 
+    fn closure_value(&mut self, function: UserFunction) -> PyVal {
+        if function.id != 0 {
+            if let Some(existing) = self.closure_cache.get(&function.id) {
+                return existing.clone();
+            }
+        }
+        let value = PyVal::Closure(ClosureRef(std::sync::Arc::new(ClosureData {
+            function: function.clone(),
+            captured_scopes: self.scopes.clone(),
+            attributes: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            aliases: Vec::new(),
+        })));
+        if function.id != 0 {
+            self.closure_cache.insert(function.id, value.clone());
+        }
+        value
+    }
+
+    fn next_definition_id(&mut self) -> u64 {
+        let id = self.next_closure_id;
+        self.next_closure_id = self.next_closure_id.wrapping_add(1).max(1);
+        if self.next_closure_id == 0 { self.next_closure_id = 1; }
+        id
+    }
+
+    fn call_closure(
+        &mut self,
+        closure: ClosureRef,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        if closure.0.function.is_async {
+            return Ok(PyVal::Coroutine {
+                func: Box::new(PyVal::Closure(closure)),
+                args,
+                kwargs,
+            });
+        }
+        self.call_closure_inner(closure, args, kwargs)
+    }
+
+    fn call_closure_inner(
+        &mut self,
+        closure: ClosureRef,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        let saved_scopes =
+            std::mem::replace(&mut self.scopes, closure.0.captured_scopes.clone());
+        // Bind the closure to its own defining name (and any pre-wraps
+        // alias) inside the body, so self-references such as
+        // `wrapper.calls` resolve to this same closure object. The
+        // captured-scope snapshot predates the defining binding.
+        if self.scopes.is_empty() {
+            self.scopes.push(std::collections::HashMap::new());
+        }
+        let self_value = PyVal::Closure(closure.clone());
+        if let Some(frame) = self.scopes.last_mut() {
+            frame.insert(closure.0.function.name.clone(), self_value.clone());
+            for alias in &closure.0.aliases {
+                frame.insert(alias.clone(), self_value.clone());
+            }
+        }
+        let result = self.call_user_function(closure.0.function.clone(), args, kwargs);
+        self.scopes = saved_scopes;
+        result
+    }
+
+    fn call_callable(
+        &mut self,
+        target: PyVal,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        match target {
+            PyVal::Builtin(name) => self.call_builtin(&name, args, kwargs),
+            PyVal::Func(name) => match self.lookup_function(&name) {
+                Some(function) => self.call_user_function(function, args, kwargs),
+                None => Err(self.name_error(&name)),
+            },
+            PyVal::Closure(closure) => self.call_closure(closure, args, kwargs),
+            PyVal::Partial { func, args: stored_args, kwargs: stored_kwargs } => {
+                let mut merged_args = stored_args.clone();
+                merged_args.extend(args);
+                let mut merged_kwargs = stored_kwargs.clone();
+                for (key, value) in kwargs {
+                    if let Some(existing) = merged_kwargs.iter_mut().find(|(k, _)| *k == key) {
+                        existing.1 = value;
+                    } else {
+                        merged_kwargs.push((key, value));
+                    }
+                }
+                self.call_callable((*func).clone(), merged_args, merged_kwargs)
+            }
+            PyVal::CachedFunc { func, cache, order, maxsize } => {
+                for arg in &args { check_hashable(arg)?; }
+                for (_, value) in &kwargs { check_hashable(value)?; }
+                let mut sorted_kwargs = kwargs.clone();
+                sorted_kwargs.sort_by(|a, b| a.0.cmp(&b.0));
+                let key = format!(
+                    "{}|{}",
+                    args.iter().map(py_repr).collect::<Vec<String>>().join(","),
+                    sorted_kwargs
+                        .iter()
+                        .map(|(k, v)| format!("{k}={}", py_repr(v)))
+                        .collect::<Vec<String>>()
+                        .join(",")
+                );
+                if maxsize != Some(0) {
+                    if let Ok(map) = cache.lock() {
+                        if let Some(hit) = map.get(&key) {
+                            return Ok(hit.clone());
+                        }
+                    }
+                }
+                let result = self.call_callable((*func).clone(), args, kwargs)?;
+                if maxsize != Some(0) {
+                    if let (Ok(mut map), Ok(mut order)) = (cache.lock(), order.lock()) {
+                        if !map.contains_key(&key) {
+                            if let Some(limit) = maxsize {
+                                while !order.is_empty() && order.len() >= limit {
+                                    let evict = order.remove(0);
+                                    map.remove(&evict);
+                                }
+                            }
+                            if map.len() < MAX_COLLECTION_ITEMS {
+                                order.push(key.clone());
+                                map.insert(key, result.clone());
+                            }
+                        }
+                    }
+                }
+                Ok(result)
+            }
+            PyVal::Class(class) => self.construct_instance(class, args, kwargs),
+            other => Err(format!(
+                "TypeError: '{}' object is not callable",
+                py_type_name(&other)
+            )),
+        }
+    }
+
     fn call_user_function(
+        &mut self,
+        function: UserFunction,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        if function.is_async {
+            return Ok(PyVal::Coroutine {
+                func: Box::new(PyVal::Func(function.name.clone())),
+                args,
+                kwargs,
+            });
+        }
+        self.call_user_function_inner(function, args, kwargs)
+    }
+
+    fn call_user_function_inner(
         &mut self,
         function: UserFunction,
         args: Vec<PyVal>,
@@ -6755,6 +9719,20 @@ impl Interp {
                 ));
             }
         }
+        let cells_map: std::collections::HashMap<
+            String,
+            std::sync::Arc<std::sync::Mutex<PyVal>>,
+        > = function.nonlocal_cells.iter().cloned().collect();
+        self.active_cells.push(cells_map);
+        let saved_sink = if function.is_generator {
+            self.yield_sink.take()
+        } else {
+            None
+        };
+        if function.is_generator {
+            self.yield_sink = Some(Vec::new());
+        }
+        self.active_globals.push(function.global_names.clone());
         self.scopes.push(std::collections::HashMap::new());
         self.funcs.push(std::collections::HashMap::new());
         self.call_depth += 1;
@@ -6764,7 +9742,24 @@ impl Interp {
         for (name, value) in bound {
             self.set_var(&name, value);
         }
-        let outcome = if let Some(kwarg) = &function.kwarg {
+        let outcome = if let Some(lambda_body) = &function.lambda_body {
+            if function.kwarg.is_some() {
+                let kwarg_name = function.kwarg.clone().expect("checked above");
+                let mut pairs: Vec<(PyVal, PyVal)> = Vec::new();
+                for (key, value) in remaining_kwargs.drain(..) {
+                    pairs.push((PyVal::Str(key), value));
+                }
+                self.set_var(&kwarg_name, PyVal::Dict(pairs));
+                self.eval(lambda_body).map(|value| Flow::Return(Some(value)))
+            } else if !remaining_kwargs.is_empty() {
+                Err(format!(
+                    "TypeError: {}() got an unexpected keyword argument '{}'",
+                    function.name, remaining_kwargs[0].0
+                ))
+            } else {
+                self.eval(lambda_body).map(|value| Flow::Return(Some(value)))
+            }
+        } else if let Some(kwarg) = &function.kwarg {
             let mut pairs: Vec<(PyVal, PyVal)> = Vec::new();
             for (key, value) in remaining_kwargs.drain(..) {
                 pairs.push((PyVal::Str(key), value));
@@ -6779,10 +9774,68 @@ impl Interp {
         } else {
             self.exec_suite(&function.body)
         };
+        self.active_cells.pop();
+        self.active_globals.pop();
+        let collected = if function.is_generator {
+            let items = self.yield_sink.take().unwrap_or_default();
+            self.yield_sink = saved_sink;
+            Some(items)
+        } else {
+            None
+        };
+        if let Some(snapshot) = self.thread_snapshot.clone() {
+            if let (Some(local), Some(first)) = (self.scopes.last().cloned(), self.scopes.first_mut()) {
+                for (name, before) in &snapshot {
+                    let Some(after) = local.get(name) else { continue };
+                    let Some(module_value) = first.get_mut(name) else { continue };
+                    match (module_value, before, after) {
+                        (PyVal::List(current), PyVal::List(before_items), PyVal::List(after_items)) => {
+                            for (i, after_item) in after_items.iter().enumerate() {
+                                let changed = before_items.get(i).map(|b| !values_equal(b, after_item)).unwrap_or(true);
+                                if changed && i < current.len() {
+                                    current[i] = after_item.clone();
+                                }
+                            }
+                        }
+                        (PyVal::Dict(current), PyVal::Dict(before_pairs), PyVal::Dict(after_pairs)) => {
+                            for (key, after_value) in after_pairs {
+                                let changed = !before_pairs.iter().any(|(bk, bv)| values_equal(bk, key) && values_equal(bv, after_value));
+                                if changed {
+                                    if let Some(existing) = current.iter_mut().find(|(k, _)| values_equal(k, key)) {
+                                        existing.1 = after_value.clone();
+                                    } else {
+                                        current.push((key.clone(), after_value.clone()));
+                                    }
+                                }
+                            }
+                        }
+                        (current_slot, _, after_value) => {
+                            *current_slot = after_value.clone();
+                        }
+                    }
+                }
+                // Non-parameter locals that shadow module state (e.g. a
+                // global dict mutated by subscript assignment inside the
+                // thread target) are written back as a whole, matching
+                // shared-module-globals thread semantics.
+                let snapshot_names: Vec<String> = snapshot.iter().map(|(n, _)| n.clone()).collect();
+                for (name, value) in &local {
+                    if !snapshot_names.contains(name) && first.contains_key(name) {
+                        first.insert(name.clone(), value.clone());
+                    }
+                }
+            }
+        }
         self.scopes.pop();
         self.funcs.pop();
         self.call_depth -= 1;
-        match outcome? {
+        let flow = outcome?;
+        if let Some(items) = collected {
+            return Ok(PyVal::Generator(GeneratorRef(std::sync::Arc::new(
+                std::sync::Mutex::new(GeneratorData { items, index: 0 }),
+            ))));
+        }
+        match flow {
             Flow::Return(value) => Ok(value.unwrap_or(PyVal::None)),
             Flow::Normal => Ok(PyVal::None),
             Flow::Break => Err("SyntaxError: 'break' outside loop".to_string()),
@@ -6804,6 +9857,550 @@ impl Interp {
         }
         if let PyVal::Super(super_ref) = &receiver {
             return self.call_super_method(super_ref.clone(), &method, args, kwargs);
+        }
+        if let PyVal::File(file) = &receiver {
+            return self.call_file_method(file, &method, args, kwargs);
+        }
+        if let PyVal::Module(module) = &receiver {
+            if (module == "json" && (method == "dumps" || method == "loads"))
+                || (module == "functools" && method == "wraps")
+                || (module == "dataclasses" && (method == "dataclass" || method == "field"))
+                || (module == "functools" && matches!(method.as_str(), "partial" | "lru_cache" | "reduce" | "total_ordering"))
+                || (module == "itertools" && matches!(method.as_str(), "count" | "islice" | "chain" | "cycle" | "repeat"))
+                || (module == "time" && matches!(method.as_str(), "perf_counter" | "time" | "monotonic" | "sleep"))
+                || (module == "math" && matches!(method.as_str(), "factorial" | "sqrt" | "isqrt" | "gcd"))
+                || (module == "abc" && matches!(method.as_str(), "ABC" | "abstractmethod"))
+                || (module == "typing" && matches!(method.as_str(), "Protocol" | "runtime_checkable" | "Any" | "Optional" | "List" | "Dict" | "Set" | "Tuple"))
+                || (module == "io" && method == "StringIO")
+                || (module == "logging" && matches!(method.as_str(), "getLogger" | "StreamHandler" | "Formatter"))
+                || (module == "re" && matches!(method.as_str(), "compile" | "search" | "match" | "fullmatch" | "findall" | "finditer" | "sub" | "split"))
+                || (module == "csv" && matches!(method.as_str(), "reader" | "DictReader" | "writer" | "DictWriter"))
+                || (module == "datetime" && matches!(method.as_str(), "datetime" | "timezone" | "date" | "timedelta" | "time"))
+                || (module == "struct" && matches!(method.as_str(), "pack" | "unpack" | "calcsize"))
+                || (module == "asyncio" && matches!(method.as_str(), "run" | "gather" | "sleep" | "Queue"))
+                || (module == "threading" && matches!(method.as_str(), "Thread" | "Lock"))
+                || (module == "pickle" && matches!(method.as_str(), "dumps" | "loads"))
+                || (module == "concurrent.futures" && method == "ThreadPoolExecutor")
+                || (module == "xml.etree.ElementTree" && method == "fromstring")
+                || (module == "configparser" && method == "ConfigParser")
+                || (module == "types" && method == "ModuleType")
+                || (module == "sys" && method == "getsizeof")
+            {
+                let builtin_name = format!("{module}.{method}");
+                return self.call_builtin(&builtin_name, args, kwargs);
+            }
+            return Err(format!(
+                "AttributeError: module '{module}' has no attribute '{method}'"
+            ));
+        }
+        if let PyVal::DateTime { unix_secs, nanos, aware } = &receiver {
+            let (secs, nanos_v, aware_v) = (*unix_secs, *nanos, *aware);
+            return (|| -> Result<PyVal, String> {
+                match method.as_str() {
+                    "strftime" => {
+                        if args.len() != 1 { return Err(format!("TypeError: strftime expected exactly 1 argument, got {}", args.len())); }
+                        match &args[0] { PyVal::Str(fmt) => Ok(PyVal::Str(format_datetime_strftime(secs, nanos_v, aware_v, fmt))), other => Err(format!("TypeError: strftime expected str, not '{}'", py_type_name(other))) }
+                    }
+                    "isoformat" => {
+                        let sep = if args.is_empty() { "T" } else { match &args[0] { PyVal::Str(s) => s.as_str(), _ => return Err("TypeError: isoformat sep must be str".to_string()) } };
+                        let base = format_datetime_strftime(secs, nanos_v, aware_v, "%Y-%m-%d");
+                        let time_part = format_datetime_strftime(secs, nanos_v, aware_v, "%H:%M:%S");
+                        let frac = if nanos_v > 0 { format!(".{:06}", nanos_v / 1000) } else { String::new() };
+                        let suffix = if aware_v { "+00:00" } else { "" };
+                        Ok(PyVal::Str(format!("{base}{sep}{time_part}{frac}{suffix}")))
+                    }
+                    "replace" => {
+                        let parts = datetime_parts(secs, nanos_v).unwrap_or((1970, 1, 1, 0, 0, 0, 0));
+                        let (mut y, mut mo, mut d, mut h, mut mi, mut s, mut _ns) = parts;
+                        let mut new_aware = aware_v;
+                        for (key, value) in kwargs.iter().chain(args.iter().filter_map(|_| None::<&(String, PyVal)>)) {
+                            match (key.as_str(), value) {
+                                ("year", PyVal::Int(v)) => y = *v,
+                                ("month", PyVal::Int(v)) => mo = *v as u32,
+                                ("day", PyVal::Int(v)) => d = *v as u32,
+                                ("hour", PyVal::Int(v)) => h = *v as u32,
+                                ("minute", PyVal::Int(v)) => mi = *v as u32,
+                                ("second", PyVal::Int(v)) => s = *v as u32,
+                                ("microsecond", PyVal::Int(v)) => _ns = (*v as u32) * 1000,
+                                ("tzinfo", PyVal::Builtin(b)) if b == "datetime.timezone.utc" => new_aware = true,
+                                ("tzinfo", PyVal::None) => new_aware = false,
+                                ("fold", _) => {}
+                                _ => return Err(format!("TypeError: replace got an unexpected keyword argument '{key}'")),
+                            }
+                        }
+                        let (new_secs, new_nanos) = datetime_from_parts(y, mo as i64, d as i64, h as i64, mi as i64, s as i64, (_ns / 1000) as i64)?;
+                        Ok(PyVal::DateTime { unix_secs: new_secs, nanos: new_nanos, aware: new_aware })
+                    }
+                    "timestamp" => Ok(PyVal::Float(secs as f64 + nanos_v as f64 / 1_000_000_000.0)),
+                    "weekday" => {
+                        use chrono::Datelike;
+                        let dt = chrono::DateTime::from_timestamp(secs, nanos_v).ok_or_else(|| "ValueError: timestamp out of range".to_string())?;
+                        Ok(PyVal::Int(dt.weekday().num_days_from_monday() as i64))
+                    }
+                    "date" => {
+                        let parts = datetime_parts(secs, nanos_v).unwrap_or((1970, 1, 1, 0, 0, 0, 0));
+                        let (midnight, _) = datetime_from_parts(parts.0, parts.1 as i64, parts.2 as i64, 0, 0, 0, 0)?;
+                        Ok(PyVal::DateTime { unix_secs: midnight, nanos: 0, aware: false })
+                    }
+                    other => Err(format!("AttributeError: 'datetime.datetime' object has no attribute '{other}'")),
+                }
+            })();
+        }
+        if let PyVal::TimeDelta { micros } = &receiver {
+            let micros_v = *micros;
+            return match method.as_str() {
+                "total_seconds" => Ok(PyVal::Float(micros_v as f64 / 1_000_000.0)),
+                other => Err(format!("AttributeError: 'datetime.timedelta' object has no attribute '{other}'")),
+            };
+        }
+        if let PyVal::Bytes(bytes) = &receiver {
+            let bytes_v = bytes.clone();
+            return match method.as_str() {
+                "decode" => match String::from_utf8(bytes_v.clone()) {
+                    Ok(s) => Ok(PyVal::Str(s)),
+                    Err(_) => Err("UnicodeDecodeError: bytes are not valid UTF-8".to_string()),
+                },
+                "hex" => Ok(PyVal::Str(bytes_v.iter().map(|b| format!("{b:02x}")).collect())),
+                other => Err(format!("AttributeError: 'bytes' object has no attribute '{other}'")),
+            };
+        }
+        if let PyVal::Builtin(builtin_name) = &receiver {
+            if builtin_name == "datetime.datetime"
+                && matches!(method.as_str(), "strptime" | "now" | "utcnow" | "today" | "fromtimestamp")
+            {
+                let target = format!("{builtin_name}.{method}");
+                return self.call_builtin(&target, args, kwargs);
+            }
+        }
+        if let PyVal::ThreadVal(thread_ref) = &receiver {
+            let thread_ref = thread_ref.clone();
+            return match method.as_str() {
+                "start" => {
+                    let mut data = thread_ref.0.lock().map_err(|_| "RuntimeError: thread state is unavailable".to_string())?;
+                    if data.started {
+                        return Err("RuntimeError: threads can only be started once".to_string());
+                    }
+                    data.started = true;
+                    Ok(PyVal::None)
+                }
+                "join" => {
+                    let (target, t_args, t_kwargs, t_snapshot, started, ran) = {
+                        let data = thread_ref.0.lock().map_err(|_| "RuntimeError: thread state is unavailable".to_string())?;
+                        (data.target.clone(), data.args.clone(), data.kwargs.clone(), data.args_snapshot.clone(), data.started, data.ran)
+                    };
+                    if !started {
+                        return Err("RuntimeError: cannot join thread before it is started".to_string());
+                    }
+                    if !ran {
+                        {
+                            let mut data = thread_ref.0.lock().map_err(|_| "RuntimeError: thread state is unavailable".to_string())?;
+                            data.ran = true;
+                        }
+                        let param_names: Vec<String> = match &target {
+                            PyVal::Closure(closure) => closure.0.function.params.iter().map(|p| p.name.clone()).collect(),
+                            PyVal::Func(fname) => self.lookup_function(fname).map(|f| f.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default(),
+                            _ => Vec::new(),
+                        };
+                        self.thread_snapshot = Some(
+                            param_names
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(i, name)| t_snapshot.get(i).map(|v| (name.clone(), v.clone())))
+                                .collect(),
+                        );
+                        let exec_result = match &target {
+                            PyVal::Closure(closure) => {
+                                self.call_user_function_inner(closure.0.function.clone(), t_args, t_kwargs)
+                            }
+                            PyVal::Func(fname) => match self.lookup_function(fname) {
+                                Some(function) => self.call_user_function_inner(function, t_args, t_kwargs),
+                                None => Err(self.name_error(fname)),
+                            },
+                            _ => self.call_callable(target.clone(), t_args, t_kwargs),
+                        };
+                        self.thread_snapshot = None;
+                        exec_result?;
+                    }
+                    Ok(PyVal::None)
+                }
+                "is_alive" => {
+                    let data = thread_ref.0.lock().map_err(|_| "RuntimeError: thread state is unavailable".to_string())?;
+                    Ok(PyVal::Bool(data.started && !data.ran))
+                }
+                other => Err(format!("AttributeError: 'Thread' object has no attribute '{other}'")),
+            };
+        }
+        if let PyVal::LockVal(lock_ref) = &receiver {
+            let lock_ref = lock_ref.clone();
+            return match method.as_str() {
+                "acquire" => {
+                    let mut data = lock_ref.0.lock().map_err(|_| "RuntimeError: lock state is unavailable".to_string())?;
+                    if data.locked {
+                        return Err("RuntimeError: lock is already held in this workspace".to_string());
+                    }
+                    data.locked = true;
+                    Ok(PyVal::Bool(true))
+                }
+                "release" => {
+                    let mut data = lock_ref.0.lock().map_err(|_| "RuntimeError: lock state is unavailable".to_string())?;
+                    if !data.locked {
+                        return Err("RuntimeError: release unlocked lock".to_string());
+                    }
+                    data.locked = false;
+                    Ok(PyVal::None)
+                }
+                "locked" => {
+                    let data = lock_ref.0.lock().map_err(|_| "RuntimeError: lock state is unavailable".to_string())?;
+                    Ok(PyVal::Bool(data.locked))
+                }
+                other => Err(format!("AttributeError: 'lock' object has no attribute '{other}'")),
+            };
+        }
+        if let PyVal::AsyncQueue(shared) = &receiver {
+            let queue_value = receiver.clone();
+            return match method.as_str() {
+                "put" => {
+                    if args.len() != 1 {
+                        return Err(format!("TypeError: put expected exactly 1 argument, got {}", args.len()));
+                    }
+                    Ok(PyVal::Coroutine {
+                        func: Box::new(PyVal::Builtin("asyncio.queue_put".to_string())),
+                        args: vec![queue_value, args[0].clone()],
+                        kwargs: Vec::new(),
+                    })
+                }
+                "get" => Ok(PyVal::Coroutine {
+                    func: Box::new(PyVal::Builtin("asyncio.queue_get".to_string())),
+                    args: vec![queue_value],
+                    kwargs: Vec::new(),
+                }),
+                "qsize" => {
+                    let len = shared.lock().map_err(|_| "RuntimeError: queue state is unavailable".to_string())?.len();
+                    Ok(PyVal::Int(len as i64))
+                }
+                "empty" => {
+                    let empty = shared.lock().map_err(|_| "RuntimeError: queue state is unavailable".to_string())?.is_empty();
+                    Ok(PyVal::Bool(empty))
+                }
+                other => Err(format!("AttributeError: 'Queue' object has no attribute '{other}'")),
+            };
+        }
+        if let PyVal::XmlElement(elem_ref) = &receiver {
+            let elem_ref = elem_ref.clone();
+            return (|| -> Result<PyVal, String> {
+                match method.as_str() {
+                    "findtext" | "find" | "findall" => {
+                        if args.is_empty() { return Err(format!("TypeError: {method} expected at least 1 argument")); }
+                        let path = match &args[0] { PyVal::Str(s) => s.clone(), other => return Err(format!("TypeError: {method} expected str path, not '{}'", py_type_name(other))) };
+                        let (recursive, tag) = if let Some(rest) = path.strip_prefix(".//") { (true, rest.to_string()) } else if let Some(rest) = path.strip_prefix("./") { (false, rest.to_string()) } else { (false, path.clone()) };
+                        let data = elem_ref.0.lock().map_err(|_| "RuntimeError: element state is unavailable".to_string())?;
+                        if method == "findall" {
+                            let mut found = Vec::new();
+                            let collect = |data: &XmlData, out: &mut Vec<PyVal>| {
+                                for child in &data.children {
+                                    if let PyVal::XmlElement(child_ref) = child {
+                                        if let Ok(child_data) = child_ref.0.lock() {
+                                            if child_data.tag == tag { out.push(child.clone()); }
+                                        }
+                                    }
+                                }
+                            };
+                            if recursive {
+                                // Breadth over descendants: direct children first then deeper via stack order
+                                let mut stack: Vec<XmlData> = Vec::new();
+                                let _ = &mut stack;
+                                collect(&data, &mut found);
+                                let mut queue: Vec<PyVal> = data.children.clone();
+                                let mut qi = 0;
+                                while qi < queue.len() {
+                                    if let PyVal::XmlElement(child_ref) = queue[qi].clone() {
+                                        if let Ok(child_data) = child_ref.0.lock() {
+                                            let kids = child_data.children.clone();
+                                            for kid in &kids {
+                                                if let PyVal::XmlElement(kid_ref) = kid {
+                                                    if kid_ref.0.lock().map(|d| d.tag == tag).unwrap_or(false) && !found.iter().any(|f| f == kid) { found.push(kid.clone()); }
+                                                }
+                                            }
+                                            queue.extend(kids);
+                                        }
+                                    }
+                                    qi += 1;
+                                }
+                            } else {
+                                collect(&data, &mut found);
+                            }
+                            return Ok(PyVal::List(found));
+                        }
+                        let hit = xml_find_child(&data, &tag, recursive);
+                        drop(data);
+                        if method == "findtext" {
+                            return Ok(match hit {
+                                Some(PyVal::XmlElement(hit_ref)) => {
+                                    let hit_data = hit_ref.0.lock().map_err(|_| "RuntimeError: element state is unavailable".to_string())?;
+                                    if hit_data.text.is_empty() { args.get(1).cloned().unwrap_or(PyVal::None) } else { PyVal::Str(hit_data.text.clone()) }
+                                }
+                                _ => args.get(1).cloned().unwrap_or(PyVal::None),
+                            });
+                        }
+                        return Ok(hit.unwrap_or(PyVal::None));
+                    }
+                    "get" => {
+                        if args.is_empty() { return Err("TypeError: get expected at least 1 argument".to_string()); }
+                        let key = match &args[0] { PyVal::Str(s) => s.clone(), _ => return Err("TypeError: get expected str key".to_string()) };
+                        let data = elem_ref.0.lock().map_err(|_| "RuntimeError: element state is unavailable".to_string())?;
+                        return Ok(match data.attrib.iter().find(|(k, _)| *k == key) { Some((_, v)) => PyVal::Str(v.clone()), None => args.get(1).cloned().unwrap_or(PyVal::None) });
+                    }
+                    "iter" => {
+                        let data = elem_ref.0.lock().map_err(|_| "RuntimeError: element state is unavailable".to_string())?;
+                        let tag_filter: Option<String> = match args.first() { Some(PyVal::Str(s)) => Some(s.clone()), _ => None };
+                        let mut out = vec![PyVal::XmlElement(elem_ref.clone())];
+                        let mut queue: Vec<PyVal> = data.children.clone();
+                        let mut qi = 0;
+                        while qi < queue.len() {
+                            let child = queue[qi].clone();
+                            qi += 1;
+                            if let PyVal::XmlElement(child_ref) = &child {
+                                if let Ok(child_data) = child_ref.0.lock() {
+                                    queue.extend(child_data.children.iter().cloned());
+                                    if tag_filter.as_ref().map(|t| &child_data.tag == t).unwrap_or(true) {
+                                        out.push(child.clone());
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(tag_name) = &tag_filter {
+                            out.retain(|v| matches!(v, PyVal::XmlElement(r) if r.0.lock().map(|d| &d.tag == tag_name).unwrap_or(false)));
+                        }
+                        return Ok(PyVal::List(out));
+                    }
+                    other => Err(format!("AttributeError: 'xml.etree.ElementTree.Element' object has no attribute '{other}'")),
+                }
+            })();
+        }
+        if let PyVal::ConfigParser(config_ref) = &receiver {
+            let config_ref = config_ref.clone();
+            return (|| -> Result<PyVal, String> {
+                let lookup = |sections: &Vec<(String, Vec<(String, String)>)>, section: &str, option: &str| -> Option<String> {
+                    let opt = option.to_ascii_lowercase();
+                    let direct = sections.iter().find(|(n, _)| n == section).and_then(|(_, opts)| opts.iter().find(|(k, _)| *k == opt)).map(|(_, v)| v.clone());
+                    direct.or_else(|| sections.iter().find(|(n, _)| n == "DEFAULT").and_then(|(_, opts)| opts.iter().find(|(k, _)| *k == opt)).map(|(_, v)| v.clone()))
+                };
+                match method.as_str() {
+                    "read_string" => {
+                        if args.len() != 1 { return Err(format!("TypeError: read_string expected exactly 1 argument, got {}", args.len())); }
+                        let text = match &args[0] { PyVal::Str(s) => s.clone(), other => return Err(format!("TypeError: read_string expected str, not '{}'", py_type_name(other))) };
+                        let parsed = parse_ini_config(&text);
+                        let mut data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                        *data = parsed;
+                        Ok(PyVal::None)
+                    }
+                    "get" | "getint" | "getfloat" | "getboolean" => {
+                        if args.len() < 2 { return Err(format!("TypeError: {method} expected at least 2 arguments")); }
+                        let (section, option) = match (&args[0], &args[1]) { (PyVal::Str(s), PyVal::Str(o)) => (s.clone(), o.clone()), _ => return Err("TypeError: get expected str section and option".to_string()) };
+                        let fallback = kwargs.iter().find(|(k, _)| k == "fallback").map(|(_, v)| v.clone()).or_else(|| args.get(2).cloned());
+                        let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                        let raw = lookup(&data, &section, &option);
+                        drop(data);
+                        let Some(raw) = raw else {
+                            return match fallback { Some(v) => Ok(v), None => Err(format!("configparser.NoOptionError: No option '{option}' in section: '{section}'")) };
+                        };
+                        match method.as_str() {
+                            "getint" => raw.trim().parse::<i64>().map(PyVal::Int).map_err(|_| format!("ValueError: invalid literal for int() with base 10: '{raw}'")),
+                            "getfloat" => raw.trim().parse::<f64>().map(PyVal::Float).map_err(|_| format!("ValueError: could not convert string to float: '{raw}'")),
+                            "getboolean" => match raw.trim().to_ascii_lowercase().as_str() { "1" | "yes" | "true" | "on" => Ok(PyVal::Bool(true)), "0" | "no" | "false" | "off" => Ok(PyVal::Bool(false)), _ => Err(format!("ValueError: Not a boolean: {raw}")) },
+                            _ => Ok(PyVal::Str(raw)),
+                        }
+                    }
+                    "sections" => {
+                        let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                        Ok(PyVal::List(data.iter().filter(|(n, _)| n != "DEFAULT").map(|(n, _)| PyVal::Str(n.clone())).collect()))
+                    }
+                    "has_section" => {
+                        let section = match args.first() { Some(PyVal::Str(s)) => s.clone(), _ => return Err("TypeError: has_section expected str".to_string()) };
+                        let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                        Ok(PyVal::Bool(data.iter().any(|(n, _)| n == &section)))
+                    }
+                    "has_option" => {
+                        if args.len() != 2 { return Err("TypeError: has_option expected 2 arguments".to_string()); }
+                        let (section, option) = match (&args[0], &args[1]) { (PyVal::Str(s), PyVal::Str(o)) => (s.clone(), o.clone()), _ => return Err("TypeError: has_option expected str arguments".to_string()) };
+                        let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                        Ok(PyVal::Bool(lookup(&data, &section, &option).is_some()))
+                    }
+                    "options" => {
+                        let section = match args.first() { Some(PyVal::Str(s)) => s.clone(), _ => return Err("TypeError: options expected str".to_string()) };
+                        let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                        let found = data.iter().find(|(n, _)| n == &section).map(|(_, opts)| opts.iter().map(|(k, _)| PyVal::Str(k.clone())).collect::<Vec<PyVal>>());
+                        match found { Some(list) => Ok(PyVal::List(list)), None => Err(format!("KeyError: '{section}'")) }
+                    }
+                    other => Err(format!("AttributeError: 'ConfigParser' object has no attribute '{other}'")),
+                }
+            })();
+        }
+        if let PyVal::ConfigSection { parser, section } = &receiver {
+            let parser_val = (**parser).clone();
+            let section_name = section.clone();
+            if method == "get" {
+                if args.is_empty() { return Err("TypeError: get expected at least 1 argument".to_string()); }
+                let option = match &args[0] { PyVal::Str(s) => s.clone(), _ => return Err("TypeError: get expected str option".to_string()) };
+                let PyVal::ConfigParser(config_ref) = &parser_val else { return Err("TypeError: invalid config section proxy".to_string()) };
+                let data = config_ref.0.lock().map_err(|_| "RuntimeError: config state is unavailable".to_string())?;
+                let opt = option.to_ascii_lowercase();
+                let found = data.iter().find(|(n, _)| n == &section_name).and_then(|(_, opts)| opts.iter().find(|(k, _)| *k == opt)).map(|(_, v)| v.clone())
+                    .or_else(|| data.iter().find(|(n, _)| n == "DEFAULT").and_then(|(_, opts)| opts.iter().find(|(k, _)| *k == opt)).map(|(_, v)| v.clone()));
+                return Ok(match found { Some(v) => PyVal::Str(v), None => args.get(1).cloned().unwrap_or(PyVal::None) });
+            }
+            return Err(format!("AttributeError: 'SectionProxy' object has no attribute '{method}'"));
+        }
+        if let PyVal::ExecutorPool { .. } = &receiver {
+            return match method.as_str() {
+                "map" => {
+                    if args.len() < 2 { return Err("TypeError: map expected at least 2 arguments (fn, iterable)".to_string()); }
+                    let func = args[0].clone();
+                    let mut results: Vec<PyVal> = Vec::new();
+                    for iterable in &args[1..] {
+                        for item in iterable_to_vec(iterable)? {
+                            results.push(self.call_callable(func.clone(), vec![item], Vec::new())?);
+                        }
+                    }
+                    Ok(PyVal::Generator(GeneratorRef(std::sync::Arc::new(std::sync::Mutex::new(GeneratorData { items: results, index: 0 })))))
+                }
+                "submit" => {
+                    if args.is_empty() { return Err("TypeError: submit expected at least 1 argument (fn)".to_string()); }
+                    let func = args[0].clone();
+                    let result = self.call_callable(func, args[1..].to_vec(), kwargs.clone());
+                    Ok(PyVal::FutureVal(FutureRef(std::sync::Arc::new(std::sync::Mutex::new(FutureData { result })))))
+                }
+                "shutdown" => Ok(PyVal::None),
+                other => Err(format!("AttributeError: 'ThreadPoolExecutor' object has no attribute '{other}'")),
+            };
+        }
+        if let PyVal::FutureVal(future_ref) = &receiver {
+            return match method.as_str() {
+                "result" => {
+                    let data = future_ref.0.lock().map_err(|_| "RuntimeError: future state is unavailable".to_string())?;
+                    match &data.result { Ok(v) => Ok(v.clone()), Err(e) => Err(e.clone()) }
+                }
+                "done" => Ok(PyVal::Bool(true)),
+                "cancel" => Ok(PyVal::Bool(false)),
+                other => Err(format!("AttributeError: 'Future' object has no attribute '{other}'")),
+            };
+        }
+        if let PyVal::ModuleObject(module_ref) = &receiver {
+            let value = {
+                let data = module_ref.0.lock().map_err(|_| "RuntimeError: module state is unavailable".to_string())?;
+                match data.attrs.get(&method) {
+                    Some(found) => found.clone(),
+                    None => return Err(format!("AttributeError: module '{}' has no attribute '{method}'", data.name)),
+                }
+            };
+            return self.call_callable(value, args, kwargs);
+        }
+        if let PyVal::RegexPattern { regex, .. } = &receiver {
+            let compiled = regex.clone();
+            return self.regex_pattern_call(&compiled, &method, &args);
+        }
+        if let PyVal::RegexMatch { groups, names } = &receiver {
+            let groups = groups.clone();
+            let names = names.clone();
+            return (|| -> Result<PyVal, String> {
+                match method.as_str() {
+                    "group" => {
+                        if args.is_empty() {
+                            let whole = groups.first().cloned().flatten().unwrap_or_default();
+                            return Ok(PyVal::Str(whole));
+                        }
+                        for arg in &args {
+                            if groups.len() <= 1 && false { unreachable!() }
+                        }
+                        let first = &args[0];
+                        let value = match first {
+                            PyVal::Int(index) => {
+                                let i = *index;
+                                if i < 0 || i as usize >= groups.len() {
+                                    return Err(format!("IndexError: no such group {i}"));
+                                }
+                                groups[i as usize].clone()
+                            }
+                            PyVal::Str(name) => {
+                                match names.iter().position(|n| n == name) {
+                                    Some(i) => groups.get(i).cloned().flatten(),
+                                    None => return Err(format!("IndexError: no such group '{name}'")),
+                                }
+                            }
+                            other => return Err(format!("TypeError: group expected int or str, not '{}'", py_type_name(other))),
+                        };
+                        if args.len() > 1 {
+                            let parts: Vec<PyVal> = args.iter().map(|arg| match arg {
+                                PyVal::Int(i) if *i >= 0 && (*i as usize) < groups.len() => PyVal::Str(groups[*i as usize].clone().unwrap_or_default()),
+                                PyVal::Str(name) => match names.iter().position(|n| n == name) {
+                                    Some(i) => PyVal::Str(groups.get(i).cloned().flatten().unwrap_or_default()),
+                                    None => PyVal::None,
+                                },
+                                _ => PyVal::None,
+                            }).collect();
+                            return Ok(PyVal::Tuple(parts));
+                        }
+                        return Ok(match value { Some(text) => PyVal::Str(text), None => PyVal::None });
+                    }
+                    "groups" => {
+                        let rest: Vec<PyVal> = groups.iter().skip(1).map(|g| match g { Some(text) => PyVal::Str(text.clone()), None => PyVal::None }).collect();
+                        return Ok(PyVal::Tuple(rest));
+                    }
+                    "groupdict" => {
+                        let mut pairs: Vec<(PyVal, PyVal)> = Vec::new();
+                        for (i, name) in names.iter().enumerate() {
+                            if !name.is_empty() && i > 0 {
+                                let v = match groups.get(i).cloned().flatten() { Some(text) => PyVal::Str(text), None => PyVal::None };
+                                pairs.push((PyVal::Str(name.clone()), v));
+                            }
+                        }
+                        return Ok(PyVal::Dict(pairs));
+                    }
+                    other => return Err(format!("AttributeError: 're.Match' object has no attribute '{other}'")),
+                }
+            })();
+        }
+        if let PyVal::StringIO(io_ref) = &receiver {
+            return self.stringio_call(io_ref, &method, &args);
+        }
+        if let PyVal::Logger(logger_ref) = &receiver {
+            return self.logger_call(logger_ref, &method, &args);
+        }
+        if let PyVal::LogHandler(handler_ref) = &receiver {
+            return self.loghandler_call(handler_ref, &method, &args);
+        }
+        if let PyVal::CsvWriter { stream, fieldnames } = &receiver {
+            let stream = (**stream).clone();
+            let dict_fieldnames = fieldnames.clone();
+            if method == "writerow" {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: writerow expected exactly 1 argument, got {}", args.len()));
+                }
+                let rendered: Vec<String> = if let Some(names) = &dict_fieldnames {
+                    match &args[0] {
+                        PyVal::Dict(pairs) => names.iter().map(|name| {
+                            pairs.iter().find(|(k, _)| matches!(k, PyVal::Str(s) if s == name)).map(|(_, v)| py_to_str(v)).unwrap_or_default()
+                        }).collect(),
+                        _ => return Err("TypeError: DictWriter.writerow expected a mapping".to_string()),
+                    }
+                } else {
+                    iterable_to_vec(&args[0])?.iter().map(|v| py_to_str(v)).collect()
+                };
+                self.stream_write(&stream, &csv_format_row(&rendered))?;
+                return Ok(PyVal::None);
+            }
+            if method == "writerows" {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: writerows expected exactly 1 argument, got {}", args.len()));
+                }
+                for row in iterable_to_vec(&args[0])? {
+                    let fields = iterable_to_vec(&row)?;
+                    let rendered: Vec<String> = fields.iter().map(|v| py_to_str(v)).collect();
+                    self.stream_write(&stream, &csv_format_row(&rendered))?;
+                }
+                return Ok(PyVal::None);
+            }
+            return Err(format!("AttributeError: '_csv.writer' object has no attribute '{method}'"));
         }
         let (new_receiver, result, mutated) = call_method_on(receiver.clone(), &method, args, kwargs)?;
         if mutated {
@@ -6893,16 +10490,24 @@ impl Interp {
             );
         }
         let Some(base) = super_ref.class.0.base.clone() else {
-            return Err(format!(
-                "AttributeError: 'super' object has no attribute '{}'",
-                method
-            ));
+            return if method == "__init_subclass__" {
+                Ok(PyVal::None)
+            } else {
+                Err(format!(
+                    "AttributeError: 'super' object has no attribute '{}'",
+                    method
+                ))
+            };
         };
         let Some((owner, entry)) = find_method(&base, method) else {
-            return Err(format!(
-                "AttributeError: 'super' object has no attribute '{}'",
-                method
-            ));
+            return if method == "__init_subclass__" {
+                Ok(PyVal::None)
+            } else {
+                Err(format!(
+                    "AttributeError: 'super' object has no attribute '{}'",
+                    method
+                ))
+            };
         };
         let MethodAccess::Plain = entry.access else {
             return Err(format!(
@@ -6924,6 +10529,27 @@ impl Interp {
         };
         let class = instance.class()?;
         let Some((owner, entry)) = find_method(&class, "__eq__") else {
+            if let Some(spec) = class.0.dataclass.clone() {
+                if spec.eq {
+                    let PyVal::Instance(other) = right else {
+                        return Ok(Some(false));
+                    };
+                    let other_class = other.class()?;
+                    if other_class != class {
+                        return Ok(Some(false));
+                    }
+                    let left_data = instance.lock()?;
+                    let right_data = other.lock()?;
+                    let equal = spec.fields.iter().all(|field| {
+                        let left_value =
+                            left_data.attributes.get(&field.name).cloned().unwrap_or(PyVal::None);
+                        let right_value =
+                            right_data.attributes.get(&field.name).cloned().unwrap_or(PyVal::None);
+                        values_equal(&left_value, &right_value)
+                    });
+                    return Ok(Some(equal));
+                }
+            }
             return Ok(None);
         };
         let MethodAccess::Plain = entry.access else {
@@ -6980,6 +10606,32 @@ impl Interp {
                 }
             }
         }
+        if let PyVal::Instance(instance) = value {
+            let class = instance.class()?;
+            if let Some(spec) = &class.0.dataclass {
+                if spec.repr
+                    && find_method(&class, "__str__").is_none()
+                    && find_method(&class, "__repr__").is_none()
+                {
+                    let data = instance.lock()?;
+                    let parts: Vec<String> = spec
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            let field_value =
+                                data.attributes.get(&field.name).cloned().unwrap_or(PyVal::None);
+                            format!("{}={}", field.name, py_repr(&field_value))
+                        })
+                        .collect();
+                    return Ok(format!("{}({})", class.0.name, parts.join(", ")));
+                }
+            }
+        }
+        if let PyVal::Instance(instance) = value {
+            if let Some(message) = exception_message_of(instance) {
+                return Ok(message);
+            }
+        }
         Ok(py_to_str(value))
     }
 
@@ -6994,6 +10646,502 @@ impl Interp {
         Ok(())
     }
 
+    fn close_file(&mut self, file: &FileRef) {
+        let snapshot = {
+            let Ok(mut data) = file.0.lock() else {
+                return;
+            };
+            if data.closed {
+                return;
+            }
+            data.closed = true;
+            (data.path.clone(), data.content.clone())
+        };
+        self.files.insert(snapshot.0, snapshot.1);
+    }
+
+    fn enter_context(&mut self, manager: PyVal) -> Result<(PyVal, Option<PyVal>), String> {
+        match &manager {
+            PyVal::File(_) => Ok((manager.clone(), Some(manager))),
+            PyVal::ExecutorPool { .. } => Ok((manager.clone(), Some(manager))),
+            PyVal::LockVal(lock_ref) => {
+                let owned_ref = lock_ref.clone();
+                {
+                    let mut data = owned_ref.0.lock().map_err(|_| "RuntimeError: lock state is unavailable".to_string())?;
+                    if data.locked {
+                        return Err("RuntimeError: lock is already held in this workspace".to_string());
+                    }
+                    data.locked = true;
+                }
+                Ok((manager.clone(), Some(manager)))
+            }
+            PyVal::Instance(instance) => {
+                let class = instance.class()?;
+                match find_method(&class, "__enter__") {
+                    Some((owner, entry)) if matches!(entry.access, MethodAccess::Plain) => {
+                        let bound = self.call_method_entry(
+                            owner,
+                            instance.clone(),
+                            entry.function,
+                            vec![PyVal::Instance(instance.clone())],
+                            Vec::new(),
+                        )?;
+                        Ok((bound, Some(manager)))
+                    }
+                    _ => Err(format!(
+                        "AttributeError: '{}' object has no attribute '__enter__'",
+                        class.0.name
+                    )),
+                }
+            }
+            other => Err(format!(
+                "AttributeError: '{}' object has no attribute '__enter__'",
+                py_type_name(other)
+            )),
+        }
+    }
+
+    fn exit_context(&mut self, target: Option<PyVal>, error: Option<&str>) -> Result<bool, String> {
+        let Some(target) = target else {
+            return Ok(false);
+        };
+        match &target {
+            PyVal::File(file) => {
+                self.close_file(file);
+                Ok(false)
+            }
+            PyVal::ExecutorPool { .. } => Ok(false),
+            PyVal::LockVal(lock_ref) => {
+                let mut data = lock_ref.0.lock().map_err(|_| "RuntimeError: lock state is unavailable".to_string())?;
+                if !data.locked {
+                    return Err("RuntimeError: release unlocked lock".to_string());
+                }
+                data.locked = false;
+                Ok(false)
+            }
+            PyVal::Instance(instance) => {
+                let class = instance.class()?;
+                let Some((owner, entry)) = find_method(&class, "__exit__") else {
+                    return Ok(false);
+                };
+                if !matches!(entry.access, MethodAccess::Plain) {
+                    return Ok(false);
+                }
+                let args = match error {
+                    None => vec![PyVal::None, PyVal::None, PyVal::None],
+                    Some(text) => {
+                        let (kind, rest) = match text.split_once(": ") {
+                            Some((k, r)) => (k.to_string(), r.to_string()),
+                            None => (text.to_string(), String::new()),
+                        };
+                        let exc_class = self.resolve_exception_class(&kind);
+                        vec![PyVal::Class(exc_class), PyVal::Str(rest), PyVal::None]
+                    }
+                };
+                let mut bound = vec![PyVal::Instance(instance.clone())];
+                bound.extend(args);
+                let result =
+                    self.call_method_entry(owner, instance.clone(), entry.function, bound, Vec::new())?;
+                Ok(py_truthy(&result))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn exec_with_items(
+        &mut self,
+        items: &[ast::WithItem],
+        index: usize,
+        body: &[ast::Stmt],
+    ) -> Result<Flow, String> {
+        if index >= items.len() {
+            return self.exec_suite(body);
+        }
+        let item = &items[index];
+        let manager = self.eval(&item.context_expr)?;
+        let (bound, exit_target) = self.enter_context(manager)?;
+        if let Some(target) = &item.optional_vars {
+            self.assign_target(target.as_ref(), bound)?;
+        }
+        let result = self.exec_with_items(items, index + 1, body);
+        match result {
+            Ok(flow) => {
+                self.exit_context(exit_target, None)?;
+                Ok(flow)
+            }
+            Err(error) => {
+                let suppressed = self.exit_context(exit_target, Some(&error))?;
+                if suppressed {
+                    Ok(Flow::Normal)
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    fn call_file_method(
+        &mut self,
+        file: &FileRef,
+        method: &str,
+        args: Vec<PyVal>,
+        kwargs: Vec<(String, PyVal)>,
+    ) -> Result<PyVal, String> {
+        if !kwargs.is_empty() {
+            return Err(format!(
+                "TypeError: {}() got an unexpected keyword argument '{}'",
+                method, kwargs[0].0
+            ));
+        }
+        if method == "__enter__" {
+            return Ok(PyVal::File(file.clone()));
+        }
+        if method == "__exit__" {
+            self.close_file(file);
+            return Ok(PyVal::Bool(false));
+        }
+        if method == "close" {
+            self.close_file(file);
+            return Ok(PyVal::None);
+        }
+        let mut data = file
+            .0
+            .lock()
+            .map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+        if data.closed {
+            return Err("ValueError: I/O operation on closed file.".to_string());
+        }
+        match method {
+            "read" => {
+                if !data.readable {
+                    return Err("UnsupportedOperation: not readable".to_string());
+                }
+                if args.len() > 1 {
+                    return Err(format!(
+                        "TypeError: read() takes at most 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let chars: Vec<char> = data.content.chars().collect();
+                let start = data.pos.min(chars.len());
+                let size = match args.first() {
+                    None => chars.len() - start,
+                    Some(PyVal::Int(n)) => {
+                        if *n < 0 {
+                            chars.len() - start
+                        } else {
+                            (*n as usize).min(chars.len() - start)
+                        }
+                    }
+                    Some(other) => {
+                        return Err(format!(
+                            "TypeError: read() argument must be int, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                let end = (start + size).min(chars.len());
+                let text: String = chars[start..end].iter().collect();
+                data.pos = end;
+                Ok(PyVal::Str(text))
+            }
+            "readline" => {
+                if !data.readable {
+                    return Err("UnsupportedOperation: not readable".to_string());
+                }
+                if args.len() > 1 {
+                    return Err(format!(
+                        "TypeError: readline() takes at most 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let chars: Vec<char> = data.content.chars().collect();
+                let start = data.pos.min(chars.len());
+                let mut end = start;
+                while end < chars.len() {
+                    let ch = chars[end];
+                    end += 1;
+                    if ch == '\n' {
+                        break;
+                    }
+                }
+                let text: String = chars[start..end].iter().collect();
+                data.pos = end;
+                Ok(PyVal::Str(text))
+            }
+            "readlines" => {
+                if !data.readable {
+                    return Err("UnsupportedOperation: not readable".to_string());
+                }
+                let chars: Vec<char> = data.content.chars().collect();
+                let start = data.pos.min(chars.len());
+                let mut lines = Vec::new();
+                let mut cursor = start;
+                while cursor < chars.len() {
+                    let mut end = cursor;
+                    while end < chars.len() {
+                        let ch = chars[end];
+                        end += 1;
+                        if ch == '\n' {
+                            break;
+                        }
+                    }
+                    lines.push(PyVal::Str(chars[cursor..end].iter().collect()));
+                    cursor = end;
+                }
+                data.pos = chars.len();
+                Ok(PyVal::List(lines))
+            }
+            "write" => {
+                if !data.writable {
+                    return Err("UnsupportedOperation: not writable".to_string());
+                }
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: write() takes exactly 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let PyVal::Str(text) = &args[0] else {
+                    return Err(format!(
+                        "TypeError: write() argument must be str, not '{}'",
+                        py_type_name(&args[0])
+                    ));
+                };
+                let insertion: Vec<char> = text.chars().collect();
+                let count = insertion.len();
+                let mut chars: Vec<char> = data.content.chars().collect();
+                let at = if data.append {
+                    chars.len()
+                } else {
+                    data.pos.min(chars.len())
+                };
+                for (offset, ch) in insertion.iter().enumerate() {
+                    chars.insert(at + offset, *ch);
+                }
+                data.content = chars.iter().collect();
+                data.pos = at + count;
+                let path = data.path.clone();
+                let content = data.content.clone();
+                drop(data);
+                self.files.insert(path, content);
+                Ok(PyVal::Int(count as i64))
+            }
+            "writelines" => {
+                if !data.writable {
+                    return Err("UnsupportedOperation: not writable".to_string());
+                }
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: writelines() takes exactly 1 argument ({} given)",
+                        args.len()
+                    ));
+                }
+                let items = iterable_to_vec(&args[0])?;
+                drop(data);
+                for item in &items {
+                    self.call_file_method(file, "write", vec![item.clone()], Vec::new())?;
+                }
+                Ok(PyVal::None)
+            }
+            "seek" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!(
+                        "TypeError: seek() takes 1 or 2 arguments ({} given)",
+                        args.len()
+                    ));
+                }
+                let offset = match &args[0] {
+                    PyVal::Int(n) => *n,
+                    other => {
+                        return Err(format!(
+                            "TypeError: seek() argument must be int, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                let whence = match args.get(1) {
+                    None => 0,
+                    Some(PyVal::Int(n)) => *n,
+                    Some(other) => {
+                        return Err(format!(
+                            "TypeError: seek() whence must be int, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                let len_chars = data.content.chars().count() as i64;
+                let target = match whence {
+                    0 => offset,
+                    1 => data.pos as i64 + offset,
+                    2 => len_chars + offset,
+                    _ => return Err(format!("ValueError: invalid whence ({whence})")),
+                };
+                if target < 0 {
+                    return Err("ValueError: negative seek position".to_string());
+                }
+                data.pos = (target as usize).min(data.content.chars().count());
+                Ok(PyVal::None)
+            }
+            "tell" => Ok(PyVal::Int(data.pos as i64)),
+            _ => Err(format!("AttributeError: 'file' object has no attribute '{method}'")),
+        }
+    }
+
+    fn exception_class_for(&mut self, name: &str) -> ClassRef {
+        if let Some(class) = self.exception_classes.get(name) {
+            return class.clone();
+        }
+        let base = exception_parent(name).map(|parent| self.exception_class_for(parent));
+        let class = ClassRef(std::sync::Arc::new(ClassData {
+            name: name.to_string(),
+            methods: std::collections::HashMap::new(),
+            attributes: std::sync::Mutex::new(std::collections::HashMap::new()),
+            base,
+            dataclass: None,
+            is_protocol: false,
+            runtime_checkable: false,
+            is_abc: false,
+            total_ordering: false,
+            slots: None,
+        }));
+        self.exception_classes.insert(name.to_string(), class.clone());
+        class
+    }
+
+    fn resolve_exception_class(&mut self, type_name: &str) -> ClassRef {
+        if EXCEPTION_NAMES.contains(&type_name) {
+            return self.exception_class_for(type_name);
+        }
+        for scope in self.scopes.iter().rev() {
+            for value in scope.values() {
+                if let PyVal::Class(class) = value {
+                    if class.0.name == type_name {
+                        return class.clone();
+                    }
+                }
+            }
+        }
+        if let Some(class) = self.exception_classes.get(type_name) {
+            return class.clone();
+        }
+        let base = self.exception_class_for("Exception");
+        let class = ClassRef(std::sync::Arc::new(ClassData {
+            name: type_name.to_string(),
+            methods: std::collections::HashMap::new(),
+            attributes: std::sync::Mutex::new(std::collections::HashMap::new()),
+            base: Some(base),
+            dataclass: None,
+            is_protocol: false,
+            runtime_checkable: false,
+            is_abc: false,
+            total_ordering: false,
+            slots: None,
+        }));
+        self.exception_classes.insert(type_name.to_string(), class.clone());
+        class
+    }
+
+    fn make_exception_instance(
+        &self,
+        class: ClassRef,
+        message: &str,
+        arg_values: Vec<PyVal>,
+    ) -> PyVal {
+        let mut attributes = std::collections::HashMap::new();
+        attributes.insert("_message".to_string(), PyVal::Str(message.to_string()));
+        attributes.insert("args".to_string(), PyVal::Tuple(arg_values));
+        PyVal::Instance(InstanceRef(std::sync::Arc::new(std::sync::Mutex::new(
+            InstanceData { class, attributes },
+        ))))
+    }
+
+    fn exception_instance_for_error(&mut self, type_name: &str, message: &str) -> PyVal {
+        let class = self.resolve_exception_class(type_name);
+        let arg_values = if message.is_empty() {
+            Vec::new()
+        } else {
+            vec![PyVal::Str(message.to_string())]
+        };
+        self.make_exception_instance(class, message, arg_values)
+    }
+
+    fn exception_type_matches(
+        &mut self,
+        handler_value: PyVal,
+        error_type: &str,
+    ) -> Result<bool, String> {
+        match handler_value {
+            PyVal::Class(class) => {
+                if class.0.name == error_type {
+                    return Ok(true);
+                }
+                let leaf = self.resolve_exception_class(error_type);
+                Ok(class_chain_contains(&leaf, &class))
+            }
+            PyVal::Tuple(items) => {
+                for item in items {
+                    if self.exception_type_matches(item, error_type)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            other => Err(format!(
+                "TypeError: catching classes that do not inherit from BaseException is not allowed ({})",
+                py_type_name(&other)
+            )),
+        }
+    }
+
+    fn exec_except_handlers(
+        &mut self,
+        handlers: &[ast::ExceptHandler],
+        error: &str,
+    ) -> Result<Flow, String> {
+        let (type_name, message) = match error.split_once(": ") {
+            Some((kind, rest)) => (kind.to_string(), rest.to_string()),
+            None => (error.to_string(), String::new()),
+        };
+        let saved_exception = self.current_exception.clone();
+        let mut result: Option<Result<Flow, String>> = None;
+        for handler in handlers {
+            let ast::ExceptHandler::ExceptHandler(data) = handler else {
+                continue;
+            };
+            let matched = match &data.type_ {
+                None => true,
+                Some(expr) => match self.eval(expr) {
+                    Ok(value) => match self.exception_type_matches(value, &type_name) {
+                        Ok(hit) => hit,
+                        Err(match_error) => {
+                            result = Some(Err(match_error));
+                            break;
+                        }
+                    },
+                    Err(eval_error) => {
+                        result = Some(Err(eval_error));
+                        break;
+                    }
+                },
+            };
+            if matched {
+                self.current_exception = Some(error.to_string());
+                if let Some(name) = &data.name {
+                    let bound = self.exception_instance_for_error(&type_name, &message);
+                    self.set_var(&name.to_string(), bound);
+                }
+                result = Some(self.exec_suite(&data.body));
+                break;
+            }
+        }
+        self.current_exception = saved_exception;
+        match result {
+            Some(outcome) => outcome,
+            None => Err(error.to_string()),
+        }
+    }
+
     /// Creates an instance and runs its __init__ when the class defines one.
     /// Recursive construction is bounded by the shared MAX_CALL_DEPTH guard.
     fn construct_instance(
@@ -7006,9 +11154,103 @@ impl Interp {
             class: class.clone(),
             attributes: std::collections::HashMap::new(),
         })));
+        if class.0.is_protocol {
+            return Err(format!(
+                "TypeError: Protocols cannot be instantiated in this workspace (class '{}')",
+                class.0.name
+            ));
+        }
+        if class.0.is_abc {
+            let mut chain: Vec<ClassRef> = Vec::new();
+            let mut current = Some(class.clone());
+            while let Some(klass) = current {
+                let next = klass.0.base.clone();
+                chain.push(klass);
+                current = next;
+            }
+            chain.reverse();
+            let mut abstract_state: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+            for klass in &chain {
+                for (method_name, entry) in &klass.0.methods {
+                    abstract_state.insert(method_name.clone(), matches!(entry.access, MethodAccess::Abstract));
+                }
+            }
+            let remaining_abstract: Vec<String> = abstract_state
+                .iter()
+                .filter(|(_, is_abstract)| **is_abstract)
+                .map(|(method_name, _)| method_name.clone())
+                .collect();
+            if !remaining_abstract.is_empty() {
+                return Err(format!(
+                    "TypeError: Can't instantiate abstract class {} with abstract method(s) {}",
+                    class.0.name,
+                    remaining_abstract.join(", ")
+                ));
+            }
+        }
+        if let Some(spec) = class.0.dataclass.clone() {
+            if args.len() > spec.fields.len() {
+                return Err(format!(
+                    "TypeError: {}() takes {} positional argument(s) but {} were given",
+                    class.0.name,
+                    spec.fields.len(),
+                    args.len()
+                ));
+            }
+            let mut remaining_kwargs = kwargs;
+            let mut values: Vec<PyVal> = Vec::with_capacity(spec.fields.len());
+            for (index, field) in spec.fields.iter().enumerate() {
+                let kw_pos = remaining_kwargs.iter().position(|(key, _)| key == &field.name);
+                let value = if index < args.len() {
+                    if kw_pos.is_some() {
+                        return Err(format!(
+                            "TypeError: {}() got multiple values for argument '{}'",
+                            class.0.name, field.name
+                        ));
+                    }
+                    args[index].clone()
+                } else if let Some(pos) = kw_pos {
+                    remaining_kwargs.remove(pos).1
+                } else if let Some(default) = &field.default {
+                    default.clone()
+                } else if let Some(factory) = &field.factory {
+                    self.call_callable(factory.clone(), Vec::new(), Vec::new())?
+                } else {
+                    return Err(format!(
+                        "TypeError: {}() missing 1 required positional argument: '{}'",
+                        class.0.name, field.name
+                    ));
+                };
+                values.push(value);
+            }
+            if let Some((unexpected, _)) = remaining_kwargs.first() {
+                return Err(format!(
+                    "TypeError: {}() got an unexpected keyword argument '{}'",
+                    class.0.name, unexpected
+                ));
+            }
+            {
+                let mut data = instance.lock()?;
+                for (field, value) in spec.fields.iter().zip(values) {
+                    data.attributes.insert(field.name.clone(), value);
+                }
+            }
+            if let Some((owner, entry)) = find_method(&class, "__post_init__") {
+                if matches!(entry.access, MethodAccess::Plain) {
+                    self.call_method_entry(
+                        owner,
+                        instance.clone(),
+                        entry.function,
+                        vec![PyVal::Instance(instance.clone())],
+                        Vec::new(),
+                    )?;
+                }
+            }
+            return Ok(PyVal::Instance(instance));
+        }
         match find_method(&class, "__init__").and_then(|(owner, entry)| match entry.access {
             MethodAccess::Plain => Some((owner, entry.function)),
-            MethodAccess::Property { .. } => None,
+            MethodAccess::Property { .. } | MethodAccess::Abstract => None,
         }) {
             Some((owner, init)) => {
                 let mut bound_args = Vec::with_capacity(args.len() + 1);
@@ -7022,10 +11264,753 @@ impl Interp {
             }
             None => {
                 if !args.is_empty() || !kwargs.is_empty() {
+                    // Exception classes accept a message argument even
+                    // without __init__ (class MyError(Exception): pass).
+                    if is_exception_lineage(&class) && kwargs.is_empty() && args.len() <= 1 {
+                        let message = match args.first() {
+                            Some(value) => self.display_value(value)?,
+                            None => String::new(),
+                        };
+                        if let Ok(mut data) = instance.lock() {
+                            data.attributes
+                                .insert("_message".to_string(), PyVal::Str(message));
+                            data.attributes
+                                .insert("args".to_string(), PyVal::Tuple(args.clone()));
+                        }
+                        return Ok(PyVal::Instance(instance));
+                    }
                     return Err(format!("TypeError: {}() takes no arguments", class.0.name));
                 }
                 Ok(PyVal::Instance(instance))
             }
+        }
+    }
+
+    fn counter_number(value: f64) -> PyVal {
+        if value.fract() == 0.0 && value.abs() <= 9.0e15 {
+            PyVal::Int(value as i64)
+        } else {
+            PyVal::Float(value)
+        }
+    }
+
+    fn next_lazy_value(&mut self, lazy: &PyVal) -> Result<Option<PyVal>, String> {
+        let PyVal::LazyGen { counter, step, target, elt, scopes } = lazy else {
+            return Ok(None);
+        };
+        let counter = counter.clone();
+        let step = *step;
+        let target = target.clone();
+        let elt = (*elt).clone();
+        let scopes = scopes.clone();
+        let current = {
+            let mut guard = counter
+                .lock()
+                .map_err(|_| "PermissionError: itertools state is unavailable".to_string())?;
+            let value = *guard;
+            *guard += step;
+            value
+        };
+        let saved = std::mem::replace(&mut self.scopes, scopes);
+        if self.scopes.is_empty() {
+            self.scopes.push(std::collections::HashMap::new());
+        }
+        if let Some(frame) = self.scopes.last_mut() {
+            frame.insert(target, Self::counter_number(current));
+        }
+        let result = self.eval(&elt);
+        self.scopes = saved;
+        result.map(Some)
+    }
+
+    fn pull_slice(
+        &mut self,
+        source: &PyVal,
+        start: usize,
+        stop: usize,
+        step: usize,
+    ) -> Result<Vec<PyVal>, String> {
+        if stop > MAX_COLLECTION_ITEMS {
+            return Err("OverflowError: islice stop is too large for this workspace".to_string());
+        }
+        match source {
+            PyVal::Counter { current, step: counter_step } => {
+                let mut guard = current
+                    .lock()
+                    .map_err(|_| "PermissionError: itertools state is unavailable".to_string())?;
+                let mut out = Vec::new();
+                for i in 0..stop {
+                    let value = *guard;
+                    *guard += *counter_step;
+                    if i >= start && (i - start) % step == 0 {
+                        out.push(Self::counter_number(value));
+                    }
+                }
+                Ok(out)
+            }
+            PyVal::Cycle { items, index } => {
+                if items.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let mut guard = index
+                    .lock()
+                    .map_err(|_| "PermissionError: itertools state is unavailable".to_string())?;
+                let mut out = Vec::new();
+                for i in 0..stop {
+                    let value = items[*guard % items.len()].clone();
+                    *guard += 1;
+                    if i >= start && (i - start) % step == 0 {
+                        out.push(value);
+                    }
+                }
+                Ok(out)
+            }
+            PyVal::Repeat { value, remaining } => {
+                let mut guard = remaining
+                    .lock()
+                    .map_err(|_| "PermissionError: itertools state is unavailable".to_string())?;
+                let mut out = Vec::new();
+                for i in 0..stop {
+                    if *guard == 0 {
+                        break;
+                    }
+                    if *guard > 0 {
+                        *guard -= 1;
+                    }
+                    if i >= start && (i - start) % step == 0 {
+                        out.push((**value).clone());
+                    }
+                }
+                Ok(out)
+            }
+            PyVal::LazyGen { .. } => {
+                let mut out = Vec::new();
+                for i in 0..stop {
+                    match self.next_lazy_value(source)? {
+                        Some(value) => {
+                            if i >= start && (i - start) % step == 0 {
+                                out.push(value);
+                            }
+                        }
+                        None => break,
+                    }
+                }
+                Ok(out)
+            }
+            PyVal::Generator(generator) => {
+                let mut state = generator
+                    .0
+                    .lock()
+                    .map_err(|_| "PermissionError: generator state is unavailable".to_string())?;
+                let from = state.index;
+                let slice: Vec<PyVal> = state
+                    .items
+                    .iter()
+                    .skip(from + start)
+                    .take(stop.saturating_sub(start))
+                    .step_by(step)
+                    .cloned()
+                    .collect();
+                state.index = (from + stop).min(state.items.len());
+                Ok(slice)
+            }
+            _ => {
+                let items = iterable_to_vec(source)?;
+                if start >= items.len() {
+                    return Ok(Vec::new());
+                }
+                Ok(items.iter().skip(start).take(stop.saturating_sub(start)).step_by(step).cloned().collect())
+            }
+        }
+    }
+
+    fn sync_sys_modules(&mut self, value: &PyVal) -> Result<(), String> {
+        let PyVal::Dict(pairs) = value else {
+            return Err("TypeError: sys.modules must be assigned a dict".to_string());
+        };
+        let mut updated: std::collections::HashMap<String, PyVal> = std::collections::HashMap::new();
+        for (key, module_value) in pairs {
+            match key {
+                PyVal::Str(name) => { updated.insert(name.clone(), module_value.clone()); }
+                other => return Err(format!("TypeError: sys.modules keys must be strings, not '{}'", py_type_name(other))),
+            }
+        }
+        self.dynamic_modules = updated;
+        Ok(())
+    }
+
+    fn isinstance_of(&mut self, value: &PyVal, class: &ClassRef) -> Result<bool, String> {
+        let PyVal::Instance(instance) = value else {
+            return Ok(false);
+        };
+        if class.0.is_protocol {
+            if !class.0.runtime_checkable {
+                return Err(
+                    "TypeError: isinstance() arg 2 protocol must be marked @runtime_checkable in this workspace"
+                        .to_string(),
+                );
+            }
+            let instance_class = instance.class()?;
+            for method_name in class.0.methods.keys() {
+                let has_method = find_method(&instance_class, method_name).is_some();
+                let has_attr = instance
+                    .lock()
+                    .map(|data| data.attributes.contains_key(method_name))
+                    .unwrap_or(false);
+                if !has_method && !has_attr {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        is_instance_of(instance, class)
+    }
+
+    fn call_ordering_method(
+        &mut self,
+        instance: &InstanceRef,
+        class: &ClassRef,
+        method_name: &str,
+        other: &PyVal,
+    ) -> Result<Option<bool>, String> {
+        let Some((owner, entry)) = find_method(class, method_name) else {
+            return Ok(None);
+        };
+        if !matches!(entry.access, MethodAccess::Plain) {
+            return Ok(None);
+        }
+        let result = self.call_method_entry(
+            owner,
+            instance.clone(),
+            entry.function,
+            vec![PyVal::Instance(instance.clone()), other.clone()],
+            Vec::new(),
+        )?;
+        Ok(Some(py_truthy(&result)))
+    }
+
+    fn try_instance_ordering(
+        &mut self,
+        op: &ast::CmpOp,
+        left: &PyVal,
+        right: &PyVal,
+    ) -> Result<Option<bool>, String> {
+        let PyVal::Instance(instance) = left else {
+            return Ok(None);
+        };
+        let class = instance.class()?;
+        let method_name = match op {
+            ast::CmpOp::Lt => "__lt__",
+            ast::CmpOp::LtE => "__le__",
+            ast::CmpOp::Gt => "__gt__",
+            ast::CmpOp::GtE => "__ge__",
+            _ => return Ok(None),
+        };
+        if let Some(direct) = self.call_ordering_method(instance, &class, method_name, right)? {
+            return Ok(Some(direct));
+        }
+        if !class.0.total_ordering {
+            return Ok(None);
+        }
+        let eq = match self.try_instance_eq(left, right)? {
+            Some(equal) => equal,
+            None => values_equal(left, right),
+        };
+        let lt = self.call_ordering_method(instance, &class, "__lt__", right)?;
+        let le = self.call_ordering_method(instance, &class, "__le__", right)?;
+        let gt = self.call_ordering_method(instance, &class, "__gt__", right)?;
+        let ge = self.call_ordering_method(instance, &class, "__ge__", right)?;
+        let derived = match method_name {
+            "__lt__" => lt.or_else(|| le.map(|v| v && !eq)).or_else(|| gt.map(|v| !v && !eq)).or_else(|| ge.map(|v| !v)),
+            "__le__" => le.or_else(|| lt.map(|v| v || eq)).or_else(|| gt.map(|v| !v)).or_else(|| ge.map(|v| !v && !eq)),
+            "__gt__" => gt.or_else(|| ge.map(|v| v && !eq)).or_else(|| lt.map(|v| !v && !eq)).or_else(|| le.map(|v| !v)),
+            _ => ge.or_else(|| gt.map(|v| v || eq)).or_else(|| le.map(|v| !v)).or_else(|| lt.map(|v| !v || eq)),
+        };
+        Ok(derived)
+    }
+
+    fn stream_read_all(&mut self, stream: &PyVal) -> Result<String, String> {
+        match stream {
+            PyVal::StringIO(io_ref) => {
+                let mut data = io_ref.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                let chars: Vec<char> = data.content.chars().collect();
+                let pos = data.pos.min(chars.len());
+                let text: String = chars[pos..].iter().collect();
+                data.pos = chars.len();
+                Ok(text)
+            }
+            PyVal::File(file) => {
+                let mut data = file.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                if data.closed {
+                    return Err("ValueError: I/O operation on closed file.".to_string());
+                }
+                let chars: Vec<char> = data.content.chars().collect();
+                let pos = data.pos.min(chars.len());
+                let text: String = chars[pos..].iter().collect();
+                data.pos = chars.len();
+                Ok(text)
+            }
+            PyVal::Str(text) => Ok(text.clone()),
+            other => Err(format!("TypeError: expected a stream, not '{}'", py_type_name(other))),
+        }
+    }
+
+    fn stream_write(&mut self, stream: &PyVal, text: &str) -> Result<(), String> {
+        match stream {
+            PyVal::StringIO(io_ref) => {
+                let mut data = io_ref.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                data.content.push_str(text);
+                data.pos = data.content.chars().count();
+                Ok(())
+            }
+            PyVal::File(file) => {
+                let mut data = file.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                if data.closed {
+                    return Err("ValueError: I/O operation on closed file.".to_string());
+                }
+                let mut chars: Vec<char> = data.content.chars().collect();
+                let pos = data.pos.min(chars.len());
+                let tail: Vec<char> = text.chars().collect();
+                chars.splice(pos..pos, tail.iter().copied());
+                data.content = chars.iter().collect();
+                data.pos = pos + tail.len();
+                Ok(())
+            }
+            other => Err(format!("TypeError: expected a writable stream, not '{}'", py_type_name(other))),
+        }
+    }
+
+    fn stringio_call(&mut self, io_ref: &StringIORef, method: &str, args: &[PyVal]) -> Result<PyVal, String> {
+        match method {
+            "write" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: write expected exactly 1 argument, got {}", args.len()));
+                }
+                let text = match &args[0] {
+                    PyVal::Str(s) => s.clone(),
+                    other => return Err(format!("TypeError: write expected str, not '{}'", py_type_name(other))),
+                };
+                let written = text.chars().count();
+                self.stream_write(&PyVal::StringIO(io_ref.clone()), &text)?;
+                Ok(PyVal::Int(written as i64))
+            }
+            "read" => {
+                if args.len() > 1 {
+                    return Err(format!("TypeError: read expected at most 1 argument, got {}", args.len()));
+                }
+                let mut data = io_ref.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                let chars: Vec<char> = data.content.chars().collect();
+                let start = data.pos.min(chars.len());
+                let end = if args.is_empty() {
+                    chars.len()
+                } else {
+                    match &args[0] {
+                        PyVal::Int(n) if *n < 0 => chars.len(),
+                        PyVal::Int(n) => (start + *n as usize).min(chars.len()),
+                        _ => return Err("TypeError: read expected an integer size".to_string()),
+                    }
+                };
+                let text: String = chars[start..end].iter().collect();
+                data.pos = end;
+                Ok(PyVal::Str(text))
+            }
+            "getvalue" => {
+                let data = io_ref.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                Ok(PyVal::Str(data.content.clone()))
+            }
+            "seek" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err("TypeError: seek expected 1 or 2 arguments".to_string());
+                }
+                let offset = match &args[0] {
+                    PyVal::Int(n) => *n,
+                    _ => return Err("TypeError: seek expected an integer offset".to_string()),
+                };
+                let whence = if args.len() == 2 {
+                    match &args[1] { PyVal::Int(n) => *n, _ => return Err("TypeError: seek whence must be an integer".to_string()) }
+                } else { 0 };
+                let mut data = io_ref.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                let len = data.content.chars().count() as i64;
+                let base = match whence { 0 => 0, 1 => data.pos as i64, 2 => len, _ => return Err("ValueError: invalid whence value".to_string()) };
+                let new_pos = base + offset;
+                if new_pos < 0 {
+                    return Err("ValueError: negative seek position".to_string());
+                }
+                data.pos = (new_pos as usize).min(data.content.chars().count());
+                Ok(PyVal::None)
+            }
+            "tell" => {
+                let data = io_ref.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                Ok(PyVal::Int(data.pos as i64))
+            }
+            "truncate" => {
+                let mut data = io_ref.0.lock().map_err(|_| "ValueError: I/O operation on closed file.".to_string())?;
+                let keep = if args.is_empty() { data.pos } else {
+                    match &args[0] { PyVal::Int(n) if *n >= 0 => *n as usize, _ => return Err("TypeError: truncate expected a non-negative integer size".to_string()) }
+                };
+                let chars: Vec<char> = data.content.chars().take(keep).collect();
+                data.content = chars.iter().collect();
+                if data.pos > keep { data.pos = keep; }
+                Ok(PyVal::Int(data.content.chars().count() as i64))
+            }
+            other => Err(format!("AttributeError: '_io.StringIO' object has no attribute '{other}'")),
+        }
+    }
+
+    fn emit_log(&mut self, logger_name: &str, level: i64, level_name: &str, message: &str) -> Result<(), String> {
+        // Collect handlers from this logger and its named ancestors.
+        let mut handlers: Vec<PyVal> = Vec::new();
+        let mut effective_level: Option<i64> = None;
+        let mut prefix = logger_name.to_string();
+        loop {
+            if let Some(logger_val) = self.loggers.get(&prefix).cloned() {
+                let PyVal::Logger(logger_ref) = &logger_val else { break };
+                let data = logger_ref.0.lock().map_err(|_| "RuntimeError: logger state is unavailable".to_string())?;
+                if effective_level.is_none() && data.level != 0 {
+                    effective_level = Some(data.level);
+                }
+                handlers.extend(data.handlers.iter().cloned());
+            }
+            match prefix.rfind('.') {
+                Some(idx) => prefix.truncate(idx),
+                None => break,
+            }
+        }
+        let effective = effective_level.unwrap_or(30);
+        if level < effective {
+            return Ok(());
+        }
+        for handler in handlers {
+            let PyVal::LogHandler(handler_ref) = &handler else { continue };
+            let (stream, formatter, handler_level) = {
+                let data = handler_ref.0.lock().map_err(|_| "RuntimeError: handler state is unavailable".to_string())?;
+                (data.stream.clone(), data.formatter.clone(), data.level)
+            };
+            if level < handler_level {
+                continue;
+            }
+            let format = formatter.unwrap_or_else(|| "%(levelname)s:%(name)s:%(message)s".to_string());
+            let asctime = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            let line = format
+                .replace("%(levelname)s", level_name)
+                .replace("%(levelno)d", &level.to_string())
+                .replace("%(name)s", logger_name)
+                .replace("%(asctime)s", &asctime)
+                .replace("%(message)s", message);
+            self.stream_write(&stream, &format!("{line}\n"))?;
+        }
+        Ok(())
+    }
+
+    fn logger_call(&mut self, logger_ref: &LogRef, method: &str, args: &[PyVal]) -> Result<PyVal, String> {
+        let (logger_name, logger_level) = {
+            let data = logger_ref.0.lock().map_err(|_| "RuntimeError: logger state is unavailable".to_string())?;
+            (data.name.clone(), data.level)
+        };
+        let _ = logger_level;
+        match method {
+            "debug" | "info" | "warning" | "error" | "critical" | "exception" => {
+                if args.is_empty() {
+                    return Err(format!("TypeError: {method} expected at least 1 argument"));
+                }
+                let (level, level_name) = match method {
+                    "debug" => (10, "DEBUG"),
+                    "info" => (20, "INFO"),
+                    "warning" => (30, "WARNING"),
+                    "error" | "exception" => (40, "ERROR"),
+                    _ => (50, "CRITICAL"),
+                };
+                let mut message = self.display_value(&args[0])?;
+                if args.len() > 1 {
+                    let subs: Vec<PyVal> = if args.len() == 2 {
+                        match &args[1] {
+                            PyVal::Tuple(items) => items.clone(),
+                            single => vec![single.clone()],
+                        }
+                    } else {
+                        args[1..].to_vec()
+                    };
+                    for sub in &subs {
+                        let rendered = self.display_value(sub)?;
+                        message = message.replacen("%s", &rendered, 1).replacen("%d", &rendered, 1);
+                    }
+                    message = message.replace("%%", "%");
+                }
+                self.emit_log(&logger_name, level, level_name, &message)?;
+                Ok(PyVal::None)
+            }
+            "setLevel" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: setLevel expected exactly 1 argument, got {}", args.len()));
+                }
+                let level = level_value(&args[0])?;
+                let mut data = logger_ref.0.lock().map_err(|_| "RuntimeError: logger state is unavailable".to_string())?;
+                data.level = level;
+                Ok(PyVal::None)
+            }
+            "getEffectiveLevel" => {
+                let effective = if logger_level != 0 { logger_level } else { 30 };
+                Ok(PyVal::Int(effective))
+            }
+            "addHandler" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: addHandler expected exactly 1 argument, got {}", args.len()));
+                }
+                if !matches!(&args[0], PyVal::LogHandler(_)) {
+                    return Err("TypeError: addHandler expected a logging handler".to_string());
+                }
+                let mut data = logger_ref.0.lock().map_err(|_| "RuntimeError: logger state is unavailable".to_string())?;
+                data.handlers.push(args[0].clone());
+                Ok(PyVal::None)
+            }
+            "getChild" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: getChild expected exactly 1 argument, got {}", args.len()));
+                }
+                let suffix = match &args[0] {
+                    PyVal::Str(s) => s.clone(),
+                    other => return Err(format!("TypeError: getChild expected str, not '{}'", py_type_name(other))),
+                };
+                let child_name = if logger_name.is_empty() { suffix } else { format!("{logger_name}.{suffix}") };
+                Ok(self.get_or_create_logger(&child_name))
+            }
+            "isEnabledFor" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: isEnabledFor expected exactly 1 argument, got {}", args.len()));
+                }
+                let level = level_value(&args[0])?;
+                let effective = if logger_level != 0 { logger_level } else { 30 };
+                Ok(PyVal::Bool(level >= effective))
+            }
+            other => Err(format!("AttributeError: 'Logger' object has no attribute '{other}'")),
+        }
+    }
+
+    fn get_or_create_logger(&mut self, name: &str) -> PyVal {
+        if let Some(existing) = self.loggers.get(name) {
+            return existing.clone();
+        }
+        let value = PyVal::Logger(LogRef(std::sync::Arc::new(std::sync::Mutex::new(LoggerData {
+            name: name.to_string(),
+            level: 0,
+            handlers: Vec::new(),
+        }))));
+        self.loggers.insert(name.to_string(), value.clone());
+        value
+    }
+
+    fn loghandler_call(&mut self, handler_ref: &LogHandlerRef, method: &str, args: &[PyVal]) -> Result<PyVal, String> {
+        match method {
+            "setFormatter" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: setFormatter expected exactly 1 argument, got {}", args.len()));
+                }
+                let format = match &args[0] {
+                    PyVal::LogFormatter(fmt) => Some(fmt.clone()),
+                    PyVal::None => None,
+                    other => return Err(format!("TypeError: setFormatter expected a Formatter, not '{}'", py_type_name(other))),
+                };
+                let mut data = handler_ref.0.lock().map_err(|_| "RuntimeError: handler state is unavailable".to_string())?;
+                data.formatter = format;
+                Ok(PyVal::None)
+            }
+            "setLevel" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: setLevel expected exactly 1 argument, got {}", args.len()));
+                }
+                let level = level_value(&args[0])?;
+                let mut data = handler_ref.0.lock().map_err(|_| "RuntimeError: handler state is unavailable".to_string())?;
+                data.level = level;
+                Ok(PyVal::None)
+            }
+            other => Err(format!("AttributeError: 'StreamHandler' object has no attribute '{other}'")),
+        }
+    }
+
+    fn regex_pattern_call(&mut self, regex: &regex::Regex, method: &str, args: &[PyVal]) -> Result<PyVal, String> {
+        let text_arg = |index: usize| -> Result<String, String> {
+            match args.get(index) {
+                Some(PyVal::Str(s)) => Ok(s.clone()),
+                Some(other) => Err(format!("TypeError: expected str, not '{}'", py_type_name(other))),
+                None => Err("TypeError: expected a string argument".to_string()),
+            }
+        };
+        let pos_arg = |index: usize| -> Result<usize, String> {
+            match args.get(index) {
+                None => Ok(0),
+                Some(PyVal::Int(n)) if *n >= 0 => Ok(*n as usize),
+                Some(_) => Err("TypeError: expected a non-negative integer position".to_string()),
+            }
+        };
+        match method {
+            "search" => {
+                let text = text_arg(0)?;
+                let pos = pos_arg(1)?;
+                Ok(match regex.captures_at(&text, pos.min(text.len())) {
+                    Some(caps) => regex_match_value(regex, &caps),
+                    None => PyVal::None,
+                })
+            }
+            "match" => {
+                let text = text_arg(0)?;
+                let pos = pos_arg(1)?;
+                Ok(match regex.captures_at(&text, pos.min(text.len())) {
+                    Some(caps) if caps.get(0).map(|m| m.start() == pos).unwrap_or(false) => regex_match_value(regex, &caps),
+                    _ => PyVal::None,
+                })
+            }
+            "fullmatch" => {
+                let text = text_arg(0)?;
+                Ok(match regex.captures(&text) {
+                    Some(caps) if caps.get(0).map(|m| m.start() == 0 && m.end() == text.len()).unwrap_or(false) => regex_match_value(regex, &caps),
+                    _ => PyVal::None,
+                })
+            }
+            "finditer" => {
+                let text = text_arg(0)?;
+                let pos = pos_arg(1)?;
+                let start_at = pos.min(text.len());
+                let items: Vec<PyVal> = regex.captures_iter(&text[start_at..]).map(|caps| regex_match_value(regex, &caps)).collect();
+                Ok(PyVal::Generator(GeneratorRef(std::sync::Arc::new(
+                    std::sync::Mutex::new(GeneratorData { items, index: 0 }),
+                ))))
+            }
+            "findall" => {
+                let text = text_arg(0)?;
+                let group_count = regex.captures_len().saturating_sub(1);
+                let mut out: Vec<PyVal> = Vec::new();
+                for caps in regex.captures_iter(&text) {
+                    if group_count == 0 {
+                        out.push(PyVal::Str(caps[0].to_string()));
+                    } else if group_count == 1 {
+                        out.push(PyVal::Str(caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_default()));
+                    } else {
+                        let row: Vec<PyVal> = (1..=group_count).map(|i| PyVal::Str(caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())).collect();
+                        out.push(PyVal::Tuple(row));
+                    }
+                }
+                Ok(PyVal::List(out))
+            }
+            "sub" => {
+                if args.len() < 2 {
+                    return Err("TypeError: sub expected at least 2 arguments (repl, string)".to_string());
+                }
+                let repl = match &args[0] {
+                    PyVal::Str(s) => s.clone(),
+                    _ => return Err("TypeError: sub replacement must be a string in this workspace".to_string()),
+                };
+                let text = text_arg(1)?;
+                let count_limit: usize = match args.get(2) {
+                    Some(PyVal::Int(n)) if *n >= 0 => *n as usize,
+                    _ => 0,
+                };
+                let mut output = String::new();
+                let mut last_end = 0usize;
+                let mut replaced = 0usize;
+                for caps in regex.captures_iter(&text) {
+                    let whole = caps.get(0).unwrap();
+                    if count_limit != 0 && replaced >= count_limit {
+                        break;
+                    }
+                    output.push_str(&text[last_end..whole.start()]);
+                    output.push_str(&expand_regex_repl(&repl, regex, &caps));
+                    last_end = whole.end();
+                    replaced += 1;
+                }
+                output.push_str(&text[last_end..]);
+                Ok(PyVal::Str(output))
+            }
+            "split" => {
+                if args.is_empty() {
+                    return Err("TypeError: split expected at least 1 argument (string)".to_string());
+                }
+                let text = text_arg(0)?;
+                let limit = match args.get(1) {
+                    Some(PyVal::Int(n)) if *n >= 0 => *n as usize,
+                    _ => 0,
+                };
+                let mut parts: Vec<PyVal> = Vec::new();
+                let mut last_end = 0usize;
+                let mut splits = 0usize;
+                for whole in regex.find_iter(&text) {
+                    if limit != 0 && splits >= limit {
+                        break;
+                    }
+                    parts.push(PyVal::Str(text[last_end..whole.start()].to_string()));
+                    last_end = whole.end();
+                    splits += 1;
+                }
+                parts.push(PyVal::Str(text[last_end..].to_string()));
+                Ok(PyVal::List(parts))
+            }
+            other => Err(format!("AttributeError: 're.Pattern' object has no attribute '{other}'")),
+        }
+    }
+
+    fn run_coroutine(&mut self, value: &PyVal) -> Result<PyVal, String> {
+        let PyVal::Coroutine { func, args, kwargs } = value else {
+            return Err(format!(
+                "TypeError: expected a coroutine, not '{}'",
+                py_type_name(value)
+            ));
+        };
+        let func = (**func).clone();
+        let args = args.clone();
+        let kwargs = kwargs.clone();
+        match &func {
+            PyVal::Builtin(name) if name == "asyncio.sleep" => {
+                let secs = match args.first() {
+                    Some(PyVal::Int(n)) => *n as f64,
+                    Some(PyVal::Float(f)) => *f,
+                    Some(PyVal::Bool(b)) => if *b { 1.0 } else { 0.0 },
+                    None => 0.0,
+                    Some(other) => return Err(format!("TypeError: sleep expected a number, not '{}'", py_type_name(other))),
+                };
+                if secs < 0.0 || !secs.is_finite() {
+                    return Err("ValueError: sleep length must be non-negative".to_string());
+                }
+                let real = secs.min(1.0);
+                if real > 0.0 {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(real));
+                }
+                Ok(PyVal::None)
+            }
+            PyVal::Builtin(name) if name == "asyncio.gather" => {
+                let mut results: Vec<PyVal> = Vec::with_capacity(args.len());
+                for awaitable in &args {
+                    results.push(self.run_coroutine(awaitable)?);
+                }
+                Ok(PyVal::Tuple(results))
+            }
+            PyVal::Builtin(name) if name == "asyncio.queue_put" => {
+                let queue = args.first().cloned().ok_or_else(|| "TypeError: queue_put expected a queue".to_string())?;
+                let item = args.get(1).cloned().ok_or_else(|| "TypeError: queue_put expected an item".to_string())?;
+                let PyVal::AsyncQueue(shared) = &queue else {
+                    return Err("TypeError: queue_put expected an asyncio.Queue".to_string());
+                };
+                shared.lock().map_err(|_| "RuntimeError: queue state is unavailable".to_string())?.push_back(item);
+                Ok(PyVal::None)
+            }
+            PyVal::Builtin(name) if name == "asyncio.queue_get" => {
+                let queue = args.first().cloned().ok_or_else(|| "TypeError: queue_get expected a queue".to_string())?;
+                let PyVal::AsyncQueue(shared) = &queue else {
+                    return Err("TypeError: queue_get expected an asyncio.Queue".to_string());
+                };
+                let mut guard = shared.lock().map_err(|_| "RuntimeError: queue state is unavailable".to_string())?;
+                match guard.pop_front() {
+                    Some(item) => Ok(item),
+                    None => Err("RuntimeError: asyncio.Queue.get would block in this workspace (queue is empty)".to_string()),
+                }
+            }
+            PyVal::Closure(closure) => self.call_closure_inner(closure.clone(), args, kwargs),
+            PyVal::Func(name) => {
+                let function = self.lookup_function(name).ok_or_else(|| self.name_error(name))?;
+                self.call_user_function_inner(function, args, kwargs)
+            }
+            other => Err(format!(
+                "TypeError: '{}' object is not callable as a coroutine",
+                py_type_name(other)
+            )),
         }
     }
 
@@ -7035,11 +12020,63 @@ impl Interp {
         args: Vec<PyVal>,
         kwargs: Vec<(String, PyVal)>,
     ) -> Result<PyVal, String> {
-        let allowed_kwargs = matches!(name, "print" | "sorted" | "dict" | "enumerate");
+        let allowed_kwargs = matches!(name, "print" | "sorted" | "dict" | "enumerate" | "open" | "json.dumps" | "dataclasses.field" | "int" | "functools.lru_cache" | "functools.partial" | "datetime.datetime" | "datetime.timedelta" | "logging.Formatter" | "csv.DictWriter" | "threading.Thread" | "concurrent.futures.ThreadPoolExecutor");
         if !allowed_kwargs {
             if let Some((kw, _)) = kwargs.first() {
                 return Err(format!("TypeError: {name}() got an unexpected keyword argument '{kw}'"));
             }
+        }
+        if let Some(wrapped_name) = name.strip_prefix("functools.wraps-decorator:") {
+            if args.len() != 1 {
+                return Err(format!(
+                    "TypeError: wraps expected exactly 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            return match &args[0] {
+                PyVal::Closure(closure) => {
+                    let mut function = closure.0.function.clone();
+                    let original_name = function.name.clone();
+                    function.name = wrapped_name.to_string();
+                    let mut aliases = closure.0.aliases.clone();
+                    if original_name != wrapped_name && !aliases.contains(&original_name) {
+                        aliases.push(original_name);
+                    }
+                    let value = PyVal::Closure(ClosureRef(std::sync::Arc::new(ClosureData {
+                        function: function.clone(),
+                        captured_scopes: closure.0.captured_scopes.clone(),
+                        attributes: closure.0.attributes.clone(),
+                        aliases,
+                    })));
+                    if function.id != 0 {
+                        self.closure_cache.insert(function.id, value.clone());
+                    }
+                    Ok(value)
+                }
+                other => Err(format!(
+                    "TypeError: wraps expected a function, not '{}'",
+                    py_type_name(other)
+                )),
+            };
+        }
+        if let Some(encoded) = name.strip_prefix("functools.lru_cache-decorator:") {
+            if args.len() != 1 || !kwargs.is_empty() {
+                return Err("TypeError: lru_cache decorator expected exactly one function".to_string());
+            }
+            let maxsize: Option<usize> = if encoded == "-1" {
+                None
+            } else {
+                encoded.parse::<usize>().ok()
+            };
+            let Some(maxsize) = Some(maxsize) else {
+                return Err("TypeError: lru_cache maxsize must be a non-negative integer or None".to_string());
+            };
+            return Ok(PyVal::CachedFunc {
+                func: Box::new(args[0].clone()),
+                cache: CacheMap(std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()))),
+                order: CacheOrder(std::sync::Arc::new(std::sync::Mutex::new(Vec::new()))),
+                maxsize,
+            });
         }
         match name {
             "print" => {
@@ -7092,7 +12129,24 @@ impl Interp {
                 if args.len() > 2 {
                     return Err(format!("TypeError: int() takes at most 2 arguments ({} given)", args.len()));
                 }
-                let base = if args.len() == 2 {
+                let mut base_from_kwarg: Option<u32> = None;
+                for (key, value) in &kwargs {
+                    if key == "base" {
+                        if args.len() == 2 {
+                            return Err("TypeError: int() got multiple values for argument 'base'".to_string());
+                        }
+                        base_from_kwarg = Some(match value {
+                            PyVal::Int(v) => *v as u32,
+                            PyVal::Bool(b) => *b as u32,
+                            _ => return Err("TypeError: int() base must be an integer".to_string()),
+                        });
+                    } else {
+                        return Err(format!("TypeError: int() got an unexpected keyword argument '{key}'"));
+                    }
+                }
+                let base = if let Some(base_kw) = base_from_kwarg {
+                    base_kw
+                } else if args.len() == 2 {
                     match &args[1] {
                         PyVal::Int(v) => *v as u32,
                         PyVal::Bool(b) => *b as u32,
@@ -7176,6 +12230,8 @@ impl Interp {
                     PyVal::List(items) => Ok(PyVal::Int(items.len() as i64)),
                     PyVal::Tuple(items) => Ok(PyVal::Int(items.len() as i64)),
                     PyVal::Dict(pairs) => Ok(PyVal::Int(pairs.len() as i64)),
+                    PyVal::Set(items) => Ok(PyVal::Int(items.len() as i64)),
+                    PyVal::Bytes(bytes) => Ok(PyVal::Int(bytes.len() as i64)),
                     PyVal::Instance(instance) => {
                         let class = instance.class()?;
                         let Some((owner, entry)) = find_method(&class, "__len__") else {
@@ -7245,15 +12301,34 @@ impl Interp {
                         args.len()
                     ));
                 }
-                let PyVal::Class(class) = &args[1] else {
-                    return Err(
-                        "TypeError: isinstance() arg 2 must be a class in this workspace"
-                            .to_string(),
-                    );
-                };
-                let matched = match &args[0] {
-                    PyVal::Instance(instance) => is_instance_of(instance, class)?,
-                    _ => false,
+                let matched = match &args[1] {
+                    PyVal::Builtin(type_name) => builtin_isinstance(&args[0], type_name)?,
+                    PyVal::Tuple(type_names) => {
+                        let mut any = false;
+                        for type_value in type_names {
+                            let hit = match type_value {
+                                PyVal::Builtin(type_name) => {
+                                    builtin_isinstance(&args[0], type_name)?
+                                }
+                                PyVal::Class(class) => self.isinstance_of(&args[0], class)?,
+                                _ => {
+                                    return Err("TypeError: isinstance() arg 2 must be a class in this workspace".to_string())
+                                }
+                            };
+                            if hit {
+                                any = true;
+                                break;
+                            }
+                        }
+                        any
+                    }
+                    PyVal::Class(class) => self.isinstance_of(&args[0], class)?,
+                    _ => {
+                        return Err(
+                            "TypeError: isinstance() arg 2 must be a class in this workspace"
+                                .to_string(),
+                        )
+                    }
                 };
                 Ok(PyVal::Bool(matched))
             }
@@ -7380,6 +12455,29 @@ impl Interp {
                 }
                 Ok(PyVal::List(items))
             }
+            "set" => {
+                if args.len() > 1 {
+                    return Err(format!(
+                        "TypeError: set expected at most 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let mut items: Vec<PyVal> = Vec::new();
+                if let Some(value) = args.first() {
+                    for item in iterable_to_vec(value)? {
+                        check_hashable(&item)?;
+                        if items.len() >= MAX_COLLECTION_ITEMS {
+                            return Err(
+                                "OverflowError: set is too large for this workspace".to_string(),
+                            );
+                        }
+                        if !items.iter().any(|existing| values_equal(existing, &item)) {
+                            items.push(item);
+                        }
+                    }
+                }
+                Ok(PyVal::Set(items))
+            }
             "list" => {
                 if args.len() > 1 {
                     return Err(format!("TypeError: list expected at most 1 argument, got {}", args.len()));
@@ -7475,6 +12573,7 @@ impl Interp {
                     return Err(format!("TypeError: sorted expected exactly 1 argument, got {}", args.len()));
                 }
                 let mut reverse = false;
+                let mut key_function: Option<PyVal> = None;
                 for (key, value) in &kwargs {
                     match (key.as_str(), value) {
                         ("reverse", PyVal::Bool(b)) => reverse = *b,
@@ -7484,6 +12583,7 @@ impl Interp {
                                 py_type_name(other)
                             ))
                         }
+                        ("key", callable) => key_function = Some(callable.clone()),
                         _ => {
                             return Err(format!(
                                 "TypeError: sorted() got an unexpected keyword argument '{key}'"
@@ -7491,9 +12591,1184 @@ impl Interp {
                         }
                     }
                 }
-                let mut items = iterable_to_vec(&args[0])?;
-                sort_values(&mut items, reverse)?;
-                Ok(PyVal::List(items))
+                let items = iterable_to_vec(&args[0])?;
+                match key_function {
+                    None => {
+                        let mut items = items;
+                        sort_values(&mut items, reverse)?;
+                        Ok(PyVal::List(items))
+                    }
+                    Some(key) => {
+                        let mut decorated: Vec<(PyVal, PyVal)> =
+                            Vec::with_capacity(items.len());
+                        for item in items {
+                            let sort_key = self.call_callable(
+                                key.clone(),
+                                vec![item.clone()],
+                                Vec::new(),
+                            )?;
+                            decorated.push((sort_key, item));
+                        }
+                        for pair in decorated.windows(2) {
+                            if ordering_values(&pair[0].0, &pair[1].0).is_none() {
+                                return Err(format!(
+                                    "TypeError: '<' not supported between instances of '{}' and '{}'",
+                                    py_type_name(&pair[1].0),
+                                    py_type_name(&pair[0].0)
+                                ));
+                            }
+                        }
+                        decorated.sort_by(|a, b| {
+                            let ordering =
+                                ordering_values(&a.0, &b.0).unwrap_or(std::cmp::Ordering::Equal);
+                            if reverse { ordering.reverse() } else { ordering }
+                        });
+                        Ok(PyVal::List(
+                            decorated.into_iter().map(|(_, item)| item).collect(),
+                        ))
+                    }
+                }
+            }
+            "open" => {
+                if args.is_empty() || args.len() > 3 {
+                    return Err(format!(
+                        "TypeError: open expected at most 3 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                for (key, _) in &kwargs {
+                    if key != "encoding" {
+                        return Err(format!(
+                            "TypeError: open() got an unexpected keyword argument '{key}'"
+                        ));
+                    }
+                }
+                let PyVal::Str(path) = &args[0] else {
+                    return Err(format!(
+                        "TypeError: path must be str, not '{}'",
+                        py_type_name(&args[0])
+                    ));
+                };
+                let mode = match args.get(1) {
+                    None => "r".to_string(),
+                    Some(PyVal::Str(m)) => m.clone(),
+                    Some(other) => {
+                        return Err(format!(
+                            "TypeError: mode must be str, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                if mode.contains('b') {
+                    return Err(format!(
+                        "ValueError: binary mode '{mode}' is not supported in this workspace; use text mode"
+                    ));
+                }
+                let (readable, writable, append) = match mode.as_str() {
+                    "r" => (true, false, false),
+                    "w" => (false, true, false),
+                    "a" => (false, true, true),
+                    "x" => (false, true, false),
+                    "r+" => (true, true, false),
+                    "w+" => (true, true, false),
+                    "a+" => (true, true, true),
+                    "x+" => (true, true, false),
+                    _ => return Err(format!("ValueError: invalid mode: '{mode}'")),
+                };
+                let exclusive = mode.starts_with('x');
+                if exclusive && self.files.contains_key(path) {
+                    return Err(format!("FileExistsError: [Errno 17] File exists: '{path}'"));
+                }
+                let content = if mode.starts_with('w') || exclusive {
+                    String::new()
+                } else {
+                    match self.files.get(path) {
+                        Some(existing) => existing.clone(),
+                        None => {
+                            return Err(format!(
+                                "FileNotFoundError: [Errno 2] No such file or directory: '{path}'"
+                            ))
+                        }
+                    }
+                };
+                self.files.insert(path.clone(), content.clone());
+                let pos = if append { content.chars().count() } else { 0 };
+                Ok(PyVal::File(FileRef(std::sync::Arc::new(std::sync::Mutex::new(
+                    FileData {
+                        path: path.clone(),
+                        content,
+                        pos,
+                        readable,
+                        writable,
+                        append,
+                        closed: false,
+                    },
+                )))))
+            }
+            "functools.wraps" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: wraps expected exactly 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let wrapped_name = match &args[0] {
+                    PyVal::Closure(closure) => closure.0.function.name.clone(),
+                    PyVal::Func(function) => function.clone(),
+                    PyVal::Builtin(function) => function.clone(),
+                    other => {
+                        return Err(format!(
+                            "TypeError: wraps expected a function, not '{}'",
+                            py_type_name(other)
+                        ))
+                    }
+                };
+                Ok(PyVal::Builtin(format!(
+                    "functools.wraps-decorator:{wrapped_name}"
+                )))
+            }
+            "functools.reduce" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(format!(
+                        "TypeError: reduce expected 2 or 3 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let items = iterable_to_vec(&args[1])?;
+                let mut iterator = items.into_iter();
+                let mut accumulator = if args.len() == 3 {
+                    args[2].clone()
+                } else {
+                    match iterator.next() {
+                        Some(first) => first,
+                        None => {
+                            return Err(
+                                "TypeError: reduce() of empty sequence with no initial value"
+                                    .to_string(),
+                            )
+                        }
+                    }
+                };
+                for item in iterator {
+                    accumulator =
+                        self.call_callable(args[0].clone(), vec![accumulator, item], Vec::new())?;
+                }
+                Ok(accumulator)
+            }
+            "functools.partial" => {
+                if args.is_empty() {
+                    return Err(
+                        "TypeError: partial expected at least 1 argument: a callable".to_string(),
+                    );
+                }
+                if !matches!(
+                    &args[0],
+                    PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_) | PyVal::Class(_) | PyVal::Partial { .. } | PyVal::CachedFunc { .. }
+                ) {
+                    return Err(format!(
+                        "TypeError: partial expected a callable, not '{}'",
+                        py_type_name(&args[0])
+                    ));
+                }
+                Ok(PyVal::Partial {
+                    func: Box::new(args[0].clone()),
+                    args: args[1..].to_vec(),
+                    kwargs: kwargs.clone(),
+                })
+            }
+            "functools.lru_cache" => {
+                // Bare @lru_cache: the sole argument is the function.
+                if args.len() == 1 && kwargs.is_empty() && matches!(&args[0], PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_)) {
+                    return Ok(PyVal::CachedFunc {
+                        func: Box::new(args[0].clone()),
+                        cache: CacheMap(std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()))),
+                        order: CacheOrder(std::sync::Arc::new(std::sync::Mutex::new(Vec::new()))),
+                        maxsize: Some(128),
+                    });
+                }
+                if !args.is_empty() {
+                    return Err(format!(
+                        "TypeError: lru_cache expected at most 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let mut encoded = "128".to_string();
+                for (key, value) in &kwargs {
+                    match key.as_str() {
+                        "maxsize" => {
+                            encoded = match value {
+                                PyVal::None => "-1".to_string(),
+                                PyVal::Int(n) if *n >= 0 => n.to_string(),
+                                _ => {
+                                    return Err(
+                                        "TypeError: lru_cache maxsize must be a non-negative integer or None"
+                                            .to_string(),
+                                    )
+                                }
+                            };
+                        }
+                        "typed" => {
+                            if !matches!(value, PyVal::Bool(false)) {
+                                return Err(
+                                    "TypeError: lru_cache(typed=True) is not supported in this workspace"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                        _ => {
+                            return Err(format!(
+                                "TypeError: lru_cache() got an unexpected keyword argument '{key}'"
+                            ))
+                        }
+                    }
+                }
+                Ok(PyVal::Builtin(format!(
+                    "functools.lru_cache-decorator:{encoded}"
+                )))
+            }
+            "itertools.count" => {
+                let numeric = |value: &PyVal| -> Result<f64, String> {
+                    match value {
+                        PyVal::Int(n) => Ok(*n as f64),
+                        PyVal::Float(f) => Ok(*f),
+                        PyVal::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+                        other => Err(format!(
+                            "TypeError: count expected a number, not '{}'",
+                            py_type_name(other)
+                        )),
+                    }
+                };
+                if args.len() > 2 {
+                    return Err(format!("TypeError: count expected at most 2 arguments, got {}", args.len()));
+                }
+                let start = if args.is_empty() { 0.0 } else { numeric(&args[0])? };
+                let step = if args.len() == 2 { numeric(&args[1])? } else { 1.0 };
+                Ok(PyVal::Counter {
+                    current: SharedF64(std::sync::Arc::new(std::sync::Mutex::new(start))),
+                    step,
+                })
+            }
+            "itertools.chain" => {
+                let mut items: Vec<PyVal> = Vec::new();
+                for arg in &args {
+                    items.extend(iterable_to_vec(arg)?);
+                    if items.len() > MAX_COLLECTION_ITEMS {
+                        return Err("OverflowError: chain() sequence is too large for this workspace".to_string());
+                    }
+                }
+                Ok(PyVal::Generator(GeneratorRef(std::sync::Arc::new(
+                    std::sync::Mutex::new(GeneratorData { items, index: 0 }),
+                ))))
+            }
+            "itertools.cycle" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: cycle expected exactly 1 argument, got {}", args.len()));
+                }
+                let items = iterable_to_vec(&args[0])?;
+                Ok(PyVal::Cycle {
+                    items: std::sync::Arc::new(items),
+                    index: SharedUsize(std::sync::Arc::new(std::sync::Mutex::new(0))),
+                })
+            }
+            "itertools.repeat" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!("TypeError: repeat expected 1 or 2 arguments, got {}", args.len()));
+                }
+                let remaining = if args.len() == 2 {
+                    match &args[1] {
+                        PyVal::Int(n) if *n >= 0 => *n,
+                        _ => return Err("TypeError: repeat times must be a non-negative integer".to_string()),
+                    }
+                } else {
+                    -1
+                };
+                Ok(PyVal::Repeat {
+                    value: Box::new(args[0].clone()),
+                    remaining: SharedI64(std::sync::Arc::new(std::sync::Mutex::new(remaining))),
+                })
+            }
+            "itertools.islice" => {
+                if args.len() < 2 || args.len() > 4 {
+                    return Err(format!("TypeError: islice expected 2 to 4 arguments, got {}", args.len()));
+                }
+                let to_usize = |value: &PyVal| -> Result<usize, String> {
+                    match value {
+                        PyVal::Int(n) if *n >= 0 => Ok(*n as usize),
+                        PyVal::Bool(b) => Ok(if *b { 1 } else { 0 }),
+                        _ => Err("TypeError: islice indices must be non-negative integers".to_string()),
+                    }
+                };
+                let (start, stop, step) = match args.len() {
+                    2 => (0usize, to_usize(&args[1])?, 1usize),
+                    3 => (to_usize(&args[1])?, to_usize(&args[2])?, 1usize),
+                    _ => (to_usize(&args[1])?, to_usize(&args[2])?, to_usize(&args[3])?),
+                };
+                if step == 0 {
+                    return Err("ValueError: islice step must be positive".to_string());
+                }
+                let items = self.pull_slice(&args[0], start, stop, step)?;
+                Ok(PyVal::Generator(GeneratorRef(std::sync::Arc::new(
+                    std::sync::Mutex::new(GeneratorData { items, index: 0 }),
+                ))))
+            }
+            "time.perf_counter" | "time.monotonic" => {
+                if !args.is_empty() {
+                    return Err(format!("TypeError: {} expected no arguments", name));
+                }
+                static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                let start = START.get_or_init(std::time::Instant::now);
+                Ok(PyVal::Float(start.elapsed().as_secs_f64()))
+            }
+            "time.time" => {
+                if !args.is_empty() {
+                    return Err("TypeError: time expected no arguments".to_string());
+                }
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                Ok(PyVal::Float(secs))
+            }
+            "time.sleep" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: sleep expected exactly 1 argument, got {}", args.len()));
+                }
+                let secs = match &args[0] {
+                    PyVal::Int(n) => *n as f64,
+                    PyVal::Float(f) => *f,
+                    _ => return Err("TypeError: sleep expected a number".to_string()),
+                };
+                if secs < 0.0 || !secs.is_finite() {
+                    return Err("ValueError: sleep length must be non-negative".to_string());
+                }
+                let real = secs.min(1.0);
+                if real > 0.0 {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(real));
+                }
+                Ok(PyVal::None)
+            }
+            "math.factorial" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: factorial expected exactly 1 argument, got {}", args.len()));
+                }
+                let n = match &args[0] {
+                    PyVal::Int(v) => *v,
+                    PyVal::Bool(b) => *b as i64,
+                    other => return Err(format!("TypeError: factorial expected an integer, not '{}'", py_type_name(other))),
+                };
+                if n < 0 {
+                    return Err("ValueError: factorial() not defined for negative values".to_string());
+                }
+                let mut result: i64 = 1;
+                for factor in 2..=n {
+                    result = result.checked_mul(factor).ok_or_else(|| "OverflowError: factorial result is too large for this workspace".to_string())?;
+                }
+                Ok(PyVal::Int(result))
+            }
+            "math.sqrt" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: sqrt expected exactly 1 argument, got {}", args.len()));
+                }
+                let n = match &args[0] {
+                    PyVal::Int(v) => *v as f64,
+                    PyVal::Float(f) => *f,
+                    PyVal::Bool(b) => if *b { 1.0 } else { 0.0 },
+                    other => return Err(format!("TypeError: sqrt expected a number, not '{}'", py_type_name(other))),
+                };
+                if n < 0.0 {
+                    return Err("ValueError: math domain error".to_string());
+                }
+                Ok(PyVal::Float(n.sqrt()))
+            }
+            "math.isqrt" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: isqrt expected exactly 1 argument, got {}", args.len()));
+                }
+                let n = match &args[0] {
+                    PyVal::Int(v) => *v,
+                    PyVal::Bool(b) => *b as i64,
+                    other => return Err(format!("TypeError: isqrt expected an integer, not '{}'", py_type_name(other))),
+                };
+                if n < 0 {
+                    return Err("ValueError: isqrt() not defined for negative values".to_string());
+                }
+                let mut root = (n as f64).sqrt() as i64;
+                while (root + 1).checked_mul(root + 1).map(|v| v <= n).unwrap_or(false) { root += 1; }
+                while root.checked_mul(root).map(|v| v > n).unwrap_or(false) { root -= 1; }
+                Ok(PyVal::Int(root))
+            }
+            "math.gcd" => {
+                if args.len() != 2 {
+                    return Err(format!("TypeError: gcd expected exactly 2 arguments, got {}", args.len()));
+                }
+                let to_int = |value: &PyVal| -> Result<i128, String> {
+                    match value {
+                        PyVal::Int(v) => Ok(*v as i128),
+                        PyVal::Bool(b) => Ok(*b as i128),
+                        other => Err(format!("TypeError: gcd expected integers, not '{}'", py_type_name(other))),
+                    }
+                };
+                let mut a = to_int(&args[0])?.abs();
+                let mut b = to_int(&args[1])?.abs();
+                while b != 0 { let r = a % b; a = b; b = r; }
+                if a > i64::MAX as i128 {
+                    return Err("OverflowError: gcd result is too large for this workspace".to_string());
+                }
+                Ok(PyVal::Int(a as i64))
+            }
+            "io.StringIO" => {
+                if args.len() > 1 {
+                    return Err(format!("TypeError: StringIO expected at most 1 argument, got {}", args.len()));
+                }
+                let initial = match args.first() {
+                    Some(PyVal::Str(s)) => s.clone(),
+                    Some(other) => return Err(format!("TypeError: StringIO initial value must be str, not '{}'", py_type_name(other))),
+                    None => String::new(),
+                };
+                Ok(PyVal::StringIO(StringIORef(std::sync::Arc::new(std::sync::Mutex::new(StringIOData {
+                    content: initial,
+                    pos: 0,
+                })))))
+            }
+            "logging.getLogger" => {
+                if args.len() > 1 {
+                    return Err(format!("TypeError: getLogger expected at most 1 argument, got {}", args.len()));
+                }
+                let name = match args.first() {
+                    Some(PyVal::Str(s)) => s.clone(),
+                    Some(PyVal::None) | None => "root".to_string(),
+                    Some(other) => return Err(format!("TypeError: getLogger expected str, not '{}'", py_type_name(other))),
+                };
+                Ok(self.get_or_create_logger(&name))
+            }
+            "logging.StreamHandler" => {
+                if args.len() > 1 {
+                    return Err(format!("TypeError: StreamHandler expected at most 1 argument, got {}", args.len()));
+                }
+                let stream = match args.first() {
+                    Some(value) => value.clone(),
+                    None => PyVal::StringIO(StringIORef(std::sync::Arc::new(std::sync::Mutex::new(StringIOData {
+                        content: String::new(),
+                        pos: 0,
+                    })))),
+                };
+                Ok(PyVal::LogHandler(LogHandlerRef(std::sync::Arc::new(std::sync::Mutex::new(LogHandlerData {
+                    stream,
+                    formatter: None,
+                    level: 0,
+                })))))
+            }
+            "logging.Formatter" => {
+                if args.len() > 1 {
+                    return Err(format!("TypeError: Formatter expected at most 1 argument, got {}", args.len()));
+                }
+                let format = match args.first() {
+                    Some(PyVal::Str(s)) => s.clone(),
+                    Some(PyVal::None) | None => "%(levelname)s:%(name)s:%(message)s".to_string(),
+                    Some(other) => return Err(format!("TypeError: Formatter expected str, not '{}'", py_type_name(other))),
+                };
+                Ok(PyVal::LogFormatter(format))
+            }
+            "re.compile" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: compile expected exactly 1 argument (pattern), got {}", args.len()));
+                }
+                let pattern = match &args[0] {
+                    PyVal::RegexPattern { pattern, .. } => pattern.clone(),
+                    PyVal::Str(s) => s.clone(),
+                    other => return Err(format!("TypeError: expected str, not '{}'", py_type_name(other))),
+                };
+                let compiled = regex::Regex::new(&pattern).map_err(|e| format!("re.error: {e}"))?;
+                Ok(PyVal::RegexPattern { pattern, regex: RegexRef(std::sync::Arc::new(compiled)) })
+            }
+            "re.search" | "re.match" | "re.fullmatch" | "re.findall" | "re.finditer" | "re.sub" | "re.split" => {
+                if args.len() < 2 {
+                    return Err(format!("TypeError: {} expected at least 2 arguments (pattern, string)", name));
+                }
+                let pattern = match &args[0] {
+                    PyVal::Str(s) => s.clone(),
+                    other => return Err(format!("TypeError: expected str, not '{}'", py_type_name(other))),
+                };
+                let compiled = regex::Regex::new(&pattern).map_err(|e| format!("re.error: {e}"))?;
+                let method = &name["re.".len()..];
+                self.regex_pattern_call(&compiled, method, &args[1..])
+            }
+            "csv.reader" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: reader expected exactly 1 argument, got {}", args.len()));
+                }
+                let text = self.stream_read_all(&args[0])?;
+                let rows: Vec<PyVal> = csv_parse_rows(&text).into_iter().map(|row| PyVal::List(row.into_iter().map(PyVal::Str).collect())).collect();
+                Ok(PyVal::CsvRows {
+                    rows: SharedRows(std::sync::Arc::new(std::sync::Mutex::new(rows))),
+                    index: SharedUsize(std::sync::Arc::new(std::sync::Mutex::new(0))),
+                })
+            }
+            "csv.DictReader" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: DictReader expected exactly 1 argument, got {}", args.len()));
+                }
+                let text = self.stream_read_all(&args[0])?;
+                let parsed = csv_parse_rows(&text);
+                let mut iter = parsed.into_iter();
+                let header = iter.next().unwrap_or_default();
+                let rows: Vec<PyVal> = iter.map(|row| {
+                    let pairs: Vec<(PyVal, PyVal)> = header.iter().enumerate().map(|(i, key)| {
+                        (PyVal::Str(key.clone()), PyVal::Str(row.get(i).cloned().unwrap_or_default()))
+                    }).collect();
+                    PyVal::Dict(pairs)
+                }).collect();
+                Ok(PyVal::CsvRows {
+                    rows: SharedRows(std::sync::Arc::new(std::sync::Mutex::new(rows))),
+                    index: SharedUsize(std::sync::Arc::new(std::sync::Mutex::new(0))),
+                })
+            }
+            "csv.writer" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: writer expected exactly 1 argument, got {}", args.len()));
+                }
+                Ok(PyVal::CsvWriter { stream: Box::new(args[0].clone()), fieldnames: None })
+            }
+            "csv.DictWriter" => {
+                let fieldnames = if args.len() >= 2 {
+                    iterable_to_vec(&args[1])?.iter().map(|v| match v { PyVal::Str(s) => Ok(s.clone()), other => Err(format!("TypeError: fieldnames must be strings, not '{}'", py_type_name(other))) }).collect::<Result<Vec<String>, String>>()?
+                } else if let Some((_, value)) = kwargs.iter().find(|(k, _)| k == "fieldnames") {
+                    iterable_to_vec(value)?.iter().map(|v| match v { PyVal::Str(s) => Ok(s.clone()), other => Err(format!("TypeError: fieldnames must be strings, not '{}'", py_type_name(other))) }).collect::<Result<Vec<String>, String>>()?
+                } else {
+                    return Err("TypeError: DictWriter requires fieldnames".to_string());
+                };
+                Ok(PyVal::CsvWriter { stream: Box::new(args[0].clone()), fieldnames: Some(fieldnames) })
+            }
+            "chr" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: chr expected exactly 1 argument, got {}", args.len()));
+                }
+                let code = match &args[0] {
+                    PyVal::Int(n) => *n,
+                    PyVal::Bool(b) => *b as i64,
+                    other => return Err(format!("TypeError: chr expected an integer, not '{}'", py_type_name(other))),
+                };
+                match u32::try_from(code).ok().and_then(char::from_u32) {
+                    Some(ch) => Ok(PyVal::Str(ch.to_string())),
+                    None => Err("ValueError: chr() arg not in range(0x110000)".to_string()),
+                }
+            }
+            "ord" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: ord expected exactly 1 argument, got {}", args.len()));
+                }
+                match &args[0] {
+                    PyVal::Str(s) if s.chars().count() == 1 => Ok(PyVal::Int(s.chars().next().unwrap() as i64)),
+                    PyVal::Str(_) => Err("TypeError: ord expected a character, but string of length > 1 found".to_string()),
+                    other => Err(format!("TypeError: ord expected a character, not '{}'", py_type_name(other))),
+                }
+            }
+            "hash" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: hash expected exactly 1 argument, got {}", args.len()));
+                }
+                if let PyVal::Instance(instance) = &args[0] {
+                    let class = instance.class()?;
+                    if let Some((owner, entry)) = find_method(&class, "__hash__") {
+                        if matches!(entry.access, MethodAccess::Plain) {
+                            let result = self.call_method_entry(owner, instance.clone(), entry.function, vec![args[0].clone()], Vec::new())?;
+                            return match result {
+                                PyVal::Int(n) => Ok(PyVal::Int(n)),
+                                other => Err(format!("TypeError: __hash__ should return an integer, not '{}'", py_type_name(&other))),
+                            };
+                        }
+                    }
+                    if find_method(&class, "__eq__").is_some() {
+                        return Err(format!("TypeError: unhashable type: '{}'", class.0.name));
+                    }
+                    let key = format!("instance:{}", py_to_str(&args[0]));
+                    let mut hash: u64 = 0xcbf29ce484222325;
+                    for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
+                    return Ok(PyVal::Int(hash as i64));
+                }
+                check_hashable(&args[0])?;
+                let key = py_repr(&args[0]);
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
+                Ok(PyVal::Int(hash as i64))
+            }
+            "types.ModuleType" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: ModuleType expected exactly 1 argument (name), got {}", args.len()));
+                }
+                let name = match &args[0] {
+                    PyVal::Str(s) => s.clone(),
+                    other => return Err(format!("TypeError: ModuleType expected str name, not '{}'", py_type_name(other))),
+                };
+                Ok(PyVal::ModuleObject(ModuleObjRef(std::sync::Arc::new(std::sync::Mutex::new(ModuleObjData {
+                    name,
+                    attrs: std::collections::HashMap::new(),
+                })))))
+            }
+            "datetime.datetime" => {
+                let int_arg = |value: &PyVal| -> Result<i64, String> {
+                    match value {
+                        PyVal::Int(n) => Ok(*n),
+                        PyVal::Bool(b) => Ok(*b as i64),
+                        PyVal::Float(f) if f.fract() == 0.0 => Ok(*f as i64),
+                        other => Err(format!("TypeError: expected an integer, not '{}'", py_type_name(other))),
+                    }
+                };
+                if args.len() < 3 {
+                    return Err(format!("TypeError: datetime expected at least 3 arguments (year, month, day), got {}", args.len()));
+                }
+                let names = ["year", "month", "day", "hour", "minute", "second", "microsecond"];
+                let mut parts: Vec<i64> = vec![0, 0, 0, 0, 0, 0, 0];
+                let mut aware = false;
+                for (i, value) in args.iter().enumerate().take(7) {
+                    if i == 6 {
+                        if let PyVal::Builtin(b) = value {
+                            if b == "datetime.timezone.utc" { aware = true; continue; }
+                        }
+                        if matches!(value, PyVal::None) { continue; }
+                    }
+                    parts[i] = int_arg(value)?;
+                }
+                if let Some(PyVal::Builtin(b)) = args.get(7) {
+                    if b == "datetime.timezone.utc" { aware = true; }
+                }
+                for (key, value) in &kwargs {
+                    match key.as_str() {
+                        "year" | "month" | "day" | "hour" | "minute" | "second" | "microsecond" => {
+                            let idx = names.iter().position(|n| *n == key).unwrap();
+                            parts[idx] = int_arg(value)?;
+                        }
+                        "tzinfo" => match value {
+                            PyVal::Builtin(b) if b == "datetime.timezone.utc" => aware = true,
+                            PyVal::None => aware = false,
+                            _ => return Err("TypeError: tzinfo must be timezone.utc or None in this workspace".to_string()),
+                        },
+                        "fold" => {}
+                        _ => return Err(format!("TypeError: datetime got an unexpected keyword argument '{key}'")),
+                    }
+                }
+                let (secs, nanos) = datetime_from_parts(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6])?;
+                Ok(PyVal::DateTime { unix_secs: secs, nanos, aware })
+            }
+            "datetime.datetime.strptime" => {
+                if args.len() != 2 {
+                    return Err(format!("TypeError: strptime expected exactly 2 arguments, got {}", args.len()));
+                }
+                let (text, fmt) = match (&args[0], &args[1]) {
+                    (PyVal::Str(t), PyVal::Str(f)) => (t.clone(), f.clone()),
+                    _ => return Err("TypeError: strptime expected str arguments".to_string()),
+                };
+                let chrono_fmt = fmt.replace("%f", "%.f");
+                let parsed = chrono::NaiveDateTime::parse_from_str(&text, &chrono_fmt)
+                    .map_err(|e| format!("ValueError: time data '{text}' does not match format '{fmt}': {e}"))?;
+                use chrono::TimeZone;
+                let dt = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(parsed, chrono::Utc);
+                Ok(PyVal::DateTime { unix_secs: dt.timestamp(), nanos: dt.timestamp_subsec_nanos(), aware: false })
+            }
+            "datetime.datetime.now" => {
+                let aware = matches!(args.first(), Some(PyVal::Builtin(b)) if b == "datetime.timezone.utc");
+                let now = chrono::Utc::now();
+                Ok(PyVal::DateTime { unix_secs: now.timestamp(), nanos: now.timestamp_subsec_nanos(), aware })
+            }
+            "datetime.datetime.utcnow" => {
+                let now = chrono::Utc::now();
+                Ok(PyVal::DateTime { unix_secs: now.timestamp(), nanos: now.timestamp_subsec_nanos(), aware: false })
+            }
+            "datetime.datetime.today" => {
+                let now = chrono::Utc::now().naive_utc().date().and_hms_opt(0, 0, 0).unwrap();
+                let dt = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(now, chrono::Utc);
+                Ok(PyVal::DateTime { unix_secs: dt.timestamp(), nanos: 0, aware: false })
+            }
+            "datetime.datetime.fromtimestamp" => {
+                if args.is_empty() {
+                    return Err("TypeError: fromtimestamp expected at least 1 argument".to_string());
+                }
+                let secs_f = match &args[0] {
+                    PyVal::Int(n) => *n as f64,
+                    PyVal::Float(f) => *f,
+                    _ => return Err("TypeError: fromtimestamp expected a number".to_string()),
+                };
+                let aware = matches!(args.get(1), Some(PyVal::Builtin(b)) if b == "datetime.timezone.utc");
+                let whole = secs_f.trunc() as i64;
+                let nanos = ((secs_f.fract().abs()) * 1_000_000_000.0) as u32;
+                Ok(PyVal::DateTime { unix_secs: whole, nanos, aware })
+            }
+            "datetime.date" => {
+                if args.len() != 3 {
+                    return Err(format!("TypeError: date expected exactly 3 arguments, got {}", args.len()));
+                }
+                let to_int = |v: &PyVal| -> Result<i64, String> { match v { PyVal::Int(n) => Ok(*n), _ => Err("TypeError: date expected integer arguments".to_string()) } };
+                let (secs, nanos) = datetime_from_parts(to_int(&args[0])?, to_int(&args[1])?, to_int(&args[2])?, 0, 0, 0, 0)?;
+                Ok(PyVal::DateTime { unix_secs: secs, nanos, aware: false })
+            }
+            "datetime.timedelta" => {
+                let weights: [(&str, i64); 7] = [("days", 86_400_000_000), ("seconds", 1_000_000), ("microseconds", 1), ("milliseconds", 1_000), ("minutes", 60_000_000), ("hours", 3_600_000_000), ("weeks", 604_800_000_000)];
+                let mut total: i128 = 0;
+                for (i, (key, weight)) in weights.iter().enumerate() {
+                    let raw = if i < args.len() { Some(&args[i]) } else { kwargs.iter().find(|(k, _)| k == key).map(|(_, v)| v) };
+                    if let Some(value) = raw {
+                        let n = match value { PyVal::Int(v) => *v as i128, PyVal::Float(f) => *f as i128, PyVal::Bool(b) => *b as i128, other => return Err(format!("TypeError: timedelta expected a number, not '{}'", py_type_name(other))) };
+                        total += n * (*weight as i128);
+                    }
+                }
+                for (key, _) in &kwargs {
+                    if !weights.iter().any(|(name, _)| name == &key.as_str()) {
+                        return Err(format!("TypeError: timedelta got an unexpected keyword argument '{key}'"));
+                    }
+                }
+                if total > i64::MAX as i128 || total < i64::MIN as i128 {
+                    return Err("OverflowError: timedelta is too large for this workspace".to_string());
+                }
+                Ok(PyVal::TimeDelta { micros: total as i64 })
+            }
+            "datetime.timezone" => Err("PermissionError: only timezone.utc is supported in this workspace".to_string()),
+            "struct.pack" => {
+                if args.is_empty() {
+                    return Err("TypeError: pack expected at least 1 argument (format)".to_string());
+                }
+                let fmt = match &args[0] { PyVal::Str(s) => s.clone(), other => return Err(format!("TypeError: pack expected a format string, not '{}'", py_type_name(other))) };
+                let (big_endian, fields) = parse_struct_format(&fmt)?;
+                let mut out: Vec<u8> = Vec::new();
+                let mut index = 1usize;
+                for field in &fields {
+                    for _ in 0..field.count {
+                        match field.kind {
+                            'x' => out.push(0),
+                            'B' | 'b' | 'H' | 'h' | 'I' | 'i' | 'Q' | 'q' => {
+                                let value = args.get(index).ok_or_else(|| "struct.error: pack expected more arguments".to_string())?;
+                                index += 1;
+                                let n = match value { PyVal::Int(v) => *v, PyVal::Bool(b) => *b as i64, _ => return Err("struct.error: expected an integer argument".to_string()) };
+                                let (bytes,): (Vec<u8>,) = match field.kind {
+                                    'B' => { if !(0..=255).contains(&n) { return Err("struct.error: ubyte out of range".to_string()); } (vec![n as u8],) }
+                                    'b' => { if !(-128..=127).contains(&n) { return Err("struct.error: byte out of range".to_string()); } (vec![n as u8],) }
+                                    'H' => { if !(0..=65535).contains(&n) { return Err("struct.error: ushort out of range".to_string()); } (if big_endian { (n as u16).to_be_bytes().to_vec() } else { (n as u16).to_le_bytes().to_vec() },) }
+                                    'h' => { if !(-32768..=32767).contains(&n) { return Err("struct.error: short out of range".to_string()); } (if big_endian { (n as i16).to_be_bytes().to_vec() } else { (n as i16).to_le_bytes().to_vec() },) }
+                                    'I' => { if !(0..=4294967295).contains(&n) { return Err("struct.error: uint out of range".to_string()); } (if big_endian { (n as u32).to_be_bytes().to_vec() } else { (n as u32).to_le_bytes().to_vec() },) }
+                                    'i' => { if !(-2147483648..=2147483647).contains(&n) { return Err("struct.error: int out of range".to_string()); } (if big_endian { (n as i32).to_be_bytes().to_vec() } else { (n as i32).to_le_bytes().to_vec() },) }
+                                    'Q' => { if n < 0 { return Err("struct.error: ulonglong out of range".to_string()); } (if big_endian { (n as u64).to_be_bytes().to_vec() } else { (n as u64).to_le_bytes().to_vec() },) }
+                                    _ => { (if big_endian { n.to_be_bytes().to_vec() } else { n.to_le_bytes().to_vec() },) }
+                                };
+                                out.extend(bytes);
+                            }
+                            'f' | 'd' => {
+                                let value = args.get(index).ok_or_else(|| "struct.error: pack expected more arguments".to_string())?;
+                                index += 1;
+                                let f = match value { PyVal::Int(v) => *v as f64, PyVal::Float(x) => *x, _ => return Err("struct.error: expected a float argument".to_string()) };
+                                if field.kind == 'f' {
+                                    out.extend(if big_endian { (f as f32).to_be_bytes() } else { (f as f32).to_le_bytes() });
+                                } else {
+                                    out.extend(if big_endian { f.to_be_bytes() } else { f.to_le_bytes() });
+                                }
+                            }
+                            's' => {
+                                let value = args.get(index).ok_or_else(|| "struct.error: pack expected more arguments".to_string())?;
+                                index += 1;
+                                let mut bytes: Vec<u8> = match value {
+                                    PyVal::Str(s) => s.as_bytes().to_vec(),
+                                    PyVal::Bytes(b) => b.clone(),
+                                    _ => return Err("struct.error: expected a string or bytes argument".to_string()),
+                                };
+                                bytes.resize(field.count, 0);
+                                out.extend(bytes);
+                            }
+                            'c' => {
+                                let value = args.get(index).ok_or_else(|| "struct.error: pack expected more arguments".to_string())?;
+                                index += 1;
+                                let byte = match value {
+                                    PyVal::Bytes(b) if b.len() == 1 => b[0],
+                                    PyVal::Str(s) if s.len() == 1 => s.as_bytes()[0],
+                                    _ => return Err("struct.error: expected a one-byte string".to_string()),
+                                };
+                                out.push(byte);
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+                if index != args.len() {
+                    return Err("struct.error: pack expected more arguments".to_string());
+                }
+                Ok(PyVal::Bytes(out))
+            }
+            "struct.unpack" => {
+                if args.len() != 2 {
+                    return Err(format!("TypeError: unpack expected exactly 2 arguments, got {}", args.len()));
+                }
+                let fmt = match &args[0] { PyVal::Str(s) => s.clone(), other => return Err(format!("TypeError: unpack expected a format string, not '{}'", py_type_name(other))) };
+                let data: Vec<u8> = match &args[1] {
+                    PyVal::Bytes(b) => b.clone(),
+                    PyVal::Str(s) => s.as_bytes().to_vec(),
+                    PyVal::List(items) => items.iter().map(|v| match v { PyVal::Int(n) if (0..=255).contains(n) => Ok(*n as u8), _ => Err("TypeError: unpack expected a bytes-like object".to_string()) }).collect::<Result<Vec<u8>, String>>()?,
+                    other => return Err(format!("TypeError: unpack expected a bytes-like object, not '{}'", py_type_name(other))),
+                };
+                let (big_endian, fields) = parse_struct_format(&fmt)?;
+                let total: usize = fields.iter().map(struct_field_size).sum();
+                if data.len() != total {
+                    return Err(format!("struct.error: unpack requires a buffer of {total} bytes"));
+                }
+                let mut values: Vec<PyVal> = Vec::new();
+                let mut offset = 0usize;
+                for field in &fields {
+                    for _ in 0..field.count {
+                        match field.kind {
+                            'x' => offset += 1,
+                            'B' => { values.push(PyVal::Int(data[offset] as i64)); offset += 1; }
+                            'b' => { values.push(PyVal::Int(data[offset] as i8 as i64)); offset += 1; }
+                            'H' | 'h' | 'I' | 'i' | 'Q' | 'q' => {
+                                let size = struct_field_size(&StructField { kind: field.kind, count: 1 });
+                                let slice = &data[offset..offset + size];
+                                let mut arr = [0u8; 8];
+                                arr[..size].copy_from_slice(slice);
+                                let value = match field.kind {
+                                    'H' => PyVal::Int(if big_endian { u16::from_be_bytes(arr[..2].try_into().unwrap()) as i64 } else { u16::from_le_bytes(arr[..2].try_into().unwrap()) as i64 }),
+                                    'h' => PyVal::Int(if big_endian { i16::from_be_bytes(arr[..2].try_into().unwrap()) as i64 } else { i16::from_le_bytes(arr[..2].try_into().unwrap()) as i64 }),
+                                    'I' => PyVal::Int(if big_endian { u32::from_be_bytes(arr[..4].try_into().unwrap()) as i64 } else { u32::from_le_bytes(arr[..4].try_into().unwrap()) as i64 }),
+                                    'i' => PyVal::Int(if big_endian { i32::from_be_bytes(arr[..4].try_into().unwrap()) as i64 } else { i32::from_le_bytes(arr[..4].try_into().unwrap()) as i64 }),
+                                    'Q' => PyVal::Int(if big_endian { u64::from_be_bytes(arr) as i64 } else { u64::from_le_bytes(arr) as i64 }),
+                                    _ => PyVal::Int(if big_endian { i64::from_be_bytes(arr) } else { i64::from_le_bytes(arr) }),
+                                };
+                                values.push(value);
+                                offset += size;
+                            }
+                            'f' => { let slice: [u8; 4] = data[offset..offset + 4].try_into().unwrap(); values.push(PyVal::Float(if big_endian { f32::from_be_bytes(slice) as f64 } else { f32::from_le_bytes(slice) as f64 })); offset += 4; }
+                            'd' => { let slice: [u8; 8] = data[offset..offset + 8].try_into().unwrap(); values.push(PyVal::Float(if big_endian { f64::from_be_bytes(slice) } else { f64::from_le_bytes(slice) })); offset += 8; }
+                            's' => { values.push(PyVal::Bytes(data[offset..offset + field.count].to_vec())); offset += field.count; }
+                            'c' => { values.push(PyVal::Bytes(vec![data[offset]])); offset += 1; }
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+                Ok(PyVal::Tuple(values))
+            }
+            "struct.calcsize" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: calcsize expected exactly 1 argument, got {}", args.len()));
+                }
+                let fmt = match &args[0] { PyVal::Str(s) => s.clone(), other => return Err(format!("TypeError: calcsize expected a format string, not '{}'", py_type_name(other))) };
+                let (_, fields) = parse_struct_format(&fmt)?;
+                Ok(PyVal::Int(fields.iter().map(struct_field_size).sum::<usize>() as i64))
+            }
+            "asyncio.run" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: run expected exactly 1 argument, got {}", args.len()));
+                }
+                self.run_coroutine(&args[0])
+            }
+            "asyncio.gather" => Ok(PyVal::Coroutine {
+                func: Box::new(PyVal::Builtin("asyncio.gather".to_string())),
+                args: args.clone(),
+                kwargs: kwargs.clone(),
+            }),
+            "asyncio.sleep" => Ok(PyVal::Coroutine {
+                func: Box::new(PyVal::Builtin("asyncio.sleep".to_string())),
+                args: args.clone(),
+                kwargs: kwargs.clone(),
+            }),
+            "asyncio.Queue" => {
+                if !args.is_empty() {
+                    return Err(format!("TypeError: Queue expected no arguments, got {}", args.len()));
+                }
+                Ok(PyVal::AsyncQueue(SharedQueue(std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())))))
+            }
+            "threading.Thread" => {
+                let mut target: Option<PyVal> = None;
+                let mut thread_args: Vec<PyVal> = Vec::new();
+                let mut thread_kwargs: Vec<(String, PyVal)> = Vec::new();
+                if let Some(first) = args.first() {
+                    target = Some(first.clone());
+                }
+                if let Some(second) = args.get(1) {
+                    thread_args = iterable_to_vec(second)?;
+                }
+                for (key, value) in &kwargs {
+                    match key.as_str() {
+                        "target" => target = Some(value.clone()),
+                        "args" => thread_args = iterable_to_vec(value)?,
+                        "kwargs" => {
+                            let PyVal::Dict(pairs) = value else {
+                                return Err("TypeError: Thread kwargs must be a dict".to_string());
+                            };
+                            for (k, v) in pairs {
+                                match k {
+                                    PyVal::Str(s) => thread_kwargs.push((s.clone(), v.clone())),
+                                    other => return Err(format!("TypeError: Thread kwargs keys must be strings, not '{}'", py_type_name(other))),
+                                }
+                            }
+                        }
+                        "name" | "daemon" => {}
+                        _ => return Err(format!("TypeError: Thread got an unexpected keyword argument '{key}'")),
+                    }
+                }
+                let target = target.ok_or_else(|| "TypeError: Thread requires a target callable".to_string())?;
+                if !matches!(&target, PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_) | PyVal::Partial { .. } | PyVal::CachedFunc { .. }) {
+                    return Err(format!("TypeError: Thread target must be callable, not '{}'", py_type_name(&target)));
+                }
+                let snapshot = thread_args.clone();
+                Ok(PyVal::ThreadVal(ThreadRef(std::sync::Arc::new(std::sync::Mutex::new(ThreadData {
+                    target,
+                    args: thread_args,
+                    args_snapshot: snapshot,
+                    kwargs: thread_kwargs,
+                    started: false,
+                    ran: false,
+                })))))
+            }
+            "threading.Lock" => {
+                if !args.is_empty() || !kwargs.is_empty() {
+                    return Err("TypeError: Lock expected no arguments".to_string());
+                }
+                Ok(PyVal::LockVal(LockRef(std::sync::Arc::new(std::sync::Mutex::new(LockData { locked: false })))))
+            }
+            "pickle.dumps" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: dumps expected exactly 1 argument, got {}", args.len()));
+                }
+                let json = py_json_dumps(&args[0], None, 0)?;
+                Ok(PyVal::Bytes(format!("EDNX1{json}").into_bytes()))
+            }
+            "pickle.loads" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: loads expected exactly 1 argument, got {}", args.len()));
+                }
+                let bytes: Vec<u8> = match &args[0] {
+                    PyVal::Bytes(b) => b.clone(),
+                    PyVal::Str(s) => s.as_bytes().to_vec(),
+                    other => return Err(format!("TypeError: loads expected a bytes-like object, not '{}'", py_type_name(other))),
+                };
+                let text = String::from_utf8(bytes).map_err(|_| "pickle: unsupported pickle data in this workspace".to_string())?;
+                let Some(json_text) = text.strip_prefix("EDNX1") else {
+                    return Err("pickle: only sandbox-produced pickle data can be loaded in this workspace".to_string());
+                };
+                let parsed: serde_json::Value = serde_json::from_str(json_text).map_err(|e| format!("pickle: {e}"))?;
+                Ok(json_value_to_py(&parsed))
+            }
+            "concurrent.futures.ThreadPoolExecutor" => {
+                let mut max_workers: usize = 5;
+                if let Some(PyVal::Int(n)) = args.first() {
+                    if *n < 1 {
+                        return Err("ValueError: max_workers must be positive".to_string());
+                    }
+                    max_workers = *n as usize;
+                }
+                for (key, value) in &kwargs {
+                    if key == "max_workers" {
+                        match value {
+                            PyVal::Int(n) if *n >= 1 => max_workers = *n as usize,
+                            _ => return Err("TypeError: max_workers must be a positive integer".to_string()),
+                        }
+                    } else {
+                        return Err(format!("TypeError: ThreadPoolExecutor got an unexpected keyword argument '{key}'"));
+                    }
+                }
+                if max_workers > 32 {
+                    max_workers = 32;
+                }
+                Ok(PyVal::ExecutorPool { max_workers })
+            }
+            "xml.etree.ElementTree.fromstring" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: fromstring expected exactly 1 argument, got {}", args.len()));
+                }
+                let text = match &args[0] {
+                    PyVal::Str(s) => s.clone(),
+                    PyVal::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+                    other => return Err(format!("TypeError: fromstring expected str, not '{}'", py_type_name(other))),
+                };
+                parse_xml_root(&text)
+            }
+            "configparser.ConfigParser" => {
+                if !args.is_empty() {
+                    return Err(format!("TypeError: ConfigParser expected no arguments in this workspace, got {}", args.len()));
+                }
+                Ok(PyVal::ConfigParser(ConfigRef(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())))))
+            }
+            "hasattr" => {
+                if args.len() != 2 {
+                    return Err(format!("TypeError: hasattr expected exactly 2 arguments, got {}", args.len()));
+                }
+                let attr_name = match &args[1] {
+                    PyVal::Str(s) => s.clone(),
+                    other => return Err(format!("TypeError: hasattr expected str attribute name, not '{}'", py_type_name(other))),
+                };
+                let found = match &args[0] {
+                    PyVal::Instance(instance) => {
+                        let class = instance.class()?;
+                        if attr_name == "__dict__" {
+                            instance_has_dict(&class)
+                        } else if attr_name == "__class__" {
+                            true
+                        } else {
+                            instance.lock().map(|data| data.attributes.contains_key(&attr_name)).unwrap_or(false)
+                                || find_method(&class, &attr_name).is_some()
+                                || find_class_attribute(&class, &attr_name).is_some()
+                        }
+                    }
+                    PyVal::Class(class) => {
+                        attr_name == "__name__"
+                            || attr_name == "__dict__"
+                            || find_method(class, &attr_name).is_some()
+                            || find_class_attribute(class, &attr_name).is_some()
+                    }
+                    PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_) => attr_name == "__name__",
+                    PyVal::ModuleObject(module_ref) => module_ref.0.lock().map(|data| data.attrs.contains_key(&attr_name)).unwrap_or(false),
+                    PyVal::ModuleSpec { .. } => matches!(attr_name.as_str(), "name" | "submodule_search_locations"),
+                    _ => attr_name == "__class__",
+                };
+                Ok(PyVal::Bool(found))
+            }
+            "sys.getsizeof" => {
+                if args.len() != 1 {
+                    return Err(format!("TypeError: getsizeof expected exactly 1 argument, got {}", args.len()));
+                }
+                let size = match &args[0] {
+                    PyVal::None => 16i64,
+                    PyVal::Bool(_) => 28,
+                    PyVal::Int(_) => 28,
+                    PyVal::Float(_) => 24,
+                    PyVal::Str(s) => 49 + s.len() as i64,
+                    PyVal::Bytes(b) => 33 + b.len() as i64,
+                    PyVal::List(items) | PyVal::Tuple(items) => 56 + 8 * items.len() as i64,
+                    PyVal::Dict(pairs) => 64 + 32 * pairs.len() as i64,
+                    PyVal::Set(items) => 64 + 32 * items.len() as i64,
+                    PyVal::Instance(instance) => {
+                        let attr_count = instance.lock().map(|data| data.attributes.len()).unwrap_or(0) as i64;
+                        56 + 8 * attr_count
+                    }
+                    PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_) | PyVal::CachedFunc { .. } | PyVal::Partial { .. } => 64,
+                    PyVal::Class(class) => 64 + 16 * (class.0.methods.len() as i64),
+                    PyVal::DateTime { .. } => 40,
+                    PyVal::TimeDelta { .. } => 48,
+                    _ => 16,
+                };
+                Ok(PyVal::Int(size))
+            }
+            "dataclasses.field" => {
+                if !args.is_empty() {
+                    return Err(format!(
+                        "TypeError: field() takes no positional arguments ({} given)",
+                        args.len()
+                    ));
+                }
+                let mut default: Option<PyVal> = None;
+                let mut factory: Option<PyVal> = None;
+                for (key, value) in &kwargs {
+                    match key.as_str() {
+                        "default" => default = Some(value.clone()),
+                        "default_factory" => factory = Some(value.clone()),
+                        _ => {
+                            return Err(format!(
+                                "TypeError: field() got an unexpected keyword argument '{key}'"
+                            ))
+                        }
+                    }
+                }
+                if default.is_some() && factory.is_some() {
+                    return Err(
+                        "TypeError: cannot specify both default and default_factory".to_string(),
+                    );
+                }
+                if let Some(factory_value) = &factory {
+                    if !matches!(
+                        factory_value,
+                        PyVal::Closure(_) | PyVal::Func(_) | PyVal::Builtin(_) | PyVal::Class(_)
+                    ) {
+                        return Err(format!(
+                            "TypeError: default_factory must be callable, not '{}'",
+                            py_type_name(factory_value)
+                        ));
+                    }
+                }
+                Ok(PyVal::DataclassField {
+                    default: default.map(Box::new),
+                    factory: factory.map(Box::new),
+                })
+            }
+            "dataclasses.dataclass" => Err(
+                "PermissionError: use the @dataclass decorator in this workspace, not a direct dataclass(...) call."
+                    .to_string(),
+            ),
+            "json.dumps" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: dumps expected exactly 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let mut indent: Option<usize> = None;
+                for (key, value) in &kwargs {
+                    match (key.as_str(), value) {
+                        ("indent", PyVal::None) => {}
+                        ("indent", PyVal::Int(n)) if *n >= 0 => indent = Some(*n as usize),
+                        ("indent", other) => {
+                            return Err(format!(
+                                "TypeError: indent must be a non-negative integer, not '{}'",
+                                py_type_name(other)
+                            ))
+                        }
+                        _ => {
+                            return Err(format!(
+                                "TypeError: dumps() got an unexpected keyword argument '{key}'"
+                            ))
+                        }
+                    }
+                }
+                Ok(PyVal::Str(py_json_dumps(&args[0], indent, 0)?))
+            }
+            "json.loads" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "TypeError: loads expected exactly 1 argument, got {}",
+                        args.len()
+                    ));
+                }
+                let PyVal::Str(text) = &args[0] else {
+                    return Err(format!(
+                        "TypeError: the JSON object must be str, bytes or bytearray, not '{}'",
+                        py_type_name(&args[0])
+                    ));
+                };
+                let parsed: serde_json::Value =
+                    serde_json::from_str(text).map_err(|e| format!("JSONDecodeError: {e}"))?;
+                Ok(json_value_to_py(&parsed))
+            }
+            "map" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "TypeError: map expected 2 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let function = args[0].clone();
+                let items = iterable_to_vec(&args[1])?;
+                let mut mapped = Vec::with_capacity(items.len());
+                for item in items {
+                    mapped.push(self.call_callable(function.clone(), vec![item], Vec::new())?);
+                }
+                Ok(PyVal::List(mapped))
+            }
+            "filter" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "TypeError: filter expected 2 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let function = args[0].clone();
+                let items = iterable_to_vec(&args[1])?;
+                let mut kept = Vec::new();
+                for item in items {
+                    let keep = if matches!(&function, PyVal::None) {
+                        py_truthy(&item)
+                    } else {
+                        py_truthy(
+                            &self.call_callable(function.clone(), vec![item.clone()], Vec::new())?,
+                        )
+                    };
+                    if keep {
+                        kept.push(item);
+                    }
+                }
+                Ok(PyVal::List(kept))
             }
             "enumerate" => {
                 if args.is_empty() || args.len() > 2 {
@@ -7989,6 +14264,95 @@ fn call_method_on(
             let mutated = !values_equal(&PyVal::List(original), &PyVal::List(items.clone()));
             Ok((PyVal::List(items), result, mutated))
         }
+        PyVal::Set(mut items) => {
+            let original = items.clone();
+            let result = match method {
+                "add" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    check_hashable(&args[0])?;
+                    if items.len() >= MAX_COLLECTION_ITEMS
+                        && !items.iter().any(|i| values_equal(i, &args[0]))
+                    {
+                        return Err(
+                            "OverflowError: set is too large for this workspace".to_string(),
+                        );
+                    }
+                    if !items.iter().any(|i| values_equal(i, &args[0])) {
+                        items.push(args[0].clone());
+                    }
+                    PyVal::None
+                }
+                "discard" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    items.retain(|i| !values_equal(i, &args[0]));
+                    PyVal::None
+                }
+                "remove" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    if items.iter().any(|i| values_equal(i, &args[0])) {
+                        items.retain(|i| !values_equal(i, &args[0]));
+                        PyVal::None
+                    } else {
+                        return Err(format!("KeyError: {}", py_repr(&args[0])));
+                    }
+                }
+                "clear" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 0)?;
+                    items.clear();
+                    PyVal::None
+                }
+                "copy" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 0)?;
+                    return Ok((PyVal::Set(original), PyVal::Set(items), false));
+                }
+                "union" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    let mut merged = items.clone();
+                    for item in iterable_to_vec(&args[0])? {
+                        check_hashable(&item)?;
+                        if !merged.iter().any(|i| values_equal(i, &item)) {
+                            merged.push(item);
+                        }
+                    }
+                    return Ok((PyVal::Set(original), PyVal::Set(merged), false));
+                }
+                "intersection" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    let others = iterable_to_vec(&args[0])?;
+                    let kept: Vec<PyVal> = items
+                        .iter()
+                        .filter(|i| others.iter().any(|o| values_equal(i, o)))
+                        .cloned()
+                        .collect();
+                    return Ok((PyVal::Set(original), PyVal::Set(kept), false));
+                }
+                "difference" => {
+                    reject_kwargs(&kwargs)?;
+                    need_args(method, &args, 1)?;
+                    let others = iterable_to_vec(&args[0])?;
+                    let kept: Vec<PyVal> = items
+                        .iter()
+                        .filter(|i| !others.iter().any(|o| values_equal(i, o)))
+                        .cloned()
+                        .collect();
+                    return Ok((PyVal::Set(original), PyVal::Set(kept), false));
+                }
+                _ => {
+                    return Err(format!(
+                        "AttributeError: 'set' object has no attribute '{method}'"
+                    ))
+                }
+            };
+            let mutated = !values_equal(&PyVal::Set(original), &PyVal::Set(items.clone()));
+            Ok((PyVal::Set(items), result, mutated))
+        }
         PyVal::Tuple(items) => {
             reject_kwargs(&kwargs)?;
             let result = match method {
@@ -8414,6 +14778,20 @@ fn binop_values(op: &ast::Operator, left: &PyVal, right: &PyVal) -> Result<PyVal
     };
     match op {
         Operator::Add => {
+            match (left, right) {
+                (PyVal::DateTime { unix_secs, nanos, aware }, PyVal::TimeDelta { micros }) => {
+                    let total_micros = (*unix_secs as i128) * 1_000_000 + (*nanos as i128) / 1000 + *micros as i128;
+                    return Ok(PyVal::DateTime { unix_secs: (total_micros.div_euclid(1_000_000)) as i64, nanos: (total_micros.rem_euclid(1_000_000) * 1000) as u32, aware: *aware });
+                }
+                (PyVal::TimeDelta { micros }, PyVal::DateTime { unix_secs, nanos, aware }) => {
+                    let total_micros = (*unix_secs as i128) * 1_000_000 + (*nanos as i128) / 1000 + *micros as i128;
+                    return Ok(PyVal::DateTime { unix_secs: (total_micros.div_euclid(1_000_000)) as i64, nanos: (total_micros.rem_euclid(1_000_000) * 1000) as u32, aware: *aware });
+                }
+                (PyVal::TimeDelta { micros: a }, PyVal::TimeDelta { micros: b }) => {
+                    return Ok(PyVal::TimeDelta { micros: a.saturating_add(*b) });
+                }
+                _ => {}
+            }
             if let Some((x, y)) = int_pair(left, right) {
                 return Ok(match x.checked_add(y) {
                     Some(v) => PyVal::Int(v),
@@ -8446,6 +14824,24 @@ fn binop_values(op: &ast::Operator, left: &PyVal, right: &PyVal) -> Result<PyVal
             Err(unsupported())
         }
         Operator::Sub => {
+            match (left, right) {
+                (PyVal::DateTime { unix_secs: a_secs, nanos: a_nanos, aware: a_aware }, PyVal::DateTime { unix_secs: b_secs, nanos: b_nanos, aware: b_aware }) => {
+                    if a_aware != b_aware {
+                        return Err("TypeError: can't subtract offset-naive and offset-aware datetimes".to_string());
+                    }
+                    let a_total = (*a_secs as i128) * 1_000_000 + (*a_nanos as i128) / 1000;
+                    let b_total = (*b_secs as i128) * 1_000_000 + (*b_nanos as i128) / 1000;
+                    return Ok(PyVal::TimeDelta { micros: (a_total - b_total) as i64 });
+                }
+                (PyVal::DateTime { unix_secs, nanos, aware }, PyVal::TimeDelta { micros }) => {
+                    let total_micros = (*unix_secs as i128) * 1_000_000 + (*nanos as i128) / 1000 - *micros as i128;
+                    return Ok(PyVal::DateTime { unix_secs: (total_micros.div_euclid(1_000_000)) as i64, nanos: (total_micros.rem_euclid(1_000_000) * 1000) as u32, aware: *aware });
+                }
+                (PyVal::TimeDelta { micros: a }, PyVal::TimeDelta { micros: b }) => {
+                    return Ok(PyVal::TimeDelta { micros: a.saturating_sub(*b) });
+                }
+                _ => {}
+            }
             if let Some((x, y)) = int_pair(left, right) {
                 return Ok(match x.checked_sub(y) {
                     Some(v) => PyVal::Int(v),
@@ -8644,6 +15040,7 @@ fn compare_values(op: &ast::CmpOp, left: &PyVal, right: &PyVal) -> Result<bool, 
             (PyVal::Str(needle), PyVal::Str(haystack)) => Ok(haystack.contains(needle.as_str())),
             (needle, PyVal::List(items)) => Ok(items.iter().any(|item| values_equal(item, needle))),
             (needle, PyVal::Tuple(items)) => Ok(items.iter().any(|item| values_equal(item, needle))),
+            (needle, PyVal::Set(items)) => Ok(items.iter().any(|item| values_equal(item, needle))),
             (needle, PyVal::Dict(pairs)) => Ok(pairs.iter().any(|(k, _)| values_equal(k, needle))),
             (_, PyVal::Str(_)) => Err(format!(
                 "TypeError: 'in <string>' requires string as left operand, not {}",
@@ -8703,6 +15100,9 @@ fn values_equal(left: &PyVal, right: &PyVal) -> bool {
         (PyVal::Tuple(a), PyVal::Tuple(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| values_equal(x, y))
         }
+        (PyVal::Set(a), PyVal::Set(b)) => {
+            a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| values_equal(x, y)))
+        }
         (PyVal::Dict(a), PyVal::Dict(b)) => {
             a.len() == b.len()
                 && a.iter().all(|(k, v)| match dict_get(b, k) {
@@ -8715,6 +15115,11 @@ fn values_equal(left: &PyVal, right: &PyVal) -> bool {
         (PyVal::Class(a), PyVal::Class(b)) => a == b,
         (PyVal::Instance(a), PyVal::Instance(b)) => a == b,
         (PyVal::Super(a), PyVal::Super(b)) => a == b,
+        (PyVal::DateTime { unix_secs: a_secs, nanos: a_nanos, aware: a_aware }, PyVal::DateTime { unix_secs: b_secs, nanos: b_nanos, aware: b_aware }) => {
+            a_secs == b_secs && a_nanos == b_nanos && a_aware == b_aware
+        }
+        (PyVal::TimeDelta { micros: a }, PyVal::TimeDelta { micros: b }) => a == b,
+        (PyVal::Bytes(a), PyVal::Bytes(b)) => a == b,
         _ => false,
     }
 }
@@ -8732,6 +15137,10 @@ fn ordering_values(left: &PyVal, right: &PyVal) -> Option<std::cmp::Ordering> {
         (PyVal::None, PyVal::None) => Some(Ordering::Equal),
         (PyVal::List(a), PyVal::List(b)) => ordering_sequence(a, b),
         (PyVal::Tuple(a), PyVal::Tuple(b)) => ordering_sequence(a, b),
+        (PyVal::DateTime { unix_secs: a_secs, nanos: a_nanos, aware: a_aware }, PyVal::DateTime { unix_secs: b_secs, nanos: b_nanos, aware: b_aware }) => {
+            if a_aware != b_aware { None } else { Some((*a_secs, *a_nanos).cmp(&(*b_secs, *b_nanos))) }
+        }
+        (PyVal::TimeDelta { micros: a }, PyVal::TimeDelta { micros: b }) => Some(a.cmp(b)),
         _ => None,
     }
 }
@@ -8800,11 +15209,8 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             validate_suite(&w.orelse, count)
         }
         ast::Stmt::FunctionDef(fd) => {
-            if !fd.decorator_list.is_empty() {
-                return Err(
-                    "PermissionError: Decorators are not supported in this workspace yet."
-                        .to_string(),
-                );
+            for decorator in &fd.decorator_list {
+                validate_expr(decorator, count)?;
             }
             if fd.name.to_string().starts_with("__") {
                 return Err(
@@ -8819,8 +15225,105 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             }
             validate_suite(&fd.body, count)
         }
+        ast::Stmt::AsyncFunctionDef(fd) => {
+            for decorator in &fd.decorator_list {
+                validate_expr(decorator, count)?;
+            }
+            if fd.name.to_string().starts_with("__") {
+                return Err(
+                    "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                        .to_string(),
+                );
+            }
+            for argw in fd.args.posonlyargs.iter().chain(fd.args.args.iter()).chain(fd.args.kwonlyargs.iter()) {
+                if let Some(default) = &argw.default {
+                    validate_expr(default, count)?;
+                }
+            }
+            validate_suite(&fd.body, count)
+        }
+        ast::Stmt::Try(t) => {
+            validate_suite(&t.body, count)?;
+            for handler in &t.handlers {
+                let ast::ExceptHandler::ExceptHandler(data) = handler else {
+                    continue;
+                };
+                if let Some(expr) = &data.type_ {
+                    validate_expr(expr, count)?;
+                }
+                validate_suite(&data.body, count)?;
+            }
+            validate_suite(&t.orelse, count)?;
+            validate_suite(&t.finalbody, count)
+        }
+        ast::Stmt::Raise(r) => {
+            if let Some(expr) = &r.exc {
+                validate_expr(expr, count)?;
+            }
+            if let Some(expr) = &r.cause {
+                validate_expr(expr, count)?;
+            }
+            Ok(())
+        }
+        ast::Stmt::With(w) => {
+            for item in &w.items {
+                validate_expr(&item.context_expr, count)?;
+                if let Some(vars) = &item.optional_vars {
+                    validate_expr(vars, count)?;
+                }
+            }
+            validate_suite(&w.body, count)
+        }
+        ast::Stmt::Import(s) => {
+            // Module existence is decided at exec time: whitelisted
+            // builtins or dynamically registered modules only.
+            let _ = &s.names;
+            Ok(())
+        }
+        ast::Stmt::ImportFrom(s) => {
+            let module = s.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
+            if !matches!(module.as_str(), "json" | "functools" | "dataclasses" | "itertools" | "time" | "math" | "abc" | "typing" | "io" | "logging" | "re" | "csv" | "asyncio" | "threading") {
+                return Ok(());
+            }
+            for alias in &s.names {
+                let imported = alias.name.to_string();
+                let allowed = match module.as_str() {
+                    "json" => imported == "dumps" || imported == "loads",
+                    "functools" => imported == "wraps" || imported == "partial" || imported == "lru_cache" || imported == "reduce" || imported == "total_ordering",
+                    "itertools" => matches!(imported.as_str(), "count" | "islice" | "chain" | "cycle" | "repeat"),
+                    "time" => matches!(imported.as_str(), "perf_counter" | "time" | "monotonic" | "sleep"),
+                    "math" => matches!(imported.as_str(), "factorial" | "sqrt" | "isqrt" | "gcd"),
+                    "sys" => imported == "modules",
+                    "types" => imported == "ModuleType",
+                    "datetime" => matches!(imported.as_str(), "datetime" | "timezone" | "date" | "timedelta" | "time"),
+                    "struct" => matches!(imported.as_str(), "pack" | "unpack" | "calcsize"),
+                    "asyncio" => matches!(imported.as_str(), "run" | "gather" | "sleep" | "Queue"),
+                    "threading" => matches!(imported.as_str(), "Thread" | "Lock"),
+                    "pickle" => matches!(imported.as_str(), "dumps" | "loads"),
+                    "concurrent.futures" => imported == "ThreadPoolExecutor",
+                    "xml.etree.ElementTree" => imported == "fromstring",
+                    "configparser" => imported == "ConfigParser",
+                    "abc" => matches!(imported.as_str(), "ABC" | "abstractmethod"),
+                    "typing" => matches!(imported.as_str(), "Protocol" | "runtime_checkable" | "Any" | "Optional" | "List" | "Dict" | "Set" | "Tuple"),
+                    "io" => imported == "StringIO",
+                    "logging" => matches!(imported.as_str(), "getLogger" | "StreamHandler" | "Formatter" | "INFO" | "WARNING" | "DEBUG" | "ERROR" | "CRITICAL"),
+                    "re" => matches!(imported.as_str(), "compile" | "search" | "match" | "fullmatch" | "findall" | "finditer" | "sub" | "split"),
+                    "csv" => matches!(imported.as_str(), "reader" | "DictReader" | "writer" | "DictWriter"),
+                    _ => imported == "dataclass" || imported == "field",
+                };
+                if !allowed {
+                    return Err(PERMISSION_NODE_MSG.to_string());
+                }
+            }
+            Ok(())
+        }
         ast::Stmt::ClassDef(cd) => {
-            if !cd.decorator_list.is_empty() {
+            if !cd.decorator_list.is_empty()
+                && !cd.decorator_list.iter().all(|d| {
+                    parse_dataclass_decorator(d).is_some()
+                        || is_runtime_or_total_ordering_decorator(d).is_some()
+                })
+            {
                 return Err(
                     "PermissionError: Decorators are not supported in this workspace yet."
                         .to_string(),
@@ -8844,6 +15347,28 @@ fn validate_stmt(stmt: &ast::Stmt, count: &mut usize) -> Result<(), String> {
             Some(v) => validate_expr(v, count),
             None => Ok(()),
         },
+        ast::Stmt::Global(g) => {
+            for name in &g.names {
+                if name.to_string().starts_with("__") {
+                    return Err(
+                        "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                            .to_string(),
+                    );
+                }
+            }
+            Ok(())
+        }
+        ast::Stmt::Nonlocal(n) => {
+            for name in &n.names {
+                if name.to_string().starts_with("__") {
+                    return Err(
+                        "PermissionError: Names beginning with double underscores are reserved in this workspace."
+                            .to_string(),
+                    );
+                }
+            }
+            Ok(())
+        }
         ast::Stmt::Break(_) | ast::Stmt::Continue(_) | ast::Stmt::Pass(_) => Ok(()),
         ast::Stmt::Delete(d) => {
             for target in &d.targets {
@@ -8864,7 +15389,9 @@ fn validate_class_body(body: &[ast::Stmt], count: &mut usize) -> Result<(), Stri
             ast::Stmt::FunctionDef(fd) => {
                 for decorator in &fd.decorator_list {
                     let allowed = match decorator {
-                        ast::Expr::Name(n) => n.id.as_str() == "property",
+                        ast::Expr::Name(n) => {
+                            n.id.as_str() == "property" || n.id.as_str() == "abstractmethod"
+                        }
                         ast::Expr::Attribute(a) => {
                             a.attr.as_str() == "setter" && matches!(&*a.value, ast::Expr::Name(_))
                         }
@@ -8896,6 +15423,18 @@ fn validate_class_body(body: &[ast::Stmt], count: &mut usize) -> Result<(), Stri
                     }
                 }
                 validate_suite(&fd.body, count)?;
+            }
+            ast::Stmt::AnnAssign(a) => {
+                if !matches!(&*a.target, ast::Expr::Name(_)) {
+                    return Err(
+                        "PermissionError: Class bodies support only simple name assignments in this workspace."
+                            .to_string(),
+                    );
+                }
+                validate_expr(&a.annotation, count)?;
+                if let Some(value) = &a.value {
+                    validate_expr(value, count)?;
+                }
             }
             ast::Stmt::Assign(a) => {
                 if a.targets.len() != 1 || !matches!(&a.targets[0], ast::Expr::Name(_)) {
@@ -8953,6 +15492,9 @@ fn validate_expr(expr: &ast::Expr, count: &mut usize) -> Result<(), String> {
     match expr {
         ast::Expr::Constant(_) => Ok(()),
         ast::Expr::Name(n) => {
+            if n.id.to_string() == "__name__" || n.id.to_string() == "__slots__" {
+                return Ok(());
+            }
             if n.id.to_string().starts_with("__") {
                 return Err(
                     "PermissionError: Names beginning with double underscores are reserved in this workspace."
@@ -9059,6 +15601,13 @@ fn validate_expr(expr: &ast::Expr, count: &mut usize) -> Result<(), String> {
             }
             Ok(())
         }
+        ast::Expr::SetComp(c) => {
+            validate_expr(&c.elt, count)?;
+            for gen in &c.generators {
+                validate_comprehension(gen, count)?;
+            }
+            Ok(())
+        }
         ast::Expr::DictComp(c) => {
             validate_expr(&c.key, count)?;
             validate_expr(&c.value, count)?;
@@ -9067,6 +15616,33 @@ fn validate_expr(expr: &ast::Expr, count: &mut usize) -> Result<(), String> {
             }
             Ok(())
         }
+        ast::Expr::GeneratorExp(c) => {
+            validate_expr(&c.elt, count)?;
+            for gen in &c.generators {
+                validate_comprehension(gen, count)?;
+            }
+            Ok(())
+        }
+        ast::Expr::Await(a) => validate_expr(&a.value, count),
+        ast::Expr::Lambda(l) => {
+            for argw in l
+                .args
+                .posonlyargs
+                .iter()
+                .chain(l.args.args.iter())
+                .chain(l.args.kwonlyargs.iter())
+            {
+                if let Some(default) = &argw.default {
+                    validate_expr(default, count)?;
+                }
+            }
+            validate_expr(&l.body, count)
+        }
+        ast::Expr::Yield(y) => match &y.value {
+            Some(value) => validate_expr(value, count),
+            None => Ok(()),
+        },
+        ast::Expr::YieldFrom(y) => validate_expr(&y.value, count),
         _ => Err(PERMISSION_NODE_MSG.to_string()),
     }
 }
@@ -9166,6 +15742,56 @@ fn behavior_value_to_py(value: &BehaviorInputValue) -> PyVal {
 
 #[cfg(feature = "ssr")]
 fn run_python_behavior_case(
+    source: &str,
+    inputs: &[BehaviorInput],
+    range_values: &[Vec<i64>],
+    call_overrides: &[BehaviorCallOverride],
+    list_values: Option<&[BehaviorInputValue]>,
+    test_source: &str,
+) -> (RunResult, RunResult) {
+    // The interpreter uses several native frames per Python call, so deep
+    // (but bounded) recursion can overflow a default thread stack before
+    // MAX_CALL_DEPTH trips. Run every case on a large-stack thread; the
+    // depth, step and output caps still apply inside.
+    let owned_source = source.to_string();
+    let owned_inputs: Vec<BehaviorInput> = inputs.to_vec();
+    let owned_ranges: Vec<Vec<i64>> = range_values.to_vec();
+    let owned_overrides: Vec<BehaviorCallOverride> = call_overrides.to_vec();
+    let owned_list: Option<Vec<BehaviorInputValue>> = list_values.map(|values| values.to_vec());
+    let owned_test = test_source.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("python-sandbox".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            run_python_behavior_case_inner(
+                &owned_source,
+                &owned_inputs,
+                &owned_ranges,
+                &owned_overrides,
+                owned_list.as_deref(),
+                &owned_test,
+            )
+        });
+    match spawned {
+        Ok(handle) => handle.join().unwrap_or_else(|_| {
+            (
+                sandbox_failure("PermissionError: Sandbox execution panicked."),
+                RunResult::default(),
+            )
+        }),
+        Err(_) => run_python_behavior_case_inner(
+            source,
+            inputs,
+            range_values,
+            call_overrides,
+            list_values,
+            test_source,
+        ),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn run_python_behavior_case_inner(
     source: &str,
     inputs: &[BehaviorInput],
     range_values: &[Vec<i64>],
@@ -9281,11 +15907,25 @@ pub use crate::python_curriculum::{
     GuidedStep, SourceRule, FINAL_PROJECT_BRIEF as GUIDED_FINAL_PROJECT_BRIEF,
     MODULE_OUTCOMES as GUIDED_MODULE_OUTCOMES, MODULE_REVISION as GUIDED_MODULE_REVISION,
     PYTHON_GUIDED_COURSE_SLUG, PYTHON_GUIDED_MODULE_SORT_ORDER, PYTHON_GUIDED_MODULE_TWO_SORT_ORDER,
-    PYTHON_GUIDED_MODULE_THREE_SORT_ORDER, PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS,
-    PYTHON_MODULE_THREE_LESSONS, MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
+    PYTHON_GUIDED_MODULE_THREE_SORT_ORDER, PYTHON_INTERMEDIATE_COURSE_SLUG,
+    PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS, PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS, PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS, PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS, PYTHON_INTERMEDIATE_MODULE_FOUR_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS, PYTHON_INTERMEDIATE_MODULE_FIVE_SORT_ORDER,
+    PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS, PYTHON_INTERMEDIATE_MODULE_SIX_SORT_ORDER,
+    PYTHON_MODULE_ONE_LESSONS, PYTHON_MODULE_TWO_LESSONS, PYTHON_MODULE_THREE_LESSONS,
+    MODULE_TWO_PROJECT_BRIEF as GUIDED_MODULE_TWO_PROJECT_BRIEF,
     BEGINNER_FINAL_PROJECT_BRIEF as GUIDED_BEGINNER_FINAL_PROJECT_BRIEF,
 };
 
+pub const PYTHON_ADVANCED_COURSE_SLUG: &str = "python-programming-advanced";
+pub const C_BASIC_COURSE_SLUG: &str = "c-programming-basic";
+pub const C_INTERMEDIATE_COURSE_SLUG: &str = "c-programming-intermediate";
+pub const C_ADVANCED_COURSE_SLUG: &str = "c-programming-advanced";
+pub const JAVA_BASIC_COURSE_SLUG: &str = "java-programming-basic";
+pub const JAVA_INTERMEDIATE_COURSE_SLUG: &str = "java-programming-intermediate";
+pub const JAVA_ADVANCED_COURSE_SLUG: &str = "java-programming-advanced";
 pub const GUIDED_STORAGE_VERSION: u32 = 1;
 pub const MAX_GUIDED_ANSWER_LENGTH: usize = 5000;
 pub const MAX_GUIDED_DRAFT_LENGTH: usize = 20000;
@@ -9299,29 +15939,133 @@ pub fn is_python_guided_lesson(
     module_sort_order: i64,
     lesson_sort_order: i64,
 ) -> bool {
-    course_slug == Some(PYTHON_GUIDED_COURSE_SLUG)
-        && guided_lesson_in_module(module_sort_order as u32, lesson_sort_order as u32).is_some()
+    let (Ok(module), Ok(lesson)) = (
+        u32::try_from(module_sort_order),
+        u32::try_from(lesson_sort_order),
+    ) else {
+        return false;
+    };
+    guided_lesson_for_course(course_slug, module, lesson).is_some()
 }
 
-/// Whether publishing a lesson with empty legacy content is allowed because
-/// the lesson belongs to a V2 course and resolves to a valid authored spec.
-pub fn valid_v2_publish_spec(
-    course_slug: Option<&str>,
-    module_sort: u32,
-    lesson_sort: u32,
-) -> bool {
+/// V2 lessons may be published without legacy DB content when a valid V2 spec exists.
+pub fn valid_v2_publish_spec(course_slug: Option<&str>, module_sort: u32, lesson_sort: u32) -> bool {
     learn_v2::valid_v2_publish_spec(course_slug, module_sort, lesson_sort).is_some()
 }
 
-pub fn guided_lesson(sort_order: u32) -> Option<&'static GuidedLesson> {
-    crate::python_curriculum::lesson_by_sort_order(sort_order)
+pub fn is_guided_course_slug(course_slug: Option<&str>) -> bool {
+    matches!(
+        course_slug,
+        Some(PYTHON_GUIDED_COURSE_SLUG)
+            | Some(PYTHON_INTERMEDIATE_COURSE_SLUG)
+            | Some(PYTHON_ADVANCED_COURSE_SLUG)
+            | Some(C_BASIC_COURSE_SLUG)
+            | Some(C_INTERMEDIATE_COURSE_SLUG)
+            | Some(C_ADVANCED_COURSE_SLUG)
+            | Some(JAVA_BASIC_COURSE_SLUG)
+            | Some(JAVA_INTERMEDIATE_COURSE_SLUG)
+            | Some(JAVA_ADVANCED_COURSE_SLUG)
+    )
 }
 
-pub fn guided_lesson_in_module(
+/// Only Python courses may execute student code through the guided-run
+/// endpoint. C and Java lessons render their authored steps, but execution
+/// stays unavailable until an approved runner exists: the server must never
+/// feed C/Java source to the Python sandbox.
+pub fn course_code_execution_available(course_slug: Option<&str>) -> bool {
+    matches!(
+        course_slug,
+        Some(PYTHON_GUIDED_COURSE_SLUG)
+            | Some(PYTHON_INTERMEDIATE_COURSE_SLUG)
+            | Some(PYTHON_ADVANCED_COURSE_SLUG)
+    )
+}
+
+/// Every guided lesson lookup carries the course slug. The two Python courses
+/// reuse module and lesson numbers, so a lookup without the course is refused.
+pub fn guided_lesson_for_course(
+    course_slug: Option<&str>,
     module_sort_order: u32,
     lesson_sort_order: u32,
 ) -> Option<&'static GuidedLesson> {
-    crate::python_curriculum::lesson_by_module(module_sort_order, lesson_sort_order)
+    let course_slug = course_slug?;
+    crate::python_curriculum::lesson_by_course_module(
+        course_slug,
+        module_sort_order,
+        lesson_sort_order,
+    )
+}
+
+pub fn guided_lessons_for_course(course_slug: &str) -> Vec<&'static GuidedLesson> {
+    match course_slug {
+        PYTHON_GUIDED_COURSE_SLUG => PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .chain(PYTHON_MODULE_TWO_LESSONS.iter())
+            .chain(PYTHON_MODULE_THREE_LESSONS.iter())
+            .collect(),
+        PYTHON_INTERMEDIATE_COURSE_SLUG => PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS
+            .iter()
+            .chain(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
+            .chain(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
+            .chain(PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
+            .chain(PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.iter())
+            .chain(PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS.iter())
+            .collect(),
+        PYTHON_ADVANCED_COURSE_SLUG => crate::python_curriculum::PYTHON_ADVANCED_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_FOUR_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_FIVE_LESSONS.iter())
+            .chain(crate::python_curriculum::PYTHON_ADVANCED_MODULE_SIX_LESSONS.iter())
+            .collect(),
+        C_BASIC_COURSE_SLUG => crate::python_curriculum::C_BASIC_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::C_BASIC_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::C_BASIC_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::C_BASIC_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        C_INTERMEDIATE_COURSE_SLUG => crate::python_curriculum::C_INTERMEDIATE_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::C_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::C_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::C_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        C_ADVANCED_COURSE_SLUG => crate::python_curriculum::C_ADVANCED_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::C_ADVANCED_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::C_ADVANCED_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::C_ADVANCED_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        JAVA_BASIC_COURSE_SLUG => crate::python_curriculum::JAVA_BASIC_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::JAVA_BASIC_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_BASIC_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_BASIC_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        JAVA_INTERMEDIATE_COURSE_SLUG => crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_INTERMEDIATE_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        JAVA_ADVANCED_COURSE_SLUG => crate::python_curriculum::JAVA_ADVANCED_MODULE_ONE_LESSONS
+            .iter()
+            .chain(crate::python_curriculum::JAVA_ADVANCED_MODULE_TWO_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_ADVANCED_MODULE_THREE_LESSONS.iter())
+            .chain(crate::python_curriculum::JAVA_ADVANCED_MODULE_FOUR_LESSONS.iter())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn guided_lesson_by_route_slug(
+    course_slug: &str,
+    lesson_slug: &str,
+) -> Option<&'static GuidedLesson> {
+    guided_lessons_for_course(course_slug)
+        .into_iter()
+        .find(|lesson| slugify_rust(lesson.title) == lesson_slug)
 }
 
 pub fn guided_storage_key(student_id: Option<&str>, lesson_id: &str) -> Option<String> {
@@ -11193,7 +17937,13 @@ pub fn validate_guided_choice(step: &GuidedStep, answer: &str) -> (bool, String)
     )
 }
 
-pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -> (bool, String) {
+pub fn validate_guided_text_for_course(
+    course_slug: Option<&str>,
+    _module_sort_order: u32,
+    lesson_sort: u32,
+    step: &GuidedStep,
+    answer: &str,
+) -> (bool, String) {
     let normalized = normalize_guided_answer(answer);
     if normalized.is_empty() {
         let feedback = if step.empty_feedback.is_empty() {
@@ -11203,7 +17953,7 @@ pub fn validate_guided_text(lesson_sort: u32, step: &GuidedStep, answer: &str) -
         };
         return (false, feedback.to_string());
     }
-    if step.custom_validator {
+    if step.custom_validator && course_slug == Some(PYTHON_GUIDED_COURSE_SLUG) {
         if let Some(outcome) = custom_text_validator(lesson_sort, step, &normalized, answer) {
             return match outcome {
                 Ok(true) => (true, with_correct_prefix(step.explanation)),
@@ -11261,7 +18011,9 @@ fn has_accumulator_update(source: &str) -> bool {
         || regex_search(r"\b\w+\s*=\s*\w+\s*\+\s*\w+", "", source)
 }
 
-pub fn validate_guided_code(
+pub fn validate_guided_code_for_course(
+    course_slug: Option<&str>,
+    module_sort_order: u32,
     lesson_sort: u32,
     step: &GuidedStep,
     source: &str,
@@ -11270,7 +18022,8 @@ pub fn validate_guided_code(
     if !run.error.is_empty() {
         return (false, python_error_feedback(&run.error, source));
     }
-    if step.custom_check {
+    let is_basic_course = course_slug == Some(PYTHON_GUIDED_COURSE_SLUG);
+    if step.custom_check && is_basic_course {
         let custom_minimum = match (lesson_sort, step.id) {
             (9, "guided") => Some(1),
             (9, "independent") => Some(2),
@@ -11285,7 +18038,10 @@ pub fn validate_guided_code(
     let Some(check) = &step.check else {
         return (false, "This activity has no checker.".to_string());
     };
-    if m3_behavior_step_is_configured(lesson_sort, step.id) {
+    if is_basic_course
+        && module_sort_order == PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32
+        && m3_behavior_step_is_configured(lesson_sort, step.id)
+    {
         let source_requires: Vec<SourceRule> = check
             .source_requires
             .iter()
@@ -12023,7 +18779,9 @@ fn validate_code_check_with_source_rules(
     (true, with_correct_prefix(explanation))
 }
 
-pub fn validate_guided_activity(
+pub fn validate_guided_activity_for_course(
+    course_slug: Option<&str>,
+    module_sort_order: u32,
     lesson_sort: u32,
     step: &GuidedStep,
     answer: &str,
@@ -12032,8 +18790,12 @@ pub fn validate_guided_activity(
 ) -> (bool, String) {
     match step.kind {
         GuidedKind::Choice => validate_guided_choice(step, answer),
-        GuidedKind::Text => validate_guided_text(lesson_sort, step, answer),
-        GuidedKind::Code | GuidedKind::Debug => validate_guided_code(lesson_sort, step, source, run),
+        GuidedKind::Text => {
+            validate_guided_text_for_course(course_slug, module_sort_order, lesson_sort, step, answer)
+        }
+        GuidedKind::Code | GuidedKind::Debug => {
+            validate_guided_code_for_course(course_slug, module_sort_order, lesson_sort, step, source, run)
+        }
         _ => (false, "This activity has no checker.".to_string()),
     }
 }
@@ -12497,7 +19259,8 @@ fn m3_behavior_cases(lesson_sort: u32, step_id: &str) -> Vec<BehaviorCase> {
 }
 
 #[cfg(feature = "ssr")]
-pub async fn validate_guided_activity_with_behavior(
+pub async fn validate_guided_activity_with_behavior_for_course(
+    course_slug: Option<&str>,
     module_sort_order: u32,
     lesson_sort: u32,
     step: &GuidedStep,
@@ -12505,8 +19268,19 @@ pub async fn validate_guided_activity_with_behavior(
     source: &str,
     run: &RunResult,
 ) -> (bool, String) {
-    let base = validate_guided_activity(lesson_sort, step, answer, source, run);
-    if !base.0 || module_sort_order != PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32 {
+    let base = validate_guided_activity_for_course(
+        course_slug,
+        module_sort_order,
+        lesson_sort,
+        step,
+        answer,
+        source,
+        run,
+    );
+    if !base.0
+        || course_slug != Some(PYTHON_GUIDED_COURSE_SLUG)
+        || module_sort_order != PYTHON_GUIDED_MODULE_THREE_SORT_ORDER as u32
+    {
         return base;
     }
     let cases = m3_behavior_cases(lesson_sort, step.id);
@@ -12753,7 +19527,7 @@ mod guided_tests {
         assert!(m3_behavior_cases(4, "client-invented-step").is_empty());
         assert!(m3_behavior_cases(99, "guided-function").is_empty());
 
-        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries")
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2, "test-score-bands-at-boundaries")
             .expect("authored activity");
         match activity.output_rule {
             AuthoredOutputRule::InputCases { cases } => {
@@ -12762,7 +19536,7 @@ mod guided_tests {
             }
             _ => panic!("expected server-owned changed-input cases"),
         }
-        assert!(authored_code_activity(2, 2, "client-invented-activity").is_none());
+        assert!(authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2, "client-invented-activity").is_none());
     }
 
     fn typed_behavior_cases_reject_hardcoded_output_and_nonliteral_inputs() {
@@ -12832,7 +19606,7 @@ mod guided_tests {
 
     #[test]
     fn authored_plan_to_program_check_requires_the_algorithm_and_runs_changed_input() {
-        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1, "plan-to-program-profile-total").unwrap();
         for (source, expected) in [
             ("number = 6\nnumber = number + 2\nprint(number)\n", "8\n"),
             ("number = 10\nnumber = number + 2\nprint(number)\n", "12\n"),
@@ -12872,7 +19646,7 @@ mod guided_tests {
 
     #[test]
     fn batch_two_authored_output_and_end_activities_check_the_real_behavior() {
-        let open_output = authored_code_activity(1, 2, "say-something-with-print").unwrap();
+        let open_output = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 2, "say-something-with-print").unwrap();
         let message = RunResult {
             ok: true,
             stdout: "I want to build a game!\n".into(),
@@ -12891,7 +19665,7 @@ mod guided_tests {
         assert!(!passed);
         assert!(feedback.contains("console is empty"));
 
-        let end_activity = authored_code_activity(1, 4, "join-output-with-end").unwrap();
+        let end_activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, "join-output-with-end").unwrap();
         let joined = RunResult {
             ok: true,
             stdout: "Loading... done\n".into(),
@@ -12916,7 +19690,7 @@ mod guided_tests {
 
     #[test]
     fn comparison_and_decision_activities_require_all_changed_value_cases() {
-        let comparison = authored_code_activity(1, 5, "compare-a-score-at-the-boundary").unwrap();
+        let comparison = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 5, "compare-a-score-at-the-boundary").unwrap();
         let comparison_source = "score = 60\nprint(score >= 60)\n";
         let cases = authored_code_test_sources(comparison, comparison_source).unwrap();
         assert_eq!(cases.len(), 3);
@@ -12954,7 +19728,7 @@ mod guided_tests {
         assert!(!passed);
         assert!(feedback.contains("59"));
 
-        let decision = authored_code_activity(1, 7, "write-a-score-decision").unwrap();
+        let decision = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 7, "write-a-score-decision").unwrap();
         let decision_source = concat!(
             "score = 60\n",
             "if score >= 60:\n",
@@ -12998,7 +19772,7 @@ mod guided_tests {
     #[cfg(feature = "ssr")]
     #[test]
     fn authored_plan_to_program_executes_for_both_starting_values() {
-        let activity = authored_code_activity(1, 1, "plan-to-program-profile-total").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 1, "plan-to-program-profile-total").unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("create test runtime");
@@ -13036,7 +19810,7 @@ mod guided_tests {
             ),
         ];
         for (lesson, activity_id, source, expected_cases, expected_base) in scenarios {
-            let activity = authored_code_activity(1, lesson, activity_id).unwrap();
+            let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 1, lesson, activity_id).unwrap();
             let base_run = runtime.block_on(run_python_sandbox(source));
             assert!(base_run.ok, "base program failed: {}", base_run.error);
             assert_eq!(base_run.stdout, expected_base);
@@ -13136,7 +19910,7 @@ mod guided_tests {
         ];
 
         for (lesson, activity_id, source, expected_base, expected_cases) in scenarios {
-            let activity = authored_code_activity(2, *lesson, activity_id).unwrap();
+            let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, *lesson, activity_id).unwrap();
             let base_run = runtime.block_on(run_python_sandbox(source));
             assert!(base_run.ok, "base program failed: {}", base_run.error);
             assert_eq!(base_run.stdout, *expected_base, "{activity_id} base output");
@@ -13170,7 +19944,7 @@ mod guided_tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("create test runtime");
-        let activity = authored_code_activity(2, 2, "test-score-bands-at-boundaries").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 2, "test-score-bands-at-boundaries").unwrap();
         let source = "score = 82\nif score >= 90:\n    print(\"Excellent\")\nelif score >= 60:\n    print(\"Pass\")\nelse:\n    print(\"Pass\")\n";
         let base_run = runtime.block_on(run_python_sandbox(source));
         assert!(base_run.ok, "base program failed: {}", base_run.error);
@@ -13196,7 +19970,7 @@ mod guided_tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("create test runtime");
-        let activity = authored_code_activity(2, 4, "repair-while-loop-progress").unwrap();
+        let activity = authored_code_activity(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 4, "repair-while-loop-progress").unwrap();
         let broken = "count = 0\nlimit = 3\nwhile count < limit:\n    count -= 1\n";
         let run = runtime.block_on(run_python_sandbox(broken));
         assert!(!run.ok, "the broken loop must not run forever");
@@ -13285,6 +20059,930 @@ mod guided_tests {
     }
 
     #[test]
+    fn intermediate_module_two_is_registered_under_its_own_course() {
+        assert_eq!(PYTHON_INTERMEDIATE_COURSE_SLUG, "python-programming-intermediate");
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_ONE_SORT_ORDER, 1);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_SORT_ORDER, 2);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.len(), 7);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.len(), 6);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_THREE_SORT_ORDER, 3);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS.len(), 6);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FOUR_SORT_ORDER, 4);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS.len(), 5);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FIVE_SORT_ORDER, 5);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS.len(), 6);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_SIX_SORT_ORDER, 6);
+        assert_eq!(PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS.len(), 6);
+        let mut steps = 0usize;
+        for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS.iter().enumerate() {
+            assert_eq!(lesson.module_sort_order, 2);
+            assert_eq!(lesson.sort_order, index as u32 + 1);
+            assert!(!lesson.title.is_empty());
+            assert!(!lesson.steps.is_empty());
+            assert!(!lesson.objectives.is_empty());
+            steps += lesson.steps.len();
+        }
+        assert_eq!(steps, 60);
+        let mut module_one_steps = 0usize;
+        for (index, lesson) in PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS.iter().enumerate() {
+            assert_eq!(lesson.module_sort_order, 1);
+            assert_eq!(lesson.sort_order, index as u32 + 1);
+            assert!(!lesson.title.is_empty());
+            assert!(!lesson.steps.is_empty());
+            assert!(!lesson.objectives.is_empty());
+            module_one_steps += lesson.steps.len();
+        }
+        assert_eq!(module_one_steps, 70);
+        assert_eq!(guided_lessons_for_course(PYTHON_GUIDED_COURSE_SLUG).len(), 20);
+        assert_eq!(guided_lessons_for_course(PYTHON_INTERMEDIATE_COURSE_SLUG).len(), 36);
+        assert!(guided_lessons_for_course("python-programming-does-not-exist").is_empty());
+
+        assert!(is_guided_course_slug(Some(PYTHON_GUIDED_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(PYTHON_INTERMEDIATE_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(PYTHON_ADVANCED_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(C_BASIC_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(C_INTERMEDIATE_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(C_ADVANCED_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(JAVA_BASIC_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(JAVA_INTERMEDIATE_COURSE_SLUG)));
+        assert!(is_guided_course_slug(Some(JAVA_ADVANCED_COURSE_SLUG)));
+        assert!(!is_guided_course_slug(Some("python-programming-does-not-exist")));
+        assert!(!is_guided_course_slug(None));
+        // Execution matrix: only Python courses may run student code.
+        assert!(course_code_execution_available(Some(PYTHON_GUIDED_COURSE_SLUG)));
+        assert!(course_code_execution_available(Some(PYTHON_INTERMEDIATE_COURSE_SLUG)));
+        assert!(course_code_execution_available(Some(PYTHON_ADVANCED_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(C_BASIC_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(C_INTERMEDIATE_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(C_ADVANCED_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(JAVA_BASIC_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(JAVA_INTERMEDIATE_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some(JAVA_ADVANCED_COURSE_SLUG)));
+        assert!(!course_code_execution_available(Some("python-programming-does-not-exist")));
+        assert!(!course_code_execution_available(None));
+
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 6));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 7));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 8));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 6));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 7));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 5));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 4, 6));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 5, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 5, 6));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 5, 7));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 1));
+        assert!(is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 6));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 7));
+        assert!(!is_python_guided_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), -2, 1));
+
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1).map(|l| l.title),
+            Some("Classes and Objects")
+        );
+        assert!(guided_lesson_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 6).is_none());
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 1).map(|l| l.title),
+            Some("Functions Are Values")
+        );
+        assert_eq!(
+            guided_lesson_for_course(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 7).map(|l| l.title),
+            Some("Module 1 Assessment")
+        );
+        assert!(guided_lesson_for_course(None, 2, 1).is_none());
+        assert!(guided_lesson_for_course(Some("python-programming-does-not-exist"), 2, 1).is_none());
+
+        // The same route slug and module number belong to different lessons
+        // in the two courses and must resolve within the selected course.
+        assert_eq!(
+            guided_lesson_by_route_slug(PYTHON_GUIDED_COURSE_SLUG, "module-2-assessment")
+                .map(|lesson| (lesson.module_sort_order, lesson.sort_order)),
+            Some((2, 5))
+        );
+        assert_eq!(
+            guided_lesson_by_route_slug(PYTHON_INTERMEDIATE_COURSE_SLUG, "module-2-assessment")
+                .map(|lesson| (lesson.module_sort_order, lesson.sort_order)),
+            Some((2, 6))
+        );
+        assert!(guided_lesson_by_route_slug(
+            PYTHON_INTERMEDIATE_COURSE_SLUG,
+            "what-is-programming"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn all_nine_guided_courses_resolve_their_authored_first_lessons() {
+        // (slug, lesson count, Module 1 Lesson 1 title, code execution allowed)
+        let courses: &[(&str, usize, &str, bool)] = &[
+            (PYTHON_GUIDED_COURSE_SLUG, 20, "Understanding Programming and Algorithms", true),
+            (PYTHON_INTERMEDIATE_COURSE_SLUG, 36, "Functions Are Values", true),
+            (PYTHON_ADVANCED_COURSE_SLUG, 39, "Decorators in Depth", true),
+            (C_BASIC_COURSE_SLUG, 23, "From Source to Running Program", false),
+            (C_INTERMEDIATE_COURSE_SLUG, 21, "Functions and Prototypes", false),
+            (C_ADVANCED_COURSE_SLUG, 21, "Bitwise Operations and Masks", false),
+            (JAVA_BASIC_COURSE_SLUG, 22, "Source to Screen: How Java Runs Your Code", false),
+            (JAVA_INTERMEDIATE_COURSE_SLUG, 21, "Methods and Overloading", false),
+            (JAVA_ADVANCED_COURSE_SLUG, 20, "Generics Fundamentals", false),
+        ];
+        for &(slug, count, first_title, code_allowed) in courses {
+            assert!(is_guided_course_slug(Some(slug)), "{slug} must be guided");
+            assert_eq!(course_code_execution_available(Some(slug)), code_allowed, "{slug} execution matrix");
+            assert_eq!(guided_lessons_for_course(slug).len(), count, "{slug} lesson count");
+            let first = guided_lesson_for_course(Some(slug), 1, 1)
+                .unwrap_or_else(|| panic!("{slug} Module 1 Lesson 1 must resolve"));
+            assert_eq!(first.title, first_title, "{slug} first lesson title");
+            assert_eq!(first.course_slug, slug, "{slug} lesson must carry its own slug");
+            assert!(!first.steps.is_empty(), "{slug} first lesson steps");
+            assert!(
+                guided_lesson_for_course(Some(slug), 99, 1).is_none(),
+                "{slug} unknown module must fail safely"
+            );
+            assert!(
+                guided_lesson_for_course(Some(slug), 1, 999).is_none(),
+                "{slug} unknown lesson must fail safely"
+            );
+        }
+        assert!(guided_lesson_for_course(None, 1, 1).is_none());
+        assert!(guided_lesson_for_course(Some("does-not-exist"), 1, 1).is_none());
+        assert!(guided_lessons_for_course("does-not-exist").is_empty());
+    }
+
+    #[test]
+    fn additional_courses_resolve_lessons_by_route_slug_within_their_own_course() {
+        assert_eq!(
+            guided_lesson_by_route_slug(C_BASIC_COURSE_SLUG, "from-source-to-running-program")
+                .map(|l| (l.module_sort_order, l.sort_order)),
+            Some((1, 1))
+        );
+        assert_eq!(
+            guided_lesson_by_route_slug(JAVA_ADVANCED_COURSE_SLUG, "generics-fundamentals")
+                .map(|l| (l.module_sort_order, l.sort_order)),
+            Some((1, 1))
+        );
+        // A Basic route slug must never resolve inside a C/Java course.
+        assert!(
+            guided_lesson_by_route_slug(C_BASIC_COURSE_SLUG, "understanding-programming-and-algorithms").is_none()
+        );
+        assert!(guided_lesson_by_route_slug("does-not-exist", "from-source-to-running-program").is_none());
+    }
+
+    #[test]
+    fn intermediate_course_never_borrows_basic_projects_validators_or_v2_content() {
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5).is_none());
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 1, 10).is_none());
+        assert!(project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 3, 8).is_none());
+        assert!(project_def_for_course_module_lesson(Some("python-programming-does-not-exist"), 2, 5).is_none());
+        assert!(is_python_project_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 10));
+        assert!(!is_python_project_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5));
+        assert!(project_def_for_lesson(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            2,
+            5,
+            "# Module 2 Project -- Study Session Tracker"
+        )
+        .is_some());
+        assert!(project_def_for_lesson(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            5,
+            "# Module 2 Project -- Study Session Tracker"
+        )
+        .is_none());
+
+        assert!(learn_v2::lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 5).is_some());
+        let intermediate_spec =
+            learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 1).expect("own V2 spec");
+        assert_eq!(intermediate_spec.title, "Classes and Objects");
+        assert_ne!(
+            intermediate_spec.id,
+            learn_v2::lesson_spec_for(Some(PYTHON_GUIDED_COURSE_SLUG), 2, 1)
+                .expect("basics spec")
+                .id
+        );
+        let intermediate_assessment =
+            learn_v2::lesson_spec_for(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 2, 5)
+                .expect("own V2 assessment spec");
+        assert_eq!(intermediate_assessment.title, "Composition and Dataclasses");
+        assert!(learn_v2::lesson_spec_for(None, 2, 1).is_none());
+        assert!(learn_v2::lesson_minutes(PYTHON_GUIDED_COURSE_SLUG, 2, 1).is_some());
+        assert!(learn_v2::lesson_minutes(PYTHON_INTERMEDIATE_COURSE_SLUG, 2, 1).is_some());
+        assert!(authored_code_activity(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            2,
+            2,
+            "test-score-bands-at-boundaries"
+        )
+        .is_some());
+        assert!(authored_code_activity(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            2,
+            "test-score-bands-at-boundaries"
+        )
+        .is_none());
+        assert!(authored_code_activity(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            2,
+            5,
+            "assessment-loop-accumulator"
+        )
+        .is_none());
+
+        // Beginner custom text rules apply only to Python Basics, never to a
+        // non-Beginner course that happens to share the module/lesson number.
+        let text_step = PYTHON_MODULE_ONE_LESSONS
+            .iter()
+            .flat_map(|lesson| lesson.steps.iter())
+            .find(|step| step.id == "independent-language")
+            .expect("independent-language step");
+        let reasoned = "I would choose Python because pandas and matplotlib make CSV analysis and charts straightforward, and the syntax is readable for beginners. The trade-off is that it can be slower than C for heavy computation.";
+        let (passed, feedback) = validate_guided_text_for_course(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            1,
+            4,
+            text_step,
+            reasoned,
+        );
+        assert!(passed, "{feedback}");
+        assert!(!validate_guided_text_for_course(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            1,
+            4,
+            text_step,
+            reasoned,
+        )
+        .0);
+        assert!(!validate_guided_text_for_course(None, 1, 4, text_step, reasoned).0);
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn intermediate_module_two_exercises_match_runner_and_validate_except_known_content_blocker() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("create test runtime");
+        let mut checked = 0usize;
+        let mut validated = 0usize;
+        let mut known_content_blockers = 0usize;
+        let mut debug_checked = 0usize;
+        for lesson in PYTHON_INTERMEDIATE_MODULE_TWO_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                assert!(
+                    run.ok && run.error.is_empty(),
+                    "M2 L{} {} solution failed to run: {}",
+                    lesson.sort_order,
+                    step.id,
+                    run.error
+                );
+                let expected = step.expected_output.unwrap_or_else(|| {
+                    panic!("M2 L{} {} has no expected output", lesson.sort_order, step.id)
+                });
+                assert_eq!(
+                    normalize_guided_output(&run.stdout),
+                    normalize_guided_output(expected),
+                    "M2 L{} {} output mismatch",
+                    lesson.sort_order,
+                    step.id
+                );
+                let (passed, feedback) = runtime.block_on(
+                    validate_guided_activity_with_behavior_for_course(
+                        Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                        2,
+                        lesson.sort_order,
+                        step,
+                        "",
+                        step.solution_code,
+                        &run,
+                    ),
+                );
+                // Authored content is read-only. Assessment step
+                // assess-shapes-loop prints twice at runtime through one
+                // print() call in its loop, while its check declares
+                // minPrintCalls: 2. Keep the checker unchanged and pin that
+                // known content blocker here so every other authored solution
+                // must still validate.
+                if (lesson.sort_order, step.id) == (6, "assess-shapes-loop") {
+                    assert!(
+                        !passed,
+                        "the known minPrintCalls blocker must stay visible until content changes"
+                    );
+                    assert!(
+                        feedback.contains("Use print() at least 2 times"),
+                        "unexpected blocker feedback: {feedback}"
+                    );
+                    known_content_blockers += 1;
+                } else {
+                    assert!(
+                        passed,
+                        "M2 L{} {} solution must validate: {feedback}",
+                        lesson.sort_order,
+                        step.id
+                    );
+                    validated += 1;
+                }
+                if step.kind == GuidedKind::Debug {
+                    let starter_run = runtime.block_on(run_python_sandbox(step.starter_code));
+                    let (starter_passed, _) =
+                        runtime.block_on(validate_guided_activity_with_behavior_for_course(
+                            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                            2,
+                            lesson.sort_order,
+                            step,
+                            "",
+                            step.starter_code,
+                            &starter_run,
+                        ));
+                    assert!(
+                        !starter_passed,
+                        "M2 L{} {} debug starter must fail validation",
+                        lesson.sort_order,
+                        step.id
+                    );
+                    debug_checked += 1;
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 19, "all 19 Intermediate Module 2 exercises must be exercised");
+        assert_eq!(validated, 18, "18 authored solutions must pass their authored checks");
+        assert_eq!(
+            known_content_blockers, 1,
+            "the one known authored check blocker must stay tracked"
+        );
+        assert_eq!(debug_checked, 6, "all 6 Intermediate debug exercises must be exercised");
+    }
+
+            #[test]
+    fn intermediate_module_one_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_ONE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M1 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M1 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M1 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                1,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M1 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    1,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M1 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M1 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 23, "all 23 Intermediate Module 1 exercises must be exercised");
+        assert_eq!(debug_checked, 7, "all 7 Intermediate Module 1 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 1 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
+    fn intermediate_module_three_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_THREE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M3 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M3 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M3 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                3,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M3 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    3,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M3 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M3 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 20, "all 20 Intermediate Module 3 exercises must be exercised");
+        assert_eq!(debug_checked, 6, "all 6 Intermediate Module 3 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 3 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
+    fn intermediate_module_four_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_FOUR_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M4 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M4 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M4 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                4,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M4 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    4,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M4 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M4 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 17, "all 17 Intermediate Module 4 exercises must be exercised");
+        assert_eq!(debug_checked, 5, "all 5 Intermediate Module 4 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 4 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
+    fn intermediate_module_five_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_FIVE_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M5 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M5 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M5 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                5,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M5 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    5,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M5 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M5 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 20, "all 20 Intermediate Module 5 exercises must be exercised");
+        assert_eq!(debug_checked, 6, "all 6 Intermediate Module 5 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 5 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
+    fn intermediate_module_six_exercises_match_runner_and_validate() {
+        // Each exercise runs on a large-stack thread: the interpreter uses
+        // several native frames per Python call, so deep (but bounded)
+        // recursion such as the non-progressing debug starter can overflow
+        // a default test-thread stack before MAX_CALL_DEPTH trips.
+        let mut checked = 0usize;
+        let mut debug_checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for lesson in PYTHON_INTERMEDIATE_MODULE_SIX_LESSONS {
+            for step in lesson.steps {
+                if !matches!(step.kind, GuidedKind::Code | GuidedKind::Debug) {
+                    continue;
+                }
+                checked += 1;
+                let is_debug = step.kind == GuidedKind::Debug;
+                let lesson_sort = lesson.sort_order;
+                let step_id = step.id;
+                let outcome = std::thread::Builder::new()
+                    .stack_size(512 * 1024 * 1024)
+                    .spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .expect("create test runtime");
+                        let mut step_failures: Vec<String> = Vec::new();
+                        let run = runtime.block_on(run_python_sandbox(step.solution_code));
+                        if !run.ok || !run.error.is_empty() {
+                            step_failures.push(format!(
+                                "M6 L{} {} run failed: {}",
+                                lesson_sort, step_id, run.error
+                            ));
+                            return step_failures;
+                        }
+                        let expected = step.expected_output.unwrap_or_else(|| {
+                            panic!("M6 L{} {} has no expected output", lesson_sort, step_id)
+                        });
+                        if normalize_guided_output(&run.stdout)
+                            != normalize_guided_output(expected)
+                        {
+                            step_failures.push(format!(
+                                "M6 L{} {} output mismatch: got {:?} want {:?}",
+                                lesson_sort,
+                                step_id,
+                                normalize_guided_output(&run.stdout),
+                                normalize_guided_output(expected)
+                            ));
+                        }
+                        let (passed, feedback) = runtime.block_on(
+                            validate_guided_activity_with_behavior_for_course(
+                                Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                6,
+                                lesson_sort,
+                                step,
+                                "",
+                                step.solution_code,
+                                &run,
+                            ),
+                        );
+                        if !passed {
+                            step_failures.push(format!(
+                                "M6 L{} {} solution rejected: {feedback}",
+                                lesson_sort, step_id
+                            ));
+                        }
+                        if is_debug {
+                            let starter_run =
+                                runtime.block_on(run_python_sandbox(step.starter_code));
+                            let (starter_passed, _) = runtime.block_on(
+                                validate_guided_activity_with_behavior_for_course(
+                                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+                                    6,
+                                    lesson_sort,
+                                    step,
+                                    "",
+                                    step.starter_code,
+                                    &starter_run,
+                                ),
+                            );
+                            if starter_passed {
+                                step_failures.push(format!(
+                                    "M6 L{} {} debug starter unexpectedly passed",
+                                    lesson_sort, step_id
+                                ));
+                            }
+                        }
+                        step_failures
+                    })
+                    .expect("spawn exercise thread")
+                    .join();
+                match outcome {
+                    Ok(mut step_failures) => {
+                        if is_debug {
+                            debug_checked += 1;
+                        }
+                        failures.append(&mut step_failures);
+                    }
+                    Err(_) => failures.push(format!(
+                        "M6 L{} {} thread panicked",
+                        lesson.sort_order, step.id
+                    )),
+                }
+            }
+        }
+        assert_eq!(checked, 20, "all 20 Intermediate Module 6 exercises must be exercised");
+        assert_eq!(debug_checked, 6, "all 6 Intermediate Module 6 debug exercises must be exercised");
+        assert!(
+            failures.is_empty(),
+            "Intermediate Module 6 failures:\n{}",
+            failures.join("\n")
+        );
+    }
+
+#[test]
     fn choice_option_labels_are_nonempty_and_exactly_distinct() {
         for lesson in all_guided_lessons() {
             for step in lesson.steps {
@@ -13563,14 +21261,16 @@ mod guided_tests {
             .find(|step| step.id == "independent-language")
             .expect("independent-language step");
         let labelled = "I would choose Python because pandas and matplotlib make CSV analysis and charts straightforward, and the syntax is readable for beginners. The trade-off is that it can be slower than C for heavy computation.";
-        let (passed, feedback) = validate_guided_text(4, step, labelled);
+        let (passed, feedback) = validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, step, labelled);
         assert!(passed, "{feedback}");
         let prose = "Python is my pick. Its data libraries handle the CSV and chart work, the syntax stays beginner-readable, though it is slower than C for heavy number crunching.";
-        let (passed, feedback) = validate_guided_text(4, step, prose);
+        let (passed, feedback) = validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, step, prose);
         assert!(passed, "{feedback}");
-        let (passed, feedback) = validate_guided_text(4, step, "Python is good.");
+        let (passed, feedback) = validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), 1, 4, step, "Python is good.");
         assert!(!passed, "a bare preference must not pass: {feedback}");
-        let (passed, feedback) = validate_guided_text(
+        let (passed, feedback) = validate_guided_text_for_course(
+            Some(PYTHON_GUIDED_COURSE_SLUG),
+            1,
             4,
             step,
             "I would choose Python because pandas is convenient and the syntax is readable.",
@@ -13832,7 +21532,7 @@ Great work, keep learning!",
                     GuidedKind::Text => {
                         if !step.solution_answer.is_empty() {
                             let (passed, feedback) =
-                                validate_guided_text(lesson.sort_order, step, step.solution_answer);
+                                validate_guided_text_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), lesson.module_sort_order, lesson.sort_order, step, step.solution_answer);
                             assert!(
                                 passed,
                                 "{}:{} text solution failed: {}",
@@ -13858,7 +21558,9 @@ Great work, keep learning!",
                                 stderr: String::new(),
                                 error: String::new(),
                             };
-                            let (passed, feedback) = validate_guided_code(
+                            let (passed, feedback) = validate_guided_code_for_course(
+                                Some(PYTHON_GUIDED_COURSE_SLUG),
+                                lesson.module_sort_order,
                                 lesson.sort_order,
                                 step,
                                 step.solution_code,
@@ -14238,10 +21940,6 @@ Great work, keep learning!",
                 "PermissionError",
             ),
             (
-                "class A:\n    def __hash__(self):\n        return 1\n",
-                "PermissionError",
-            ),
-            (
                 "class A:\n    @staticmethod\n    def f():\n        return 1\n",
                 "PermissionError",
             ),
@@ -14289,6 +21987,680 @@ Great work, keep learning!",
     }
 
     #[cfg(feature = "ssr")]
+    #[test]
+    fn functional_phase4_exceptions_files_and_json() {
+        let ok_cases: &[(&str, &str)] = &[
+            (
+                "try:\n    print(1 / 0)\nexcept ZeroDivisionError as e:\n    print(\"caught\", e)\nprint(\"after\")\n",
+                "caught division by zero\nafter\n",
+            ),
+            (
+                "class NegativeAmountError(ValueError):\n    pass\n\ndef withdraw(amount):\n    if amount < 0:\n        raise NegativeAmountError(\"amount cannot be negative\")\n    return amount\n\ntry:\n    print(withdraw(-5))\nexcept NegativeAmountError as e:\n    print(\"bad:\", e)\nelse:\n    print(\"ok\")\nfinally:\n    print(\"done\")\n",
+                "bad: amount cannot be negative\ndone\n",
+            ),
+            (
+                "def inner():\n    try:\n        raise ValueError(\"boom\")\n    except ValueError:\n        raise\n\ntry:\n    inner()\nexcept ValueError as e:\n    print(\"outer:\", e)\n",
+                "outer: boom\n",
+            ),
+            (
+                "with open(\"notes.txt\", \"w\") as f:\n    f.write(\"first\\n\")\n    f.write(\"second\\n\")\n\nwith open(\"notes.txt\") as f:\n    print(f.readline(), end=\"\")\n    print(f.tell())\n    f.seek(0)\n    print(f.read())\n",
+                "first\n6\nfirst\nsecond\n\n",
+            ),
+            (
+                "with open(\"data.txt\", \"w\") as f:\n    f.writelines([\"a\\n\", \"b\\n\", \"c\"])\nwith open(\"data.txt\") as f:\n    for line in f:\n        print(line, end=\"\")\n",
+                "a\nb\nc",
+            ),
+            (
+                "try:\n    open(\"missing.txt\")\nexcept FileNotFoundError as e:\n    print(\"missing:\", e)\n",
+                "missing: [Errno 2] No such file or directory: 'missing.txt'\n",
+            ),
+            (
+                "class Logger:\n    def __enter__(self):\n        print(\"enter\")\n        return self\n    def __exit__(self, exc_type, exc, tb):\n        print(\"exit\")\n        return False\n\nwith Logger() as log:\n    print(\"inside\")\n",
+                "enter\ninside\nexit\n",
+            ),
+            (
+                "import json\n\ndata = {\"name\": \"Ada\", \"scores\": [1, 2], \"active\": True}\ntext = json.dumps(data)\nprint(text)\nloaded = json.loads(text)\nprint(loaded[\"name\"], loaded[\"scores\"])\nprint(json.dumps({\"a\": 1}, indent=2))\n",
+                "{\"name\": \"Ada\", \"scores\": [1, 2], \"active\": true}\nAda [1, 2]\n{\n  \"a\": 1\n}\n",
+            ),
+            (
+                "try:\n    items = [1]\n    print(items[5])\nexcept (IndexError, KeyError) as e:\n    print(\"tuple caught\")\nexcept Exception:\n    print(\"other\")\n",
+                "tuple caught\n",
+            ),
+            (
+                "from json import loads\nprint(loads(\"[1, 2]\"))\n",
+                "[1, 2]\n",
+            ),
+        ];
+        for (source, expected) in ok_cases {
+            let run = run_sandbox_blocking(source);
+            assert!(
+                run.ok && run.error.is_empty(),
+                "Phase 4 case failed to run: {} (source: {source})",
+                run.error
+            );
+            assert_eq!(
+                normalize_guided_output(&run.stdout),
+                normalize_guided_output(expected),
+                "Phase 4 case output mismatch (source: {source})"
+            );
+        }
+
+        // Non-whitelisted imports stay rejected.
+        let rejected = run_sandbox_blocking("import os\nprint(1)\n");
+        assert!(!rejected.ok, "import os must be rejected in this workspace");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_decorator_count_calls_scene() {
+        // Python Advanced M1 L1 Scene 3 ("Count calls as they happen"):
+        // the taught solution uses functools.wraps plus a counter stored
+        // as a function attribute (wrapper.calls). Both must run in the
+        // sandbox without opening unrestricted imports.
+        let solution = "import functools\n\ndef count_calls(func):\n    @functools.wraps(func)\n    def wrapper(*args, **kwargs):\n        wrapper.calls += 1\n        print(f\"call {wrapper.calls}\")\n        return func(*args, **kwargs)\n    wrapper.calls = 0\n    return wrapper\n\n@count_calls\ndef announce(name):\n    return name.upper() + \"!\"\n\nprint(announce(\"ready\"))\nprint(announce(\"go\"))\nprint(announce.__name__)\n";
+        let run = run_sandbox_blocking(solution);
+        assert!(run.ok && run.error.is_empty(), "Scene 3 solution failed to run: {}", run.error);
+        assert_eq!(
+            normalize_guided_output(&run.stdout),
+            normalize_guided_output("call 1\nREADY!\ncall 2\nGO!\nannounce\n"),
+            "Scene 3 solution output mismatch"
+        );
+
+        // The starter (counter never incremented, wraps applied) still
+        // executes, but its output must not match the expected output, so
+        // the UI Check correctly rejects it.
+        let starter = "import functools\n\ndef count_calls(func):\n    @functools.wraps(func)\n    def wrapper(*args, **kwargs):\n        pass\n    wrapper.calls = 0\n    return wrapper\n\n@count_calls\ndef announce(name):\n    return name.upper() + \"!\"\n\nprint(announce(\"ready\"))\n";
+        let starter_run = run_sandbox_blocking(starter);
+        assert!(starter_run.ok, "Scene 3 starter should execute: {}", starter_run.error);
+        assert_ne!(
+            normalize_guided_output(&starter_run.stdout),
+            normalize_guided_output("call 1\nREADY!\ncall 2\nGO!\nannounce\n"),
+            "incomplete starter must not satisfy Scene 3 expected output"
+        );
+
+        // The shim stays narrow: other modules and other functools names
+        // remain rejected.
+        assert!(!run_sandbox_blocking("import os\nprint(1)\n").ok);
+        assert!(!run_sandbox_blocking("from functools import not_a_real_thing\nprint(1)\n").ok);
+        assert!(!run_sandbox_blocking("import functools\nprint(functools.not_a_real_thing)\n").ok);
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_funnytoolbox_and_itertools() {
+        // functools Toolbox solutions (M1 L4) + itertools islice (M1 L5).
+        let lru = run_sandbox_blocking(
+            "from functools import lru_cache\n\n@lru_cache(maxsize=None)\ndef fib(n):\n    return n if n < 2 else fib(n - 1) + fib(n - 2)\n\nprint(fib(10))\n",
+        );
+        assert!(lru.ok, "lru_cache fib failed: {}", lru.error);
+        assert_eq!(normalize_guided_output(&lru.stdout), normalize_guided_output("55\n"));
+        let partial = run_sandbox_blocking(
+            "from functools import partial\n\nint_bin = partial(int, base=2)\nprint(int_bin(\"101\"))\n",
+        );
+        assert!(partial.ok, "partial int failed: {}", partial.error);
+        assert_eq!(normalize_guided_output(&partial.stdout), normalize_guided_output("5\n"));
+        let reduce = run_sandbox_blocking(
+            "from functools import reduce\n\ndef add(a, b):\n    return a + b\n\nfull = [1, 2, 3, 4]\nempty = []\nprint(reduce(add, full, 0))\nprint(reduce(add, empty, 0))\n",
+        );
+        assert!(reduce.ok, "reduce failed: {}", reduce.error);
+        assert_eq!(normalize_guided_output(&reduce.stdout), normalize_guided_output("10\n0\n"));
+        let reduce_empty = run_sandbox_blocking(
+            "from functools import reduce\n\ndef add(a, b):\n    return a + b\nprint(reduce(add, []))\n",
+        );
+        assert!(!reduce_empty.ok && reduce_empty.error.contains("reduce() of empty"), "empty reduce without initial must fail: {}", reduce_empty.error);
+
+        let islice_run = run_sandbox_blocking(
+            "from itertools import count, islice\n\nsquares = (n * n for n in count(1))\nprint(list(islice(squares, 3)))\n",
+        );
+        assert!(islice_run.ok, "islice/count failed: {}", islice_run.error);
+        assert_eq!(normalize_guided_output(&islice_run.stdout), normalize_guided_output("[1, 4, 9]\n"));
+        let chain_run = run_sandbox_blocking(
+            "from itertools import chain, islice\nprint(list(chain([1, 2], [3])))\nprint(list(islice([10, 20, 30, 40], 1, 4, 2)))\n",
+        );
+        assert!(chain_run.ok, "chain failed: {}", chain_run.error);
+        assert_eq!(normalize_guided_output(&chain_run.stdout), normalize_guided_output("[1, 2, 3]\n[20, 40]\n"));
+
+        // time + math deterministic exercises (M5 timing shapes).
+        let timed = run_sandbox_blocking(
+            "import time\n\nstart = time.perf_counter()\ntotal = sum(range(1000))\nelapsed = time.perf_counter() - start\nif elapsed >= 0:\n    print(\"ok\")\nelse:\n    print(\"bad\")\n",
+        );
+        assert!(timed.ok, "timed sum failed: {}", timed.error);
+        assert_eq!(normalize_guided_output(&timed.stdout), normalize_guided_output("ok\n"));
+        let math_run = run_sandbox_blocking(
+            "import math\nprint(math.factorial(5))\nprint(math.isqrt(17))\nprint(math.gcd(12, 18))\n",
+        );
+        assert!(math_run.ok, "math failed: {}", math_run.error);
+        assert_eq!(normalize_guided_output(&math_run.stdout), normalize_guided_output("120\n4\n6\n"));
+
+        // Guided timing (M5 L1): the interpreter loop is step-metered, so
+        // the single join() call measures faster than the concatenation loop.
+        let timing = run_sandbox_blocking(
+            "import time\n\ndef build_join(parts):\n    return \",\".join(parts)\n\ndef build_loop(parts):\n    out = \"\"\n    for i, part in enumerate(parts):\n        if i:\n            out += \",\"\n        out += part\n    return out\n\nparts = [\"item\"] * 2000\n\nstart = time.perf_counter()\nbuild_join(parts)\njoin_elapsed = time.perf_counter() - start\n\nstart = time.perf_counter()\nbuild_loop(parts)\nloop_elapsed = time.perf_counter() - start\n\nif join_elapsed <= loop_elapsed:\n    print(\"join\")\nelse:\n    print(\"loop\")\n",
+        );
+        assert!(timing.ok, "guided timing failed: {}", timing.error);
+        assert_eq!(normalize_guided_output(&timing.stdout), normalize_guided_output("join\n"));
+
+        // M2 L6 announcer shape: runtime-checkable Protocol + slots +
+        // property setter + __eq__/__hash__ combined.
+        let announcer = run_sandbox_blocking(
+            "from typing import Protocol, runtime_checkable\n\n@runtime_checkable\nclass Speaker(Protocol):\n    def speak(self) -> str: ...\n\nclass Announcer:\n    __slots__ = (\"_name\", \"_volume\")\n\n    def __init__(self, name, volume):\n        self._name = name\n        self.volume = volume\n\n    @property\n    def volume(self):\n        return self._volume\n\n    @volume.setter\n    def volume(self, value):\n        if value < 0:\n            raise ValueError(\"volume must be non-negative\")\n        self._volume = value\n\n    def speak(self):\n        return f\"{self._name} at {self._volume}\"\n\n    def __eq__(self, other):\n        if not isinstance(other, Announcer):\n            return NotImplemented\n        return (self._name, self._volume) == (other._name, other._volume)\n\n    def __hash__(self):\n        return hash((self._name, self._volume))\n\na = Announcer(\"Ada\", 7)\nprint(isinstance(a, Speaker), a.speak(), a == Announcer(\"Ada\", 7))\n",
+        );
+        assert!(announcer.ok, "announcer failed: {}", announcer.error);
+        assert_eq!(normalize_guided_output(&announcer.stdout), normalize_guided_output("True Ada at 7 True\n"));
+
+        // Narrowness preserved.
+        assert!(!run_sandbox_blocking("from functools import lru_cache\nprint(lru_cache(typed=True))\n").ok);
+        assert!(!run_sandbox_blocking("import itertools\nprint(itertools.permutations([1, 2]))\n").ok);
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_protocol_abc_and_total_ordering() {
+        // Guided protocol (M2 L2): structural isinstance with
+        // @runtime_checkable, without inheriting from the protocol.
+        let guided = "from typing import Protocol, runtime_checkable\n\n@runtime_checkable\nclass Drawable(Protocol):\n    def draw(self) -> str: ...\n\nclass Circle:\n    def draw(self):\n        return \"circle\"\n\nprint(f\"{isinstance(Circle(), Drawable)} {Circle().draw()}\")\n";
+        let run = run_sandbox_blocking(guided);
+        assert!(run.ok, "protocol guided failed: {}", run.error);
+        assert_eq!(normalize_guided_output(&run.stdout), normalize_guided_output("True circle\n"));
+
+        // Without @runtime_checkable, protocol isinstance is rejected.
+        let not_checkable = run_sandbox_blocking(
+            "from typing import Protocol\n\nclass Drawable(Protocol):\n    def draw(self) -> str: ...\n\nclass Circle:\n    def draw(self):\n        return \"circle\"\nprint(isinstance(Circle(), Drawable))\n",
+        );
+        assert!(!not_checkable.ok && not_checkable.error.contains("runtime_checkable"), "non-runtime-checkable protocol isinstance must fail: {}", not_checkable.error);
+
+        // ABC: abstract class cannot be instantiated; subclass that
+        // implements the abstract method can.
+        let abc_run = run_sandbox_blocking(
+            "from abc import ABC, abstractmethod\n\nclass Shape(ABC):\n    @abstractmethod\n    def area(self):\n        ...\n\nclass Square(Shape):\n    def __init__(self, side):\n        self.side = side\n    def area(self):\n        return self.side * self.side\n\nprint(Square(3).area())\n",
+        );
+        assert!(abc_run.ok, "ABC subclass failed: {}", abc_run.error);
+        assert_eq!(normalize_guided_output(&abc_run.stdout), normalize_guided_output("9\n"));
+        let abc_direct = run_sandbox_blocking(
+            "from abc import ABC, abstractmethod\n\nclass Shape(ABC):\n    @abstractmethod\n    def area(self):\n        ...\nprint(Shape())\n",
+        );
+        assert!(!abc_direct.ok && abc_direct.error.contains("abstract"), "abstract instantiation must fail: {}", abc_direct.error);
+
+        // total_ordering derives >, >=, <= from __lt__ + __eq__ (M2 L3).
+        let ordering = run_sandbox_blocking(
+            "from functools import total_ordering\n\n@total_ordering\nclass Score:\n    def __init__(self, points):\n        self.points = points\n    def __eq__(self, other):\n        if not isinstance(other, Score):\n            return NotImplemented\n        return self.points == other.points\n    def __lt__(self, other):\n        if not isinstance(other, Score):\n            return NotImplemented\n        return self.points < other.points\n\nprint(Score(10) < Score(20), Score(10) == Score(10), Score(20) > Score(10))\nprint(Score(10) <= Score(10), Score(10) >= Score(20))\n",
+        );
+        assert!(ordering.ok, "total_ordering failed: {}", ordering.error);
+        assert_eq!(
+            normalize_guided_output(&ordering.stdout),
+            normalize_guided_output("True True True\nTrue False\n")
+        );
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_re_logging_csv() {
+        // Regex guided (M6 L1): named groups via finditer.
+        let guided = "import re\n\ntext = \"\"\"INFO req=42 user=asha\\nERROR req=99 user=ravi\\nINFO req=7 user=mei\"\"\"\n\npattern = re.compile(r\"(?P<level>INFO|ERROR)\\s+req=(?P<req>\\d+)\")\nfor m in pattern.finditer(text):\n    print(f\"{m.group('level')}={m.group('req')}\")\n";
+        let run = run_sandbox_blocking(guided);
+        assert!(run.ok, "re guided failed: {}", run.error);
+        assert_eq!(normalize_guided_output(&run.stdout), normalize_guided_output("INFO=42\nERROR=99\nINFO=7\n"));
+        // Lazy quantifier independent exercise.
+        let tags = run_sandbox_blocking(
+            "import re\n\ntext = \"<tag>alpha</tag><tag>beta</tag><tag>gamma</tag>\"\nfor m in re.finditer(r\"<tag>(.*?)</tag>\", text):\n    print(m.group(1))\n",
+        );
+        assert!(tags.ok, "re tags failed: {}", tags.error);
+        assert_eq!(normalize_guided_output(&tags.stdout), normalize_guided_output("alpha\nbeta\ngamma\n"));
+        // Capstone-shaped match + validation (M6 L9 guided-parse shape).
+        let cap = run_sandbox_blocking(
+            "import re\n\nLINE = re.compile(r'^(?P<level>INFO|WARN|ERROR) ts=(?P<ts>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z) endpoint=(?P<endpoint>/\\S*) status=(?P<status>\\d{3}) ms=(?P<ms>\\d+)$')\n\ndef parse_line(line):\n    m = LINE.match(line)\n    if not m:\n        return None\n    status = int(m.group(\"status\"))\n    ms = int(m.group(\"ms\"))\n    endpoint = m.group(\"endpoint\")\n    if not endpoint.startswith(\"/\") or status < 100 or status > 599 or ms < 0:\n        return None\n    return {\"endpoint\": endpoint}\n\nprint(parse_line(\"INFO ts=2026-12-26T09:30:00Z endpoint=/api status=700 ms=12\"))\n",
+        );
+        assert!(cap.ok, "capstone validation failed: {}", cap.error);
+        assert_eq!(normalize_guided_output(&cap.stdout), normalize_guided_output("None\n"));
+
+        // Logging capture (M3 L5 guided + debug silent-logger shapes).
+        let logging_run = run_sandbox_blocking(
+            "import io, logging\n\nstream = io.StringIO()\nhandler = logging.StreamHandler(stream)\nhandler.setFormatter(logging.Formatter('%(levelname)s:%(message)s'))\nlog = logging.getLogger('app')\nlog.addHandler(handler)\nlog.setLevel(logging.INFO)\nlog.info('started')\nlog.warning('low disk')\nprint(stream.getvalue().strip().replace(chr(10), '|'))\n",
+        );
+        assert!(logging_run.ok, "logging failed: {}", logging_run.error);
+        assert_eq!(normalize_guided_output(&logging_run.stdout), normalize_guided_output("INFO:started|WARNING:low disk\n"));
+        let silent = run_sandbox_blocking(
+            "import io, logging\n\nstream = io.StringIO()\nhandler = logging.StreamHandler(stream)\nhandler.setFormatter(logging.Formatter('%(levelname)s:%(message)s'))\nlog = logging.getLogger('app')\nlog.addHandler(handler)\nlog.setLevel(logging.WARNING)\nlog.info('ready')\nlog.warning('careful')\nprint(stream.getvalue().strip().replace(chr(10), '|'))\n",
+        );
+        assert!(silent.ok, "silent logger failed: {}", silent.error);
+        assert_eq!(normalize_guided_output(&silent.stdout), normalize_guided_output("WARNING:careful\n"));
+
+        // CSV DictReader over StringIO, incl. quoted commas (M6 L3).
+        let csv_run = run_sandbox_blocking(
+            "import csv, io\n\ntext = \"\"\"name,score\\nAsha,91\\nRavi,84\\nMei,95\\n\"\"\"\n\nreader = csv.DictReader(io.StringIO(text))\nfor row in reader:\n    print(f\"{row['name']}:{row['score']}\")\n",
+        );
+        assert!(csv_run.ok, "csv failed: {}", csv_run.error);
+        assert_eq!(normalize_guided_output(&csv_run.stdout), normalize_guided_output("Asha:91\nRavi:84\nMei:95\n"));
+        let csv_quoted = run_sandbox_blocking(
+            "import csv, io\n\ntext = \"\"\"name,city\\n\"Asha, Jr.\",Pune\\nRavi,Delhi\\n\"\"\"\n\nreader = csv.DictReader(io.StringIO(text))\nfor row in reader:\n    print(row[\"name\"])\n",
+        );
+        assert!(csv_quoted.ok, "csv quoted failed: {}", csv_quoted.error);
+        assert_eq!(normalize_guided_output(&csv_quoted.stdout), normalize_guided_output("Asha, Jr.\nRavi\n"));
+
+        // Settings dataclass from a mapping (M3 L5 independent) incl. repr.
+        let settings = run_sandbox_blocking(
+            "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass Settings:\n    host: str\n    port: int\n    debug: bool\n\ndef load_settings(env):\n    port = int(env.get('PORT', '8000'))\n    if not 1 <= port <= 65535:\n        raise ValueError('port out of range')\n    return Settings(host=env.get('HOST', 'localhost'), port=port, debug=env.get('DEBUG') == '1')\n\nprint(load_settings({'PORT': '9000', 'DEBUG': '1'}))\n",
+        );
+        assert!(settings.ok, "Settings failed: {}", settings.error);
+        assert_eq!(
+            normalize_guided_output(&settings.stdout),
+            normalize_guided_output("Settings(host='localhost', port=9000, debug=True)\n")
+        );
+
+        // Narrowness: bad patterns and unknown attrs are errors, not crashes.
+        assert!(!run_sandbox_blocking("import re\nprint(re.compile('(['))\n").ok);
+        assert!(!run_sandbox_blocking("import logging\nprint(logging.BOGUS)\n").ok);
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_sys_datetime_struct() {
+        // Synthetic module registration (M3 L1 guided + debug shapes).
+        let guided = "import sys, types\n\nmod = types.ModuleType('greeter_demo')\ndef greet():\n    return 'hello from greeter_demo'\nmod.greet = greet\nsys.modules['greeter_demo'] = mod\n\nimport greeter_demo\nprint(greeter_demo.greet())\nprint('greeter_demo' in sys.modules)\n";
+        let run = run_sandbox_blocking(guided);
+        assert!(run.ok, "synthetic module failed: {}", run.error);
+        assert_eq!(normalize_guided_output(&run.stdout), normalize_guided_output("hello from greeter_demo\nTrue\n"));
+        let unregistered = run_sandbox_blocking(
+            "import sys, types\n\nmod = types.ModuleType('shouter')\ndef shout(text):\n    return text.upper() + '!'\nmod.shout = shout\nfrom shouter import shout\nprint(shout('ready'))\n",
+        );
+        assert!(!unregistered.ok && unregistered.error.contains("shouter"), "unregistered import must fail: {}", unregistered.error);
+        let registered_from = run_sandbox_blocking(
+            "import sys, types\n\nmod = types.ModuleType('shouter')\ndef shout(text):\n    return text.upper() + '!'\nmod.shout = shout\nsys.modules['shouter'] = mod\nfrom shouter import shout\nprint(shout('ready'))\n",
+        );
+        assert!(registered_from.ok, "registered from-import failed: {}", registered_from.error);
+        assert_eq!(normalize_guided_output(&registered_from.stdout), normalize_guided_output("READY!\n"));
+
+        // Spec inspection (M3 L1 independent): json.__spec__ + math.factorial.
+        let spec = run_sandbox_blocking(
+            "import json, math, sys\n\nprint(json.__spec__.name)\nprint('json' in sys.modules)\nprint(json.__spec__.submodule_search_locations is None)\nprint(math.factorial(5))\n",
+        );
+        assert!(spec.ok, "spec inspection failed: {}", spec.error);
+        assert_eq!(normalize_guided_output(&spec.stdout), normalize_guided_output("json\nTrue\nFalse\n120\n"));
+
+        // Datetime guided + compare + naive/aware rejection (M6 L8).
+        let guided_dt = run_sandbox_blocking(
+            "from datetime import datetime, timezone\n\ntext = \"2026-12-26 09:30:00\"\ndt = datetime.strptime(text, \"%Y-%m-%d %H:%M:%S\")\ndt = dt.replace(tzinfo=timezone.utc)\nprint(dt.strftime(\"%Y-%m-%dT%H:%M:%SZ\"))\n",
+        );
+        assert!(guided_dt.ok, "guided utc failed: {}", guided_dt.error);
+        assert_eq!(normalize_guided_output(&guided_dt.stdout), normalize_guided_output("2026-12-26T09:30:00Z\n"));
+        let naive_cmp = run_sandbox_blocking(
+            "from datetime import datetime, timezone\n\nlog_time = datetime.strptime(\"2026-12-26 09:30:00\", \"%Y-%m-%d %H:%M:%S\")\ndeadline = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)\nprint(log_time > deadline)\n",
+        );
+        assert!(!naive_cmp.ok, "naive vs aware comparison must be rejected");
+        let aware_cmp = run_sandbox_blocking(
+            "from datetime import datetime, timezone\n\nlog_time = datetime.strptime(\"2026-12-26 09:30:00\", \"%Y-%m-%d %H:%M:%S\").replace(tzinfo=timezone.utc)\ndeadline = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)\nprint(log_time > deadline)\n",
+        );
+        assert!(aware_cmp.ok, "aware compare failed: {}", aware_cmp.error);
+        assert_eq!(normalize_guided_output(&aware_cmp.stdout), normalize_guided_output("True\n"));
+
+        // struct pack/unpack/calcsize + endian debug (M6 L7).
+        let packed = run_sandbox_blocking(
+            "import struct\n\nversion = 1\nport = 8080\npacket = struct.pack(\">HH\", version, port)\nversion2, port2 = struct.unpack(\">HH\", packet)\nprint(version2)\nprint(port2)\n",
+        );
+        assert!(packed.ok, "struct pack failed: {}", packed.error);
+        assert_eq!(normalize_guided_output(&packed.stdout), normalize_guided_output("1\n8080\n"));
+        let calc = run_sandbox_blocking(
+            "import struct\n\nprint(struct.calcsize(\">HH\"))\nprint(struct.unpack(\">HH\", struct.pack(\">HH\", 1, 8080))[1])\n",
+        );
+        assert!(calc.ok, "calcsize failed: {}", calc.error);
+        assert_eq!(normalize_guided_output(&calc.stdout), normalize_guided_output("4\n8080\n"));
+        let wrong_endian = run_sandbox_blocking(
+            "import struct\n\npacket = struct.pack(\">HH\", 1, 8080)\nversion, port = struct.unpack(\"<HH\", packet)\nprint(version)\nprint(port)\n",
+        );
+        assert!(wrong_endian.ok, "wrong-endian unpack execution failed: {}", wrong_endian.error);
+        assert_ne!(normalize_guided_output(&wrong_endian.stdout), normalize_guided_output("1\n8080\n"), "wrong-endian unpack must differ from expected");
+        assert!(!run_sandbox_blocking("import struct\nprint(struct.pack(\">Z\", 1))\n").ok, "bad struct format must be rejected");
+        assert!(!run_sandbox_blocking("import os\nprint(os.getcwd())\n").ok, "os must stay rejected");
+        // Adapted approximated-tracemalloc exercise (M5 L4): shallow
+        // sys.getsizeof comparisons run; tracemalloc itself stays rejected.
+        let getsizeof_run = run_sandbox_blocking(
+            "import sys\n\nitems = [1, 2, 3]\nprint(sys.getsizeof(items) > sys.getsizeof([]))\nprint(sys.getsizeof(\"abcd\") > sys.getsizeof(\"a\"))\n",
+        );
+        assert!(getsizeof_run.ok, "getsizeof exercise failed: {}", getsizeof_run.error);
+        assert_eq!(normalize_guided_output(&getsizeof_run.stdout), normalize_guided_output("True\nTrue\n"));
+        let placeholder = run_sandbox_blocking(
+            "import sys\n\nitems = [1, 2, 3]\nprint('placeholder')\n",
+        );
+        assert!(placeholder.ok && normalize_guided_output(&placeholder.stdout) != normalize_guided_output("True\nTrue\n"), "placeholder starter must not satisfy the adapted exercise");
+        assert!(!run_sandbox_blocking("import tracemalloc\ntracemalloc.start()\n").ok, "tracemalloc stays unsupported by design");
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_asyncio_and_threading() {
+        // asyncio guided (M4 L3): awaited greetings via asyncio.run.
+        let guided = "import asyncio\n\nasync def greet(name):\n    await asyncio.sleep(0)\n    return f\"hi {name}\"\n\nasync def main():\n    first = await greet(\"Ada\")\n    second = await greet(\"Lin\")\n    print(first)\n    print(second)\n\nasyncio.run(main())\n";
+        let run = run_sandbox_blocking(guided);
+        assert!(run.ok, "asyncio guided failed: {}", run.error);
+        assert_eq!(normalize_guided_output(&run.stdout), normalize_guided_output("hi Ada\nhi Lin\n"));
+        // gather (M4 L4 guided).
+        let gather = run_sandbox_blocking(
+            "import asyncio\n\nasync def work(name, value):\n    await asyncio.sleep(0)\n    return f\"{name}={value}\"\n\nasync def main():\n    results = await asyncio.gather(work(\"a\", 1), work(\"b\", 2), work(\"c\", 3))\n    print(list(results))\n\nasyncio.run(main())\n",
+        );
+        assert!(gather.ok, "gather failed: {}", gather.error);
+        assert_eq!(normalize_guided_output(&gather.stdout), normalize_guided_output("['a=1', 'b=2', 'c=3']\n"));
+        // Queue producer/consumer (M4 L4 independent): gather runs the
+        // producer coroutine first, so the queue is filled deterministically.
+        let queue = run_sandbox_blocking(
+            "import asyncio\n\nasync def producer(q):\n    for item in [\"one\", \"two\", None]:\n        await q.put(item)\n\nasync def consumer(q):\n    seen = []\n    while True:\n        item = await q.get()\n        if item is None:\n            break\n        seen.append(item)\n    print(seen)\n\nasync def main():\n    q = asyncio.Queue()\n    await asyncio.gather(producer(q), consumer(q))\n\nasyncio.run(main())\n",
+        );
+        assert!(queue.ok, "queue failed: {}", queue.error);
+        assert_eq!(normalize_guided_output(&queue.stdout), normalize_guided_output("['one', 'two']\n"));
+        // Missing await (debug starter): the coroutine object is printed
+        // instead of its result, so the output must not match "7".
+        let missing = run_sandbox_blocking(
+            "import asyncio\n\nasync def value():\n    await asyncio.sleep(0)\n    return 7\n\nasync def main():\n    result = value()\n    print(result)\n\nasyncio.run(main())\n",
+        );
+        assert!(missing.ok, "missing-await starter execution failed: {}", missing.error);
+        assert_ne!(normalize_guided_output(&missing.stdout), normalize_guided_output("7\n"), "un-awaited coroutine must not print as 7");
+
+        // Threading guided join (M4 L1): deferred start/join semantics.
+        let threaded = run_sandbox_blocking(
+            "import threading\n\ndef worker(word, index, results):\n    results[index] = word.upper()\n\nresults = [None, None]\nthreads = [threading.Thread(target=worker, args=(\"alpha\", 0, results)), threading.Thread(target=worker, args=(\"beta\", 1, results))]\nfor t in threads:\n    t.start()\nfor t in threads:\n    t.join()\nprint(results)\n",
+        );
+        assert!(threaded.ok, "thread join failed: {}", threaded.error);
+        assert_eq!(normalize_guided_output(&threaded.stdout), normalize_guided_output("['ALPHA', 'BETA']\n"));
+        // Lock counter with a global (M4 L1 independent expression shape).
+        let counter = run_sandbox_blocking(
+            "import threading\n\ncounter = 0\nlock = threading.Lock()\n\ndef bump():\n    global counter\n    for _ in range(100):\n        with lock:\n            counter += 1\n\nthreads = [threading.Thread(target=bump) for _ in range(4)]\nfor t in threads:\n    t.start()\nfor t in threads:\n    t.join()\nprint(counter)\n",
+        );
+        assert!(counter.ok, "lock counter failed: {}", counter.error);
+        assert_eq!(normalize_guided_output(&counter.stdout), normalize_guided_output("400\n"));
+        // Missing join (debug starter): result stays None until join.
+        let no_join = run_sandbox_blocking(
+            "import threading\n\nresult = {\"value\": None}\n\ndef compute():\n    result[\"value\"] = sum(range(5))\n\nt = threading.Thread(target=compute)\nt.start()\nprint(result[\"value\"])\n",
+        );
+        assert!(no_join.ok, "missing-join starter execution failed: {}", no_join.error);
+        assert_eq!(normalize_guided_output(&no_join.stdout), normalize_guided_output("None\n"));
+        let joined = run_sandbox_blocking(
+            "import threading\n\nresult = {\"value\": None}\n\ndef compute():\n    result[\"value\"] = sum(range(5))\n\nt = threading.Thread(target=compute)\nt.start()\nt.join()\nprint(result[\"value\"])\n",
+        );
+        assert!(joined.ok, "joined failed: {}", joined.error);
+        assert_eq!(normalize_guided_output(&joined.stdout), normalize_guided_output("10\n"));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_xml_config_pickle_pool() {
+        // XML guided (M6 L4) + configparser independent (M6 L4/M6 L6).
+        let xml_run = run_sandbox_blocking(
+            "import xml.etree.ElementTree as ET\n\nxml_text = '<service name=\"api\"><port>8080</port></service>'\nroot = ET.fromstring(xml_text)\nname = root.attrib[\"name\"]\nport = root.findtext(\"port\")\nprint(f\"{name}={port}\")\n",
+        );
+        assert!(xml_run.ok, "xml guided failed: {}", xml_run.error);
+        assert_eq!(normalize_guided_output(&xml_run.stdout), normalize_guided_output("api=8080\n"));
+        let cfg_run = run_sandbox_blocking(
+            "import configparser\n\ntext = \"\"\"\\n[server]\\nhost = localhost\\nport = 8000\\n\"\"\"\n\ncfg = configparser.ConfigParser()\ncfg.read_string(text)\nhost = cfg[\"server\"][\"host\"]\nport = cfg.getint(\"server\", \"port\")\nprint(host)\nprint(port)\n",
+        );
+        assert!(cfg_run.ok, "configparser failed: {}", cfg_run.error);
+        assert_eq!(normalize_guided_output(&cfg_run.stdout), normalize_guided_output("localhost\n8000\n"));
+        let cfg_debug = run_sandbox_blocking(
+            "import configparser\n\ntext = \"\"\"\\n[server]\\nport = 8000\\n\"\"\"\n\ncfg = configparser.ConfigParser()\ncfg.read_string(text)\nport = cfg.getint(\"server\", \"port\")\nprint(port + 1)\n",
+        );
+        assert!(cfg_debug.ok, "configparser debug shape failed: {}", cfg_debug.error);
+        assert_eq!(normalize_guided_output(&cfg_debug.stdout), normalize_guided_output("8001\n"));
+
+        // Pickle round-trip inside the sandbox only (M4 L2 guided shape).
+        let pickle_run = run_sandbox_blocking(
+            "import pickle\n\npayload = {\"worker\": \"square\", \"values\": [1, 2, 3]}\nblob = pickle.dumps(payload)\nrestored = pickle.loads(blob)\nprint(restored[\"worker\"])\nprint(sum(restored[\"values\"]))\n",
+        );
+        assert!(pickle_run.ok, "pickle round-trip failed: {}", pickle_run.error);
+        assert_eq!(normalize_guided_output(&pickle_run.stdout), normalize_guided_output("square\n6\n"));
+        let foreign_pickle = run_sandbox_blocking(
+            "import pickle\nprint(pickle.loads(b'not sandbox pickle'))\n",
+        );
+        assert!(!foreign_pickle.ok, "foreign pickle bytes must be rejected");
+
+        // ThreadPoolExecutor.map/submit sequential semantics (M4 L2).
+        let pool = run_sandbox_blocking(
+            "from concurrent.futures import ThreadPoolExecutor\n\ndef square(n):\n    return n * n\n\nwith ThreadPoolExecutor(max_workers=2) as ex:\n    results = list(ex.map(square, [1, 2, 3, 4]))\nprint(results)\n",
+        );
+        assert!(pool.ok, "pool map failed: {}", pool.error);
+        assert_eq!(normalize_guided_output(&pool.stdout), normalize_guided_output("[1, 4, 9, 16]\n"));
+        let submit = run_sandbox_blocking(
+            "from concurrent.futures import ThreadPoolExecutor\n\ndef double(n):\n    return n * 2\n\nwith ThreadPoolExecutor(max_workers=2) as ex:\n    future = ex.submit(double, 21)\n    print(future.done())\n    print(future.result())\n",
+        );
+        assert!(submit.ok, "pool submit failed: {}", submit.error);
+        assert_eq!(normalize_guided_output(&submit.stdout), normalize_guided_output("True\n42\n"));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_advanced_slots_descriptors_registry() {
+        // Instance Layout guided: declared slots accept x/y, reject z.
+        let guided = "class Point:\n    __slots__ = (\"x\", \"y\")\n\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n\np = Point(1, 2)\nprint(p.x, p.y)\ntry:\n    p.z = 3\nexcept AttributeError:\n    print(\"no slot z\")\n";
+        let run = run_sandbox_blocking(guided);
+        assert!(run.ok, "slots guided failed: {}", run.error);
+        assert_eq!(normalize_guided_output(&run.stdout), normalize_guided_output("1 2\nno slot z\n"));
+
+        // __dict__ presence: plain class has one, slotted class does not;
+        // a slotted subclass of a slotted base still has none.
+        let dict_check = run_sandbox_blocking(
+            "class PlainBox:\n    def __init__(self, value):\n        self.value = value\n\nclass SlotBox:\n    __slots__ = (\"value\",)\n    def __init__(self, value):\n        self.value = value\n\nplain = PlainBox(1)\nslotted = SlotBox(1)\nprint(hasattr(plain, \"__dict__\"), hasattr(slotted, \"__dict__\"))\n",
+        );
+        assert!(dict_check.ok, "dict check failed: {}", dict_check.error);
+        assert_eq!(normalize_guided_output(&dict_check.stdout), normalize_guided_output("True False\n"));
+        let subclass_slots = run_sandbox_blocking(
+            "class Point:\n    __slots__ = (\"x\", \"y\")\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n\nclass NamedPoint(Point):\n    __slots__ = (\"name\",)\n    def __init__(self, x, y, name):\n        super().__init__(x, y)\n        self.name = name\n\np = NamedPoint(1, 2, \"home\")\nprint(hasattr(p, \"__dict__\"), p.name)\n",
+        );
+        assert!(subclass_slots.ok, "subclass slots failed: {}", subclass_slots.error);
+        assert_eq!(normalize_guided_output(&subclass_slots.stdout), normalize_guided_output("False home\n"));
+
+        // Custom descriptor with __set_name__/__get__/__set__ via __dict__
+        // (M2 L5 independent shape).
+        let descriptor = run_sandbox_blocking(
+            "class NonNegative:\n    def __set_name__(self, owner, name):\n        self.name = name\n\n    def __get__(self, obj, objtype=None):\n        if obj is None:\n            return self\n        return obj.__dict__[self.name]\n\n    def __set__(self, obj, value):\n        if value < 0:\n            raise ValueError(\"must be non-negative\")\n        obj.__dict__[self.name] = value\n\nclass Inventory:\n    count = NonNegative()\n\n    def __init__(self):\n        self.count = 0\n\ninv = Inventory()\ninv.count = 4\nprint(inv.count)\ntry:\n    inv.count = -1\nexcept ValueError:\n    print(\"rejected\")\n",
+        );
+        assert!(descriptor.ok, "descriptor failed: {}", descriptor.error);
+        assert_eq!(normalize_guided_output(&descriptor.stdout), normalize_guided_output("4\nrejected\n"));
+
+        // __init_subclass__ registry (M2 L3 independent shape).
+        let registry = run_sandbox_blocking(
+            "class Plugin:\n    registry = []\n\n    def __init_subclass__(cls, **kwargs):\n        super().__init_subclass__(**kwargs)\n        cls.registry.append(cls.__name__)\n\nclass Alpha(Plugin):\n    pass\n\nclass Beta(Plugin):\n    pass\n\nprint(Plugin.registry)\n",
+        );
+        assert!(registry.ok, "registry failed: {}", registry.error);
+        assert_eq!(normalize_guided_output(&registry.stdout), normalize_guided_output("['Alpha', 'Beta']\n"));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn sandbox_dataclass_scene_and_features() {
+        // Guided Cart (Advanced M2 L1 Scene 3): factory defaults are fresh
+        // per instance, generated init takes no required arguments here.
+        let cart = "from dataclasses import dataclass, field\n@dataclass\nclass Cart:\n    items: list[str] = field(default_factory=list)\n\nfirst = Cart()\nfirst.items.append(\"x\")\nprint(first.items)\nprint(Cart().items)\n";
+        let run = run_sandbox_blocking(cart);
+        assert!(run.ok && run.error.is_empty(), "Cart dataclass failed: {}", run.error);
+        assert_eq!(
+            normalize_guided_output(&run.stdout),
+            normalize_guided_output("['x']\n[]\n")
+        );
+        // The starter (no field declared) executes up to the missing
+        // attribute, so the UI can show actionable feedback instead of a
+        // sandbox permission error.
+        let starter = run_sandbox_blocking(
+            "from dataclasses import dataclass, field\n@dataclass\nclass Cart:\n    pass\nprint(Cart().items)\n",
+        );
+        assert!(!starter.ok && starter.error.contains("items"), "starter must fail on missing items: {} / {}", starter.ok, starter.error);
+
+        // Frozen + __post_init__ validation + generated repr.
+        let percent = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Percentage:\n    value: float\n    def __post_init__(self):\n        if not 0 <= self.value <= 100:\n            raise ValueError()\nprint(Percentage(85))\n",
+        );
+        assert!(percent.ok, "Percentage failed: {}", percent.error);
+        assert_eq!(normalize_guided_output(&percent.stdout), normalize_guided_output("Percentage(value=85)\n"));
+        let invalid = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Percentage:\n    value: float\n    def __post_init__(self):\n        if not 0 <= self.value <= 100:\n            raise ValueError()\nprint(Percentage(120))\n",
+        );
+        assert!(!invalid.ok && invalid.error.contains("ValueError"), "out-of-range must be rejected: {}", invalid.error);
+
+        // Frozen assignment is rejected; generated equality compares fields.
+        let frozen = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Point:\n    x: int\n    y: int\nprint(Point(1, 2))\nprint(Point(1, 2) == Point(1, 2), Point(1, 2) == Point(1, 3))\n",
+        );
+        assert!(frozen.ok, "frozen Point failed: {}", frozen.error);
+        assert_eq!(
+            normalize_guided_output(&frozen.stdout),
+            normalize_guided_output("Point(x=1, y=2)\nTrue False\n")
+        );
+        let assign = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Point:\n    x: int\n    y: int\np = Point(1, 2)\np.x = 9\nprint(p)\n",
+        );
+        assert!(!assign.ok && assign.error.contains("FrozenInstanceError"), "frozen assignment must be rejected: {}", assign.error);
+
+        // frozen+slots with a computed property (Advanced M2 L6 shape).
+        let parcel = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(frozen=True, slots=True)\nclass Parcel:\n    weight_kg: float\n    def __post_init__(self):\n        if self.weight_kg <= 0:\n            raise ValueError(\"weight must be positive\")\n    @property\n    def category(self):\n        return \"heavy\" if self.weight_kg >= 10 else \"standard\"\nprint(Parcel(12.5).category, Parcel(2.0).category)\n",
+        );
+        assert!(parcel.ok, "Parcel failed: {}", parcel.error);
+        assert_eq!(normalize_guided_output(&parcel.stdout), normalize_guided_output("heavy standard\n"));
+
+        // Mutable literal defaults and unsupported options stay rejected.
+        let mutable = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass\nclass Ticket:\n    items: list = []\nprint(Ticket().items)\n",
+        );
+        assert!(!mutable.ok && mutable.error.contains("mutable default"), "bare [] default must be rejected: {}", mutable.error);
+        let ordered = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(order=True)\nclass P:\n    x: int\nprint(P(1))\n",
+        );
+        assert!(!ordered.ok, "order=True must stay unsupported");
+        let bad_kwarg = run_sandbox_blocking(
+            "from dataclasses import dataclass\n@dataclass(unknown=True)\nclass P:\n    x: int\nprint(P(1))\n",
+        );
+        assert!(!bad_kwarg.ok, "unknown dataclass kwarg must be rejected");
+        let bad_factory = run_sandbox_blocking(
+            "from dataclasses import dataclass, field\n@dataclass\nclass P:\n    x: int = field(default_factory=123)\nprint(P())\n",
+        );
+        assert!(!bad_factory.ok && bad_factory.error.contains("default_factory"), "non-callable factory must be rejected: {}", bad_factory.error);
+        let both = run_sandbox_blocking(
+            "from dataclasses import dataclass, field\n@dataclass\nclass P:\n    x: int = field(default=1, default_factory=list)\nprint(P())\n",
+        );
+        assert!(!both.ok, "default plus default_factory must be rejected");
+    }
+
+    #[test]
+    fn intermediate_final_project_validates_cumulatively() {
+        let definition =
+            project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 7)
+                .expect("intermediate final project is registered at module 6 lesson 7");
+        assert_eq!(definition.id, "personal-finance-manager");
+        assert_eq!(definition.steps.len(), 7);
+        assert!(
+            project_def_for_course_module_lesson(Some(PYTHON_GUIDED_COURSE_SLUG), 6, 7).is_none()
+        );
+        assert!(
+            project_def_for_course_module_lesson(Some(PYTHON_INTERMEDIATE_COURSE_SLUG), 6, 6)
+                .is_none()
+        );
+        assert!(is_python_project_lesson(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            6,
+            7
+        ));
+        assert!(project_def_for_lesson(
+            Some(PYTHON_INTERMEDIATE_COURSE_SLUG),
+            6,
+            7,
+            "# Final Project -- Personal Finance Manager\n"
+        )
+        .is_some());
+
+        let source = r##"# Personal Finance Manager
+import json
+
+class Transaction:
+    def __init__(self, description, amount, category):
+        self.description = description
+        self.amount = amount
+        self.category = category
+    def __str__(self):
+        return f"{self.description} {self.amount} {self.category}"
+
+class Budget:
+    def __init__(self, category, limit):
+        self.category = category
+        self.limit = limit
+    def __str__(self):
+        return f"{self.category} budget {self.limit}"
+
+print("PERSONAL FINANCE MANAGER")
+salary = Transaction("Salary", 3000, "income")
+print(salary)
+food_budget = Budget("food", 500)
+print(food_budget)
+
+transactions = [
+    salary,
+    Transaction("Rent", -1200, "housing"),
+    Transaction("Groceries", -150, "food"),
+]
+
+income = 0
+expenses = 0
+for t in transactions:
+    if t.amount >= 0:
+        income += t.amount
+    else:
+        expenses += -t.amount
+print("Income:", income)
+print("Expenses:", expenses)
+print("Net:", income - expenses)
+
+totals = {}
+for t in transactions:
+    if t.amount < 0:
+        totals[t.category] = totals.get(t.category, 0) + -t.amount
+for category in sorted(totals):
+    print(category + ": " + str(totals[category]))
+
+budget = Budget("food", 100)
+spent = totals.get("food", 0)
+if spent > budget.limit:
+    print("WARNING", budget.category, "over budget by", spent - budget.limit)
+
+with open("transactions.csv", "w") as f:
+    for t in transactions:
+        f.write(t.description + "," + str(t.amount) + "," + t.category + "\n")
+
+imported = 0
+with open("transactions.csv") as f:
+    for line in f:
+        parts = line.rstrip().split(",")
+        imported += 1
+        if imported == 1:
+            print("first imported:", parts[0])
+print("imported", imported)
+
+rows = []
+for t in transactions:
+    rows.append({"description": t.description, "amount": t.amount, "category": t.category})
+with open("finance.json", "w") as f:
+    f.write(json.dumps(rows))
+with open("finance.json") as f:
+    loaded = json.loads(f.read())
+if len(loaded) == 3 and loaded[0]["description"] == "Salary":
+    print("all checks passed")
+else:
+    print("checks failed")
+"##;
+        let run = run_sandbox_blocking(source);
+        assert!(
+            run.ok && run.error.is_empty(),
+            "final project program must run: {}",
+            run.error
+        );
+        for index in 0..definition.steps.len() {
+            let (passed, feedback) =
+                validate_project_step_for(definition, index, source, &run.stdout, "");
+            assert!(passed, "step {} must pass cumulatively: {feedback}", index + 1);
+        }
+
+        let early = "class Transaction:\n    def __init__(self, description, amount, category):\n        self.description = description\n        self.amount = amount\n        self.category = category\n    def __str__(self):\n        return f\"{self.description} {self.amount} {self.category}\"\n\nprint(\"PERSONAL FINANCE MANAGER\")\nprint(Transaction(\"Salary\", 3000, \"income\"))\n";
+        let early_run = run_sandbox_blocking(early);
+        assert!(early_run.ok && early_run.error.is_empty());
+        let (passed_final, _) =
+            validate_project_step_for(definition, 6, early, &early_run.stdout, "");
+        assert!(!passed_final, "step-1-only code must not pass the final step");
+    }
+
     #[test]
     fn oop_phase3_inheritance_class_attributes_and_polymorphism() {
         // Positive cases: actual Module 2 examples (L4, L5, L6).
@@ -14474,7 +22846,7 @@ Great work, keep learning!",
                 }
                 let run = run_sandbox_blocking(step.starter_code);
                 let (passed, _feedback) =
-                    validate_guided_code(lesson.sort_order, step, step.starter_code, &run);
+                    validate_guided_code_for_course(Some(PYTHON_GUIDED_COURSE_SLUG), lesson.module_sort_order, lesson.sort_order, step, step.starter_code, &run);
                 assert!(
                     !passed,
                     "{}:{} debug starter must fail validation",
@@ -14501,8 +22873,8 @@ Great work, keep learning!",
         let arith_run = run_sandbox_blocking("print(1 + 2)\n");
         assert!(arith_run.ok, "arithmetic must run: {}", arith_run.error);
         assert_eq!(arith_run.stdout, "3\n");
-        let import_run = run_sandbox_blocking("import math\nprint(1)\n");
-        assert!(!import_run.ok && import_run.error.contains("imports"), "import rejection: {}", import_run.error);
+        let import_run = run_sandbox_blocking("import os\nprint(1)\n");
+        assert!(!import_run.ok && import_run.error.contains("os"), "import rejection: {}", import_run.error);
         let ok_run = run_sandbox_blocking("name = \"Asha\"\nif name == \"Asha\":\n    print(\"hi\", name, sep=\"-\")\n");
         assert!(ok_run.ok, "allowed subset must run: {}", ok_run.error);
         assert_eq!(ok_run.stdout, "hi-Asha\n");
@@ -14639,7 +23011,8 @@ Great work, keep learning!",
                 }
                 let run = runtime.block_on(run_python_sandbox(step.solution_code));
                 assert!(run.ok, "lesson {} step {} sample failed: {}", lesson.sort_order, step.id, run.error);
-                let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+                let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior_for_course(
+                    Some(PYTHON_GUIDED_COURSE_SLUG),
                     3,
                     lesson.sort_order,
                     step,
@@ -14698,7 +23071,8 @@ Great work, keep learning!",
                 .expect("activity step");
             let run = runtime.block_on(run_python_sandbox(source));
             assert!(run.ok, "{} should run: {}", step_id, run.error);
-            let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior(
+            let (passed, feedback) = runtime.block_on(validate_guided_activity_with_behavior_for_course(
+                Some(PYTHON_GUIDED_COURSE_SLUG),
                 3,
                 lesson_sort,
                 step,
@@ -14916,7 +23290,9 @@ Great work, keep learning!",
                     && step.check.is_some()
                 {
                     let solved = run_sandbox_blocking(step.solution_code);
-                    let (passed, _) = validate_guided_activity(
+                    let (passed, _) = validate_guided_activity_for_course(
+                        Some(PYTHON_GUIDED_COURSE_SLUG),
+                        lesson.module_sort_order,
                         lesson.sort_order,
                         step,
                         "",
@@ -14936,7 +23312,9 @@ Great work, keep learning!",
                         stderr: String::new(),
                         error: "NameError: name 'Print' is not defined".to_string(),
                     };
-                    let (failed, _) = validate_guided_activity(
+                    let (failed, _) = validate_guided_activity_for_course(
+                        Some(PYTHON_GUIDED_COURSE_SLUG),
+                        lesson.module_sort_order,
                         lesson.sort_order,
                         step,
                         "",
@@ -14956,7 +23334,9 @@ Great work, keep learning!",
                     && !step.starter_code.is_empty()
                 {
                     let starter = run_sandbox_blocking(step.starter_code);
-                    let (failed, _) = validate_guided_code(
+                    let (failed, _) = validate_guided_code_for_course(
+                        Some(PYTHON_GUIDED_COURSE_SLUG),
+                        lesson.module_sort_order,
                         lesson.sort_order,
                         step,
                         step.starter_code,
@@ -14970,7 +23350,9 @@ Great work, keep learning!",
 
                     if !step.solution_code.is_empty() {
                         let solved = run_sandbox_blocking(step.solution_code);
-                        let (passed, _) = validate_guided_code(
+                        let (passed, _) = validate_guided_code_for_course(
+                            Some(PYTHON_GUIDED_COURSE_SLUG),
+                            lesson.module_sort_order,
                             lesson.sort_order,
                             step,
                             step.solution_code,
@@ -18522,7 +26904,11 @@ fn build_lesson_dialog(
                     }.into_any());
                 }
                 children.push(view! { <div class="course-learning-lessons">{lesson_views}</div> }.into_any());
-                for def in PROJECT_DEFS {
+                let project_defs: &'static [ProjectDef] = match course.slug.as_deref() {
+                    Some(PYTHON_INTERMEDIATE_COURSE_SLUG) => INTERMEDIATE_PROJECT_DEFS,
+                    _ => PROJECT_DEFS,
+                };
+                for def in project_defs {
                     if def.module_sort_order as i64 != module.sort_order {
                         continue;
                     }
@@ -18605,11 +26991,11 @@ fn build_lesson_dialog(
             Some((module, lesson)) => {
                 let lesson_index = all_lessons.iter().position(|(_, l)| l.id == lesson.id).unwrap_or(0);
                 let is_completed = detail.completed_ids.contains(&lesson.id);
-                let guided = if is_python_guided_lesson(course.slug.as_deref(), module.sort_order, lesson.sort_order) {
-                    guided_lesson_in_module(module.sort_order as u32, lesson.sort_order as u32)
-                } else {
-                    None
-                };
+                let guided = guided_lesson_for_course(
+                    course.slug.as_deref(),
+                    module.sort_order as u32,
+                    lesson.sort_order as u32,
+                );
                 let practice = if course.slug.as_deref() == Some(PYTHON_COURSE_SLUG) && module.sort_order == 1 {
                     python_practice(lesson.sort_order as u32)
                 } else {
@@ -18860,7 +27246,10 @@ fn build_dialog_for(
     // Guided host lessons are assessment lessons and must open as lessons.
     if active_project.is_none() {
         if let Some(selected_id) = selected_lesson_id.as_deref() {
-            active_project = PROJECT_DEFS.iter().find_map(|def| {
+            active_project = PROJECT_DEFS
+                .iter()
+                .chain(INTERMEDIATE_PROJECT_DEFS.iter())
+                .find_map(|def| {
                 detail.modules.iter().find_map(|module| {
                     if module.sort_order as u32 != def.module_sort_order {
                         return None;
@@ -20833,9 +29222,11 @@ fn CoursesPage() -> impl IntoView {
                                 }
                                 }
                                 let d = &src.catalogue;
-                                // The Python course's learning home and stage pages
-                                // are the V2 experience; other courses keep the
-                                // existing overview and stage pages.
+                                // Every guided course slug shares the one V2
+                                // learning home (course overview, stage pages,
+                                // continue learning, progress). Only the course
+                                // data differs; unknown slugs keep the legacy
+                                // overview/stage pages below.
                                 let v2_home_view = if lesson_slug_for_dialog_outer.is_none()
                                     && project_param.is_none()
                                     && !resume_flag
@@ -20843,7 +29234,9 @@ fn CoursesPage() -> impl IntoView {
                                     src.course
                                         .as_ref()
                                         .filter(|course| {
-                                            course_slug_of(course) == PYTHON_GUIDED_COURSE_SLUG
+                                            is_guided_course_slug(Some(
+                                                course_slug_of(course).as_str(),
+                                            ))
                                         })
                                         .and_then(|_| {
                                             learn_v2::build_course_home(
@@ -24074,7 +32467,8 @@ fn AdminCoursesPage() -> impl IntoView {
             </div>
         </div>
         <p class=format!("toast{}", if notice_for_view.is_empty() { "" } else { " show" }) data-glass="panel" id="toast" role="status" aria-live="polite">{notice_for_view.clone()}</p>
-        {let cid = course_for_dialog.clone(); move || {
+        <Suspense fallback=|| view! { <span></span> }>
+            {let cid = course_for_dialog.clone(); move || {
             if cid.is_empty() || !matches!(data.get(), Some(AdminLoad::Ready(_))) {
                 view! { <span></span> }.into_any()
             } else {
@@ -24112,9 +32506,8 @@ fn AdminCoursesPage() -> impl IntoView {
 
                 }.into_any()
             }
-        }}
-
-
+            }}
+        </Suspense>
     }
 }
 
