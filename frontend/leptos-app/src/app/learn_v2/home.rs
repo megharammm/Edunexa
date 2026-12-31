@@ -136,7 +136,15 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
         .collect();
     modules.sort_by_key(|(module, _)| module.sort_order);
 
-    let total: usize = modules.iter().map(|(_, rows)| rows.len()).sum();
+    // Before enrollment, access policies hide lesson rows. Count the curriculum
+    // without creating links or granting access to those lessons.
+    let guided = guided_lessons_for_course(&course_slug);
+    let preview = !enrolled && modules.iter().all(|(_, rows)| rows.is_empty());
+    let total: usize = if preview {
+        guided.len()
+    } else {
+        modules.iter().map(|(_, rows)| rows.len()).sum()
+    };
     let done_count = modules
         .iter()
         .flat_map(|(_, rows)| rows.iter())
@@ -151,6 +159,11 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
     let module_views = modules
         .iter()
         .map(|(module, rows)| {
+            let module_total = if preview {
+                guided.iter().filter(|lesson| lesson.module_sort_order as i64 == module.sort_order).count()
+            } else {
+                rows.len()
+            };
             let module_done = rows.iter().filter(|row| row.completed).count();
             let project_links = if enrolled {
                 module
@@ -255,7 +268,7 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
                             <strong>{format!("Module {}", module.sort_order)}</strong>
                             <span>{module.title.clone()}</span>
                         </span>
-                        <span class="lv-home-meta">{format!("{module_done}/{}", rows.len())}</span>
+                        <span class="lv-home-meta">{format!("{module_done}/{module_total}")}</span>
                         {home_icon("M6 9l6 6 6-6")}
                     </summary>
                     <div class="lv-home-lessons">{rows_view}{project_views}</div>
@@ -278,11 +291,7 @@ fn render_home(src: &LessonSource, stage: Option<&str>, signed_in: bool) -> Opti
                             } else if course_slug == PYTHON_GUIDED_COURSE_SLUG {
                                 "Three modules, twenty lessons and three projects - short scenes, real animations and a check at the end of each lesson.".to_string()
                             } else {
-                                // Unenrolled students cannot see lesson rows yet
-                                // (RLS), so derive the hero counts from the
-                                // authored curriculum itself, exactly like the
-                                // fixed Basic/Intermediate copy above.
-                                let guided_total = guided_lessons_for_course(&course_slug).len();
+                                let guided_total = guided.len();
                                 format!("{} modules, {} lessons - short scenes, real animations and a check at the end of each lesson.", modules.len(), if guided_total > 0 { guided_total } else { total })
                             }}
                         </p>
@@ -430,6 +439,20 @@ mod tests {
                 render_home(&src, Some("2"), true).expect("staged home"),
             );
             assert!(staged.contains(&format!("id=\"module-2\" open")), "{slug} stage 2 expanded");
+
+            // Before enrollment, lesson rows are hidden by the database access policy.
+            let mut preview = src;
+            preview.catalogue.enrollments.clear();
+            for module in &mut preview.detail.as_mut().unwrap().modules {
+                module.lessons.clear();
+            }
+            let preview_html = leptos::tachys::view::RenderHtml::to_html(
+                render_home(&preview, None, true).expect("unenrolled course preview"),
+            );
+            assert!(preview_html.contains(&format!("0 of {lesson_count} completed")), "{slug} preview progress");
+            assert!(preview_html.contains(&format!("{lesson_count} lessons remaining")), "{slug} preview remaining");
+            assert!(!preview_html.contains(">0/0<"), "{slug} empty module count");
+            assert!(preview_html.contains("Enroll in this course"));
         }
     }
 
