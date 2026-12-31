@@ -1719,6 +1719,31 @@ fn avatar_save_error_redirect(message: &str) -> &'static str {
 }
 
 #[cfg(feature = "ssr")]
+fn exam_session(
+    session: Option<(String, String, String)>,
+    headers: &axum::http::HeaderMap,
+) -> Result<String, axum::response::Response> {
+    use axum::{http::StatusCode, response::IntoResponse, Json};
+    let Some((token, sub, _)) = session else {
+        return Err((StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error":"login_required"}))).into_response());
+    };
+    // Require a custom header and reject stale tabs after an account switch.
+    if headers.get("x-exam-user").and_then(|v| v.to_str().ok()) != Some(sub.as_str()) {
+        return Err((StatusCode::FORBIDDEN, Json(serde_json::json!({"error":"account_changed"}))).into_response());
+    }
+    Ok(token)
+}
+
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn exam_event_requires_session() {
+    let headers = axum::http::HeaderMap::new();
+    assert_eq!(exam_session(None, &headers).unwrap_err().status(), axum::http::StatusCode::UNAUTHORIZED);
+    let session = Some(("test".into(), "student".into(), "cookie".into()));
+    assert_eq!(exam_session(session, &headers).unwrap_err().status(), axum::http::StatusCode::FORBIDDEN);
+}
+
+#[cfg(feature = "ssr")]
 #[tokio::main]
 async fn main() {
     use axum::{middleware, Router};
@@ -3696,34 +3721,52 @@ async fn main() {
         }
     }
 
-    async fn submit_exam_handler(
+    async fn exam_event_handler(
         req: axum::http::Request<axum::body::Body>,
         competition_id: &str,
     ) -> axum::response::Response {
-        let headers = req.headers().clone();
-        let bytes = axum::body::to_bytes(req.into_body(), 1_000_000).await.unwrap_or_default();
-        let Some((token, _sub, _)) = session_from_headers(&headers) else {
-            return redirect_to("/login");
+        use axum::{http::StatusCode, response::IntoResponse, Json};
+        let error = |status: StatusCode, code: &str| {
+            (status, Json(serde_json::json!({"error":code}))).into_response()
         };
-        let form = parse_form(&String::from_utf8_lossy(&bytes));
-        let mut answers = serde_json::Map::new();
-        for (key, value) in &form {
-            if let Some(qid) = key.strip_prefix("q_") {
-                answers.insert(qid.to_string(), serde_json::Value::String(value.clone()));
-            }
+        let token = match exam_session(session_from_headers(req.headers()), req.headers()) {
+            Ok(token) => token,
+            Err(response) => return response,
+        };
+        match account_rpc(&token, "student_identity", serde_json::json!({})).await {
+            Ok(res) => match res.json::<serde_json::Value>().await.map_err(|_| ()).and_then(|v| parse_identity(&v)) {
+                Ok(Some(_)) => {}
+                Ok(None) => return error(StatusCode::FORBIDDEN, "username_required"),
+                Err(_) => return error(StatusCode::BAD_GATEWAY, "invalid_response"),
+            },
+            Err(err) if err.status() == Some(StatusCode::UNAUTHORIZED) => return error(StatusCode::UNAUTHORIZED, "login_required"),
+            Err(_) => return error(StatusCode::BAD_GATEWAY, "service_unavailable"),
         }
-        let result = admin_rpc(
-            &token,
-            "submit_competition_attempt",
-            serde_json::json!({
-                "p_competition_id": competition_id,
-                "p_answers": serde_json::Value::Object(answers)
-            }),
-        )
-        .await;
-        match result {
-            Ok(_) => redirect_to(&format!("/competitions/{competition_id}/result")),
-            Err(_) => redirect_to(&format!("/competitions/{competition_id}/exam?err=1")),
+        let Ok(bytes) = axum::body::to_bytes(req.into_body(), 1_000_000).await else {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "event_too_large");
+        };
+        let Ok(event) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return error(StatusCode::BAD_REQUEST, "invalid_event");
+        };
+        let mut args = serde_json::json!({"p_competition_id":competition_id});
+        let rpc = if event["type"] == "questions" {
+            "get_competition_questions"
+        } else {
+            args["p_event"] = event;
+            "exam_event"
+        };
+        match account_rpc(&token, rpc, args).await {
+            Ok(res) => match res.json::<serde_json::Value>().await {
+                Ok(value) => ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(value)).into_response(),
+                Err(_) => error(StatusCode::BAD_GATEWAY, "invalid_response"),
+            },
+            Err(err) => match err.status().map(|s| s.as_u16()) {
+                Some(401) => error(StatusCode::UNAUTHORIZED, "login_required"),
+                Some(403) => error(StatusCode::FORBIDDEN, "unavailable"),
+                Some(409) => error(StatusCode::CONFLICT, "conflict"),
+                Some(400 | 422) => error(StatusCode::BAD_REQUEST, "invalid_event"),
+                _ => error(StatusCode::BAD_GATEWAY, "service_unavailable"),
+            },
         }
     }
 
@@ -4173,6 +4216,11 @@ async fn main() {
                 .into_response();
         }
         let section = segments.first().copied().unwrap_or_default();
+        if let ["competitions", id, "event"] = segments.as_slice() {
+            if req.method() == axum::http::Method::POST {
+                return exam_event_handler(req, id).await;
+            }
+        }
         if requires_username(section) || section == "username" {
             let target = req.uri().path_and_query().map(|v| v.as_str()).unwrap_or("/dashboard");
             let Some((token, _, _)) = session_from_headers(req.headers()) else {
@@ -4215,9 +4263,6 @@ async fn main() {
                 }
                 ["competitions", "register"] => {
                     return register_competition_handler(req).await;
-                }
-                ["competitions", id, "submit"] => {
-                    return submit_exam_handler(req, id).await;
                 }
                 ["profile"] => {
                     return profile_handler(req).await;
