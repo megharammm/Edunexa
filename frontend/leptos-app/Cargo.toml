@@ -49,6 +49,10 @@ ssr = [
     "leptos_router/ssr",
 ]
 
+[profile.dev]
+# Keep file and line information for backtraces without full variable symbols.
+debug = "line-tables-only"
+
 # Defines a size-optimized profile for the WASM bundle in release mode
 [profile.wasm-release]
 inherits = "release"
