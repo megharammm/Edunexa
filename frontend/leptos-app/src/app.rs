@@ -23,6 +23,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <script inner_html=crate::runtime_config::hydrate_config_script()></script>
+                <script type="module" src="/assets/strict-exam.js"></script>
                 <HydrationScripts options=options.clone() />
                 <MetaTags />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-overview.css" />
@@ -28511,65 +28512,6 @@ fn admin_modules(rows: Option<Vec<AdminContentRow>>) -> Result<Vec<ModuleData>, 
     Ok(modules)
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct CompetitionQuestion {
-    pub id: String,
-    pub question_text: String,
-    pub options: Vec<serde_json::Value>,
-}
-
-#[cfg(feature = "ssr")]
-async fn load_exam_questions(user: &SessionUser, competition_id: &str) -> Vec<CompetitionQuestion> {
-    sb_post(
-        &user.token,
-        "/rest/v1/rpc/get_competition_questions",
-        serde_json::json!({ "p_competition_id": competition_id }),
-    )
-    .await
-    .unwrap_or_default()
-}
-
-#[cfg(not(feature = "ssr"))]
-async fn load_exam_questions(_user: &SessionUser, _competition_id: &str) -> Vec<CompetitionQuestion> {
-    Vec::new()
-}
-
-fn option_value(option: &serde_json::Value) -> String {
-    match option {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::Object(map) => map
-            .get("value")
-            .or_else(|| map.get("id"))
-            .map(|v| match v {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Number(n) => n.to_string(),
-                _ => String::new(),
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
-fn option_label(option: &serde_json::Value) -> String {
-    match option {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::Object(map) => map
-            .get("label")
-            .or_else(|| map.get("text"))
-            .or_else(|| map.get("value"))
-            .or_else(|| map.get("id"))
-            .map(|v| match v {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Number(n) => n.to_string(),
-                _ => String::new(),
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
 #[component]
 fn ClientEffects() -> impl IntoView {
     #[cfg(feature = "hydrate")]
@@ -30183,6 +30125,12 @@ fn CompetitionsPage() -> impl IntoView {
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
                                             {comp_tabs(&tab, &q, &sort, Some(counts))}
+                                            // The Live filter hides upcoming cards, including their timers.
+                                            {if tab == "live" {
+                                                q_matches.iter().filter(|c| c.status == "upcoming")
+                                                    .min_by_key(|c| comp_epoch(&c.start_at))
+                                                    .map(|c| view! { <span hidden=true data-start=c.start_at.clone()></span> })
+                                            } else { None }}
                                             <nav class="comp-search-row" aria-label="Sort competitions">
                                                 <span class="caption">"Sort by:"</span>
                                                 {[("default", "Schedule"), ("newest", "Newest"), ("points", "Points"), ("participants", "Participants")].into_iter().map(|(key, label)| {
@@ -30424,19 +30372,12 @@ fn comp_countdown_text(end_at: &str, _now: i64) -> String {
     comp_date_text(end_at)
 }
 
-fn comp_starts_view(comp: &CompetitionRow, now: i64) -> AnyView {
-    let start = comp_epoch(&comp.start_at);
-    let prefix = if start != i64::MIN && now > 0 && start > now {
-        let days = (start - now + 86399) / 86400;
-        if days >= 1 {
-            format!("Starts in {} day{} • ", days, if days == 1 { "" } else { "s" })
-        } else {
-            "Starts ".to_string()
-        }
-    } else {
-        "Starts ".to_string()
-    };
-    view! { <span>{prefix}<span class="comp-local-time" data-local-time=comp.start_at.clone()>{comp_date_text(&comp.start_at)}</span></span> }.into_any()
+fn comp_starts_view(comp: &CompetitionRow) -> AnyView {
+    view! {
+        <span>"Starts "<span data-start=comp.start_at.clone()></span>
+            <span class="comp-local-time" data-local-time=comp.start_at.clone()>{comp_date_text(&comp.start_at)}</span>
+        </span>
+    }.into_any()
 }
 
 fn comp_ended_view(comp: &CompetitionRow) -> AnyView {
@@ -30459,19 +30400,16 @@ fn competition_action(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: 
         view! { <a class="btn btn-outline btn-sm" href=format!("/competitions/{}/result", comp.id)>"View result"</a> }.into_any()
     } else if is_live && comp.is_registered {
         let label = if featured { "Enter Exam Room" } else { "Join Exam" };
-        view! { <a class="btn btn-primary btn-sm" href=format!("/competitions/{}/exam", comp.id)>{label}</a> }.into_any()
+        view! { <a class="btn btn-primary btn-sm" rel="external" data-exam-start="" href=format!("/competitions/{}/exam", comp.id)>{label}</a> }.into_any()
     } else if comp.status == "upcoming" && comp.is_registered {
         view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Registered"</button> }.into_any()
+    } else if registration_open && comp.entry_fee_inr > 0 {
+        view! { <button class="btn btn-outline btn-sm" type="button" disabled=true>"Paid registration unavailable"</button> }.into_any()
     } else if registration_open {
-        let label = if comp.entry_fee_inr > 0 {
-            format!("Register • ₹{}", indian_grouped(comp.entry_fee_inr))
-        } else {
-            "Register".to_string()
-        };
         view! {
             <form method="post" action="/competitions/register" style="display:contents">
                 <input type="hidden" name="competition_id" value=comp.id.clone() />
-                <button class="btn btn-primary btn-sm" type="submit">{label}</button>
+                <button class="btn btn-primary btn-sm" type="submit">"Register"</button>
             </form>
         }.into_any()
     } else {
@@ -30596,7 +30534,7 @@ fn competition_featured_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>
                     {if comp.status == "live" {
                         view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
                     } else if comp.status == "upcoming" {
-                        comp_starts_view(comp, now)
+                        comp_starts_view(comp)
                     } else {
                         comp_ended_view(comp)
                     }}
@@ -30646,7 +30584,7 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
                         {if comp.status == "live" {
                             view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
                         } else if comp.status == "upcoming" {
-                            comp_starts_view(comp, now)
+                            comp_starts_view(comp)
                         } else {
                             comp_ended_view(comp)
                         }}
@@ -30686,94 +30624,29 @@ fn competition_card(comp: &CompetitionRow, attempt: Option<&AttemptRow>, now: i6
 #[component]
 fn ExamPage() -> impl IntoView {
     let params = leptos_router::hooks::use_params_map();
-    let competition_id = params.with(|p| p.get("id").unwrap_or_default());
-    let query = leptos_router::hooks::use_query_map();
-    let err_flag = query.with(|p| p.get("err").as_deref() == Some("1"));
-    let competition_id_for_res = competition_id.clone();
     let data = Resource::new(
-        move || competition_id_for_res.clone(),
+        move || params.with(|p| p.get("id").unwrap_or_default()),
         move |cid| async move {
-            let Some(user) = ssr_session_user() else {
-                return (None::<String>, Vec::new());
-            };
+            let user = ssr_session_user()?;
             let comps = load_competitions_data(&user).await;
-            let title = comps
-                .competitions
-                .iter()
+            let title = comps.competitions.iter()
                 .find(|c| c.id == cid)
-                .map(|c| c.title.clone());
-            let questions = load_exam_questions(&user, &cid).await;
-            (title, questions)
+                .map(|c| c.title.clone())
+                .unwrap_or_else(|| "Competition".into());
+            Some((cid, user.sub, title))
         },
     );
     view! {
         <Title text="Competition - EduNexa" />
-        <Stylesheet href="/assets/raycast/tokens.css" />
-        <Stylesheet href="/assets/raycast/base.css" />
-        <Stylesheet href="/assets/raycast/app-shell.css" />
-        <Stylesheet href="/assets/raycast/app-ui.css" />
-        <Stylesheet href="/assets/raycast/glass.css" />
-        <Stylesheet href="/assets/edunexa-glass-island.css" />
-        <Stylesheet href="/assets/raycast/page-competitions.css" />
-        <div class="dash-layout">
-            <Sidebar active="competitions" />
-            <div class="main">
-                <Topbar title="Competitions" subtitle="Compete, climb the ranks and win rewards " search_action="/search" search_value=String::new() />
-                <main class="content">
-                    <a class="btn btn-outline btn-sm" href="/competitions">"Back to competitions"</a>
-                    <Suspense fallback=|| view! { <p class="body-sm">"Loading exam questions…"</p> }>
-                        {move || {
-                            data.get().map(|(title, questions)| {
-                                let heading = title.clone().unwrap_or_else(|| "Competition".to_string());
-                                view! {
-                                    <h2 class="heading-sm" style="margin-top: var(--space-16);">{heading}</h2>
-                                    {if err_flag {
-                                        view! { <p class="empty-state" role="alert">"The exam could not be submitted."</p> }.into_any()
-                                    } else {
-                                        view! { <span></span> }.into_any()
-                                    }}
-                                    {if questions.is_empty() {
-                                        view! { <p class="empty-state">"No questions are available for this competition yet."</p> }.into_any()
-                                    } else {
-                                        view! {
-                                            <form method="post" action=format!("/competitions/{}/submit", competition_id)>
-                                                {questions.iter().enumerate().map(|(qi, q)| {
-                                                    view! {
-                                                        <div class="exam-question">
-                                                            <p class="caption">{format!("Question {} of {}", qi + 1, questions.len())}</p>
-                                                            <h3 class="heading-sm">{q.question_text.clone()}</h3>
-                                                            <div class="exam-options">
-                                                                {q.options.iter().map(|option| {
-                                                                    let value = option_value(option);
-                                                                    if value.is_empty() {
-                                                                        view! { <span></span> }.into_any()
-                                                                    } else {
-                                                                        view! {
-                                                                            <label class="exam-option">
-                                                                                <input type="radio" name=format!("q_{}", q.id) value=value.clone() />
-                                                                                <span>{option_label(option)}</span>
-                                                                            </label>
-                                                                        }.into_any()
-                                                                    }
-                                                                }).collect::<Vec<_>>()}
-                                                            </div>
-                                                        </div>
-                                                    }.into_any()
-                                                }).collect::<Vec<_>>()}
-                                                <button class="btn btn-primary btn-sm" type="submit">"Submit exam"</button>
-                                            </form>
-                                        }.into_any()
-                                    }}
-                                }
-                            })
-                        }}
-                    </Suspense>
-                </main>
-            </div>
-        </div>
-        <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
+        <Stylesheet href="/assets/strict-exam.css" />
+        <Suspense fallback=|| view! { <p>"Loading exam…"</p> }>
+            {move || data.get().map(|session| match session {
+                Some((cid, sub, title)) => view! {
+                    <div id="strictExam" data-exam-id=cid data-exam-user=sub data-title=title></div>
+                }.into_any(),
+                None => view! { <a href="/login">"Sign in to continue"</a> }.into_any(),
+            })}
+        </Suspense>
     }
 }
 
@@ -30912,7 +30785,7 @@ fn CompetitionDetailPage() -> impl IntoView {
                                                     {if comp.status == "live" {
                                                         view! { <span>"ENDS IN  "<span class="countdown comp-countdown" data-end=end_at.clone()>{time_text.clone()}</span></span> }.into_any()
                                                     } else if comp.status == "upcoming" {
-                                                        comp_starts_view(&comp, now)
+                                                        comp_starts_view(&comp)
                                                     } else {
                                                         comp_ended_view(&comp)
                                                     }}
