@@ -56,9 +56,9 @@ insert into auth.users (id, email) values
 -- window and must stay cancelled.
 insert into public.competitions (id, title, slug, description, start_at, end_at, registration_deadline, status, points_available) values
   ('55555555-5555-4555-8555-555555555551', 'RPC test upcoming', 'test-rpc-upcoming', 'A', now() + interval '2 days', now() + interval '3 days', now() + interval '1 day', 'upcoming', 100),
-  ('55555555-5555-4555-8555-555555555552', 'RPC test live', 'test-rpc-live', 'B', now() - interval '1 hour', now() + interval '5 hours', now() - interval '2 hours', 'upcoming', 50),
-  ('55555555-5555-4555-8555-555555555553', 'RPC test completed', 'test-rpc-completed', 'C', now() - interval '3 days', now() - interval '2 days', now() - interval '4 days', 'live', 80),
-  ('55555555-5555-4555-8555-555555555554', 'RPC test cancelled', 'test-rpc-cancelled', 'D', now() - interval '1 hour', now() + interval '1 hour', now() - interval '2 hours', 'cancelled', 60);
+  ('55555555-5555-4555-8555-555555555552', 'RPC test live', 'test-rpc-live', 'B', now() + interval '1 day', now() + interval '2 days', now(), 'upcoming', 50),
+  ('55555555-5555-4555-8555-555555555553', 'RPC test completed', 'test-rpc-completed', 'C', now() + interval '1 day', now() + interval '2 days', now(), 'live', 80),
+  ('55555555-5555-4555-8555-555555555554', 'RPC test cancelled', 'test-rpc-cancelled', 'D', now() + interval '1 day', now() + interval '2 days', now(), 'cancelled', 60);
 
 insert into public.competition_questions (id, competition_id, question_text, options, correct_answer, points, sort_order) values
   ('20000000-0000-4000-8000-000000000001', '55555555-5555-4555-8555-555555555552', 'Which Python keyword defines a function?', '["function","def","func","lambda"]'::jsonb, 'def', 10, 0),
@@ -68,6 +68,40 @@ insert into public.competition_questions (id, competition_id, question_text, opt
   ('20000000-0000-4000-8000-000000000005', '55555555-5555-4555-8555-555555555553', 'Which symbol starts a Python comment?', '["#","//","--","**"]'::jsonb, '#', 40, 0),
   ('20000000-0000-4000-8000-000000000006', '55555555-5555-4555-8555-555555555553', 'Which type holds True/False values?', '["int","str","bool","list"]'::jsonb, 'bool', 40, 1),
   ('20000000-0000-4000-8000-000000000007', '55555555-5555-4555-8555-555555555554', 'Which keyword defines a function?', '["def","function"]'::jsonb, 'def', 10, 0);
+
+-- Seed questions before kickoff, then restore the stale-status scenarios.
+update public.competitions set (start_at, end_at, registration_deadline) = (now() - interval '1 hour', now() + interval '5 hours', now() - interval '2 hours')
+where id = '55555555-5555-4555-8555-555555555552';
+update public.competitions set (start_at, end_at, registration_deadline) = (now() - interval '3 days', now() - interval '2 days', now() - interval '4 days')
+where id = '55555555-5555-4555-8555-555555555553';
+update public.competitions set (start_at, end_at, registration_deadline) = (now() - interval '1 hour', now() + interval '1 hour', now() - interval '2 hours')
+where id = '55555555-5555-4555-8555-555555555554';
+
+do $$
+declare
+  target uuid;
+  cmd text;
+begin
+  for target in select id from public.competitions where slug in ('test-rpc-live','test-rpc-completed')
+  loop
+    foreach cmd in array array[
+      'insert into public.competition_questions (competition_id, question_text, options, correct_answer, sort_order)
+       select $1, question_text, options, correct_answer, 99 from public.competition_questions where competition_id = $1 limit 1',
+      'update public.competition_questions set sort_order = sort_order + 10 where competition_id = $1',
+      'update public.competition_questions set competition_id = ''55555555-5555-4555-8555-555555555551'' where competition_id = $1',
+      'delete from public.competition_questions where competition_id = $1',
+      'update public.competitions set start_at = now() + interval ''1 day'', end_at = now() + interval ''2 days'' where id = $1'
+    ] loop
+      begin
+        execute cmd using target;
+        raise exception 'Unexpectedly allowed: %', cmd;
+      exception when check_violation then
+        if sqlerrm <> 'competition_questions_locked' then raise; end if;
+      end;
+    end loop;
+  end loop;
+end;
+$$;
 
 insert into public.competition_registrations (competition_id, student_id) values
   ('55555555-5555-4555-8555-555555555552', '99999999-9999-4999-8999-999999999991'),
@@ -126,6 +160,20 @@ reset role;
 -- 3. Registration rules under Z.
 select set_config('request.jwt.claims', json_build_object('sub', '99999999-9999-4999-8999-999999999993', 'role', 'authenticated')::text, false);
 select set_config('test.uid', '99999999-9999-4999-8999-999999999993', false);
+update public.competitions set entry_fee_inr = 1 where slug = 'test-rpc-upcoming';
+set local role authenticated;
+do $$
+begin
+  insert into public.competition_registrations (competition_id, student_id)
+  values ('55555555-5555-4555-8555-555555555551', '99999999-9999-4999-8999-999999999993');
+  raise exception 'Paid registration succeeded';
+exception when check_violation then
+  if sqlerrm <> 'payment_verification_required' then raise; end if;
+end;
+$$;
+reset role;
+update public.competitions set entry_fee_inr = 0 where slug = 'test-rpc-upcoming';
+
 set local role authenticated;
 do $$
 declare v_err text;

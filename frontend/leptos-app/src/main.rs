@@ -3514,7 +3514,15 @@ async fn main() {
             Ok(resp) if resp.status().is_success() => {
                 notice_redirect("/competitions", "Competition registration confirmed.")
             }
-            Ok(_) => {
+            Ok(resp) => {
+                if let Ok(error) = resp.json::<serde_json::Value>().await {
+                    if error["code"] == "23514" && error["message"] == "payment_verification_required" {
+                        return notice_redirect(
+                            "/competitions",
+                            "Paid registration is unavailable until payment verification is enabled.",
+                        );
+                    }
+                }
                 let already = admin_rpc(&token, "list_competitions", serde_json::json!({}))
                     .await
                     .map(|v| {
