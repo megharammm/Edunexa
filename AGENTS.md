@@ -1,5 +1,10 @@
 ﻿# EduNexa agent guide
 
+## Development build storage
+- Before a large build, check free space on the target drive (`Get-PSDrive D` for the default checkout). Warn below 20 GiB; below 15 GiB pause and report cleanup candidates. Never delete artifacts without approval.
+- Reuse the current checkout's build directory for repeated checks. Keep concurrent worktrees and staging/production outputs separate. Avoid routine clean builds.
+- For local variable inspection only, set `CARGO_PROFILE_DEV_DEBUG=full` for the debugging session, then restore the previous value. Changing debug settings can trigger recompilation.
+
 Read docs/senior_engineer.md before implementing: investigate first, then produce Goal / Blocking questions / Assumptions / Plan, and wait for approval on anything beyond a small fix.
 
 ## Stack
