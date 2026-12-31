@@ -95,8 +95,10 @@ fn process_auth_hash(window: &web_sys::Window) -> bool {
     ));
     let target = if get_param("type").as_deref() == Some("recovery") {
         "/login?mode=recovery"
+    } else if location.search().unwrap_or_default().split(['?', '&']).any(|p| p == "redirect=/admin" || p == "redirect=%2Fadmin") {
+        "/admin"
     } else {
-        "/dashboard"
+        "/auth/continue"
     };
     let _ = location.set_href(target);
     true

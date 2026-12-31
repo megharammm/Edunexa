@@ -1,6 +1,9 @@
 #![recursion_limit = "1024"]
 
 #[cfg(feature = "ssr")]
+mod publishing;
+
+#[cfg(feature = "ssr")]
 fn same_account(rendered: Option<&str>, current: &str) -> bool {
     rendered == Some(current)
 }
@@ -9,6 +12,47 @@ fn same_account(rendered: Option<&str>, current: &str) -> bool {
 fn valid_username(value: &str) -> bool {
     (3..=30).contains(&value.len())
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+}
+
+#[cfg(feature = "ssr")]
+fn admin_destination(path: &str, admin_only: bool) -> Option<&'static str> {
+    if admin_only {
+        if path == "/logout" || path == "/admin" || (path.starts_with("/admin/") && path != "/admin/login") {
+            None
+        } else {
+            Some("/admin")
+        }
+    } else {
+        (path == "/auth/continue").then_some("/dashboard")
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn admin_only_token(token: &str) -> bool {
+    use base64::Engine;
+    // Routing only. Supabase checks the bearer token and course_admins separately.
+    static EMAIL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let email = EMAIL.get_or_init(|| std::env::var("EDUNEXA_ADMIN_ONLY_EMAIL")
+        .or_else(|_| std::fs::read_to_string(".env.admin-only"))
+        .unwrap_or_default().trim().to_owned());
+    !email.is_empty() && token.split('.').nth(1)
+        .and_then(|part| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(part).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|v| v["email"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(email)))
+}
+
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn admin_only_routes_precede_student_onboarding() {
+    for path in ["/", "/dashboard", "/username", "/courses/x", "/settings", "/login", "/auth/continue"] {
+        assert_eq!(admin_destination(path, true), Some("/admin"));
+    }
+    for path in ["/admin", "/admin/courses", "/admin/competitions", "/logout"] {
+        assert_eq!(admin_destination(path, true), None);
+    }
+    assert_eq!(admin_destination("/dashboard", false), None);
+    assert_eq!(admin_destination("/auth/continue", false), Some("/dashboard"));
+    assert_eq!(admin_destination("/administrator", true), Some("/admin"));
 }
 
 #[cfg(feature = "ssr")]
@@ -1871,7 +1915,13 @@ async fn main() {
                 .send()
                 .await;
         }
-        signed_out_response(clear_cookies)
+        let admin = clear_cookies.iter().any(|name| name.contains("-admin-auth-token"));
+        let mut response = signed_out_response(clear_cookies);
+        if admin {
+            response.headers_mut().insert(axum::http::header::LOCATION,
+                axum::http::HeaderValue::from_static("/admin/login"));
+        }
+        response
     }
 
     fn signed_out_response(clear_cookies: Vec<String>) -> axum::response::Response {
@@ -2724,13 +2774,15 @@ async fn main() {
     async fn login_handler(
         req: axum::http::Request<axum::body::Body>,
     ) -> axum::response::Response {
+        let admin_login = req.uri().path() == "/admin/login";
+        let login = if admin_login { "/admin/login" } else { "/login" };
         let headers = req.headers().clone();
         let bytes = axum::body::to_bytes(req.into_body(), 65536).await.unwrap_or_default();
         let form = parse_form(&String::from_utf8_lossy(&bytes));
         let get = |k: &str| form.get(k).cloned().unwrap_or_default();
         let email = get("email").trim().to_string();
         let password = get("password");
-        let redirect = validated_redirect(&get("redirect"));
+        let redirect = if admin_login { "/admin".to_string() } else { validated_redirect(&get("redirect")) };
         let redirect_q = percent_encode(&redirect);
         if get("mode") == "recovery" {
             if password.len() < 6 || password.trim().is_empty() {
@@ -2766,7 +2818,7 @@ async fn main() {
         let err_pw = password.len() < 6 || password.trim().is_empty();
         if err_email || err_pw {
             return redirect_to(&format!(
-                "/login?err_email={}&err_pw={}&email={}&redirect={}",
+                "{login}?err_email={}&err_pw={}&email={}&redirect={}",
                 if err_email { 1 } else { 0 },
                 if err_pw { 1 } else { 0 },
                 percent_encode(&email),
@@ -2783,11 +2835,12 @@ async fn main() {
             Ok(resp) if resp.status().is_success() => {
                 match resp.json::<serde_json::Value>().await {
                     Ok(value) => {
+                        let only = value["access_token"].as_str().is_some_and(admin_only_token);
                         let session = session_json_with_expiry(value);
-                        with_session_cookies(&redirect, &session)
+                        with_session_cookies(if only { "/admin" } else { &redirect }, &session)
                     }
                     Err(_) => redirect_to(&format!(
-                        "/login?err_auth={}&email={}&redirect={}",
+                        "{login}?err_auth={}&email={}&redirect={}",
                         percent_encode("Unable to sign in. Please try again."),
                         percent_encode(&email),
                         redirect_q
@@ -2801,14 +2854,14 @@ async fn main() {
                     .map(|v| auth_error_message(&v))
                     .unwrap_or_else(|_| "Unable to sign in. Please try again.".to_string());
                 redirect_to(&format!(
-                    "/login?err_auth={}&email={}&redirect={}",
+                    "{login}?err_auth={}&email={}&redirect={}",
                     percent_encode(&msg),
                     percent_encode(&email),
                     redirect_q
                 ))
             }
             Err(_) => redirect_to(&format!(
-                "/login?err_auth={}&email={}&redirect={}",
+                "{login}?err_auth={}&email={}&redirect={}",
                 percent_encode("Unable to sign in. Please try again."),
                 percent_encode(&email),
                 redirect_q
@@ -2825,10 +2878,11 @@ async fn main() {
         let get = |k: &str| form.get(k).cloned().unwrap_or_default();
         let email = get("email").trim().to_string();
         let redirect = validated_redirect(&get("redirect"));
+        let login = if redirect == "/admin" { "/admin/login" } else { "/login" };
         let redirect_q = percent_encode(&redirect);
         if !valid_email(&email) {
             return redirect_to(&format!(
-                "/login?reset=1&reset_err=1&reset_email={}&redirect={}",
+                "{login}?reset=1&reset_err=1&reset_email={}&redirect={}",
                 percent_encode(&email),
                 redirect_q
             ));
@@ -2847,7 +2901,7 @@ async fn main() {
             .send()
             .await;
         redirect_to(&format!(
-            "/login?reset_sent=1&reset_email={}&redirect={}",
+            "{login}?reset_sent=1&reset_email={}&redirect={}",
             percent_encode(&email),
             redirect_q
         ))
@@ -3670,7 +3724,7 @@ async fn main() {
         let ist = |value: chrono::NaiveDateTime| format!("{}+05:30", value.format("%Y-%m-%dT%H:%M:%S"));
         match admin_rpc(
             &token,
-            "admin_create_competition",
+            "admin_exam_draft",
             serde_json::json!({
                 "p_title": title.trim(),
                 "p_slug": slug_base,
@@ -3686,7 +3740,7 @@ async fn main() {
         )
         .await
         {
-            Ok(_) => notice_redirect("/admin/competitions", "Competition launched."),
+            Ok(id) => redirect_to(&format!("/admin?tab=exams&draft={}", id.as_str().unwrap_or_default())),
             Err(msg) => {
                 if let Some(path) = saved_image_path {
                     let _ = std::fs::remove_file(path);
@@ -3740,6 +3794,52 @@ async fn main() {
         Ok((token, String::new(), parse_form(&String::from_utf8_lossy(body))))
     }
 
+    async fn publishing_handler(req: axum::http::Request<axum::body::Body>) -> axum::response::Response {
+        use axum::http::StatusCode;
+        use axum::response::IntoResponse;
+        if req.headers().get("x-publishing").and_then(|v| v.to_str().ok()) != Some("1") {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let Some((token, _, _)) = session_from_headers(req.headers()) else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        if !require_admin(&token).await {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let Ok(bytes) = axum::body::to_bytes(req.into_body(), 524288).await else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        let Ok(mut input) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let name = match input["action"].as_str() {
+            Some("inventory") => "admin_inventory",
+            Some("questions") => "admin_questions",
+            Some("publish") => "admin_publish_exam",
+            Some("tag") => {
+                let Ok(tag) = publishing::normalize_tag(input["args"]["p_tag"].as_str().unwrap_or("")) else {
+                    return StatusCode::BAD_REQUEST.into_response();
+                };
+                input["args"]["p_tag"] = tag.into();
+                "admin_tag"
+            }
+            _ => return StatusCode::BAD_REQUEST.into_response(),
+        };
+        match admin_rpc(&token, name, input["args"].take()).await {
+            Ok(value) => ([(axum::http::header::CACHE_CONTROL, "no-store")], axum::Json(value)).into_response(),
+            Err(_) if name == "admin_inventory" => {
+                // Before the draft migration, keep the existing exams visible in read-only mode.
+                match admin_rpc(&token, "admin_list_competitions", serde_json::json!({})).await {
+                    Ok(exams) if exams.is_array() => (
+                        [(axum::http::header::CACHE_CONTROL, "no-store")],
+                        axum::Json(serde_json::json!({"exams":exams,"tags":[],"drafts":[],"readOnly":true})),
+                    ).into_response(),
+                    _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                }
+            }
+            Err(msg) => (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"error":msg}))).into_response(),
+        }
+    }
     async fn admin_price_handler(
         req: axum::http::Request<axum::body::Body>,
     ) -> axum::response::Response {
@@ -4103,12 +4203,69 @@ async fn main() {
         }
         // Asset requests never need a session; skip refresh there so page
         // loads do not fan out into concurrent token rotations.
-        let refresh_cookies = if path.starts_with("/assets/") || path.starts_with("/pkg/") {
+        let asset = path.starts_with("/assets/") || path.starts_with("/pkg/");
+        let original = req.headers().get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let admin_base = auth_cookie_base().replace("-auth-token", "-admin-auth-token");
+        let admin_cookie = original.split(';').any(|pair| pair.trim().split_once('=')
+            .is_some_and(|(n, _)| n == admin_base || n.starts_with(&format!("{admin_base}."))));
+        let original_names = if asset { Vec::new() } else { auth_cookie_names(original) };
+        let mut refresh_cookies = if asset || path == "/logout" {
             None
         } else {
             maybe_refresh_session(req.headers_mut()).await
         };
-        let mut response = legacy_inner(req, next).await;
+        let mut response = if asset {
+            next.run(req).await
+        } else {
+            let admin_path = path == "/admin" || path.starts_with("/admin/");
+            let login = path == "/admin/login";
+            let recovery = path == "/login" && req.uri().query().unwrap_or("").split('&').any(|q| q == "mode=recovery");
+            if let Some((token, _, name)) = session_from_headers(req.headers()) {
+                let only = admin_only_token(&token) || admin_cookie;
+                if only && !admin_path && !recovery && path != "/logout" && refresh_cookies.is_none() {
+                    redirect_to("/admin")
+                } else if !recovery && path != "/logout" && (admin_path || only || path == "/auth/continue") {
+                    let role = admin_rpc(&token, "is_course_admin", serde_json::json!({})).await;
+                    let verified = match role.ok().and_then(|v| v.as_bool()) {
+                        Some(value) => value,
+                        None => return (axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            axum::response::Html("<p>Unable to verify access. Please retry.</p><form method='post' action='/logout'><button>Sign out</button></form>")).into_response(),
+                    };
+                    if !verified && (admin_path || only) {
+                        return (axum::http::StatusCode::FORBIDDEN, axum::response::Html(
+                            "<h1>Administrator access required</h1><p>This account does not have administrator access.</p><form method='post' action='/logout'><button>Sign out</button></form>"
+                        )).into_response();
+                    }
+                    if verified {
+                        // Move the verified session out of the student cookie, including all chunks.
+                        let base = admin_base;
+                        if name != base || refresh_cookies.is_some() {
+                            let header = req.headers().get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
+                            if let Some((_, raw)) = session_json_from_cookie(header) {
+                                let mut cookies: Vec<_> = original_names.into_iter()
+                                    .map(|n| format!("{n}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")).collect();
+                                cookies.extend(session_cookie_strings(&raw).into_iter().map(|c|
+                                    format!("{}; HttpOnly", c.replacen(&auth_cookie_base(), &base, 1))));
+                                refresh_cookies = Some(cookies);
+                            }
+                        }
+                    }
+                    if let Some(dest) = admin_destination(&path, verified) {
+                        redirect_to(dest)
+                    } else {
+                        legacy_inner(req, next).await
+                    }
+                } else {
+                    legacy_inner(req, next).await
+                }
+            } else if admin_path && !login {
+                redirect_to("/admin/login")
+            } else if path == "/auth/continue" {
+                redirect_to("/login")
+            } else {
+                legacy_inner(req, next).await
+            }
+        };
         if let Some(cookies) = refresh_cookies {
             append_refresh_cookies(&mut response, cookies);
         }
@@ -4204,7 +4361,7 @@ async fn main() {
         }
         if req.method() == axum::http::Method::POST {
             match segments.as_slice() {
-                ["login"] => {
+                ["login"] | ["admin", "login"] => {
                     return login_handler(req).await;
                 }
                 ["login", "reset"] => {
@@ -4231,6 +4388,7 @@ async fn main() {
                 ["settings", "delete"] => {
                     return settings_delete_handler(req).await;
                 }
+                ["admin", "publishing"] => return publishing_handler(req).await,
                 ["admin", "courses", "price"] => {
                     return admin_price_handler(req).await;
                 }
@@ -4271,7 +4429,7 @@ async fn main() {
             }
             return next.run(req).await;
         }
-        let protected = section == "admin";
+        let protected = section == "admin" && path != "/admin/login";
         if protected && session_from_headers(req.headers()).is_none() {
             let target = req
                 .uri()
