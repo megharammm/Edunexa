@@ -75,4 +75,23 @@ set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000011';
 do $$ begin
   assert public.student_identity() @> '{"username":"student.one","announcements":false}'::jsonb;
 end $$;
+-- A legacy username with no recorded change is immediately eligible, once.
+reset role;
+update public.student_handles set username_changed_at = null
+where student_id = '00000000-0000-4000-8000-000000000011';
+set local role authenticated;
+do $$ begin
+  assert public.student_identity()->>'unlock_at_ms' = '0';
+  perform public.rename_student_handle('student.one');
+  assert public.student_identity()->>'unlock_at_ms' = '0', 'unchanged name started cooldown';
+  perform public.rename_student_handle('legacy.renamed');
+  assert (public.student_identity()->>'unlock_at_ms')::bigint =
+    ceil(extract(epoch from statement_timestamp() + interval '168 hours') * 1000)::bigint;
+  assert public.student_identity()->>'announcements' = 'false';
+  begin
+    perform public.rename_student_handle('early.retry');
+    raise exception 'accepted early repeat rename';
+  exception when sqlstate 'PT429' then null;
+  end;
+end $$;
 rollback;

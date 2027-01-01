@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#040506"/><stop offset=".38" stop-color="#02193b"/>
+      <stop offset=".64" stop-color="#143ca3"/><stop offset=".86" stop-color="#63a1ff"/>
+    </linearGradient>
+    <radialGradient id="ember">
+      <stop stop-color="#ff6363" stop-opacity=".66"/><stop offset="1" stop-color="#452324" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rock" x2="0" y2="1">
+      <stop stop-color="#122955"/><stop offset="1" stop-color="#07080a"/>
+    </linearGradient>
+    <pattern id="stars" width="317" height="283" patternUnits="userSpaceOnUse" fill="#c8e1ff">
+      <circle cx="68" cy="101" r="1.6"/><circle cx="141" cy="63" r=".8"/>
+      <circle cx="262" cy="137" r="1.2"/><circle cx="209" cy="237" r="1.5"/>
+      <circle cx="87" cy="192" r=".9"/><circle cx="22" cy="256" r="1"/>
+      <circle cx="289" cy="22" r=".7"/><circle cx="196" cy="163" r=".7"/>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1200v900H0z"/>
+  <ellipse cx="600" cy="98" rx="550" ry="350" fill="url(#ember)"/>
+  <path fill="url(#stars)" opacity=".76" d="M0 0h1200v565H0z"/>
+  <path fill="#63a1ff" opacity=".14" d="M0 82Q146 316 487 392Q194 356 0 171ZM1200 214Q1072 361 812 425Q1105 399 1200 278Z"/>
+  <path fill="#426bc5" d="M0 535l70 34 91-97 67 72 146-63 478 46 113-47 89 90 81-66 65 40v356H0z"/>
+  <path fill="url(#rock)" d="M0 445l65 75 22-10 102 121 85-34 581 85 151-54 90-110 24 24 80-111v469H0z"/>
+  <path fill="#63a1ff" opacity=".38" d="M0 445l65 75 22-10 102 121-104-95-29 11ZM1200 431l-80 111-24-24-90 110 90-80 25 19Z"/>
+  <path fill="#09142a" d="M0 583l74 55 33-9 149 108 663-6 156-105 45 14 80-56v316H0z"/>
+  <path fill="#07080a" d="M0 659l85 50 101 32 97 74 609 12 118-83 60-20 130-78v254H0z"/>
+  <ellipse cx="600" cy="802" rx="440" ry="227" fill="url(#ember)"/>
+</svg>

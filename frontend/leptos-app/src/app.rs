@@ -33,7 +33,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="preload" r#as="style" href="/assets/raycast/page-profile.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-settings.css" />
                 <link rel="preload" r#as="style" href="/assets/raycast/page-admin.css" />
-                <script src="/assets/student-username.js?v=3" defer=true></script>
+                <script src="/assets/student-username.js?v=4" defer=true></script>
                 <script src="/assets/python-practice-ajax.js" defer=true></script>
                 <script src="/assets/course-lesson-nav.js?v=4" defer=true></script>
                 <script src="/assets/search-pending.js"></script>
@@ -95,7 +95,7 @@ fn UsernameForm(setup: bool) -> impl IntoView {
     let unlock_at_ms = if setup { 0 } else { StudentIdentity::current().unlock_at_ms };
     let locked = unlock_at_ms != 0;
     let lock_message = if unlock_at_ms < 0 {
-        "Username changes are temporarily locked. The next available date is not yet confirmed."
+        "We couldn’t verify when you can change your username. Refresh Settings to try again."
     } else {
         "You can change your username 7 days after your last change."
     };
@@ -106,7 +106,7 @@ fn UsernameForm(setup: bool) -> impl IntoView {
             <input type="hidden" name="account" value=current_student_id().unwrap_or_default() />
             {setup.then(|| view! { <input type="hidden" name="next" value=next /> })}
             <label for="student-username"><b>"Username"</b></label>
-            <small id="username-guide" hidden=locked>"Use 3–30 letters, numbers, periods or underscores. You can change your username once every 7 days."</small>
+            <small id="username-guide" hidden=locked>"You can set your username now. Use 3–30 letters, numbers, periods or underscores. After saving a new username, you’ll need to wait 7 days to change it again."</small>
             <small id="username-lock" role="status" hidden=!locked>{lock_message}</small>
             <div class="username-controls">
                 <div class="username-field">
@@ -1238,7 +1238,7 @@ fn Topbar(title: &'static str, subtitle: &'static str, search_action: &'static s
                 </details>
             </div>
         </header>
-        
+
     }
 }
 
@@ -2091,7 +2091,8 @@ fn dash_resume(rows: &[(&Course, (usize, usize))]) -> AnyView {
     };
     let title = course.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled course".into());
     let finished = total > 0 && done >= total;
-    let (action, href) = dash_course_link(course, (done, total));
+    let action = if finished { "Review course" } else { "Continue Learning" };
+    let href = format!("/courses/{}", course_slug_of(course));
     let next = next_target(done, total);
     let percent = dashboard_percent((done, total));
     view! {
@@ -27181,7 +27182,7 @@ fn build_lesson_dialog(
                 <PlaygroundPanel student_id=student_id.clone() open=playground_open />
             </div>
         </dialog>
-        
+
     }.into_any()
 }
 
@@ -27463,31 +27464,22 @@ fn course_card(course: &Course, enrolled: bool, progress: Option<(usize, usize)>
     }
 }
 
-#[cfg(feature = "ssr")]
 fn oauth_google_href() -> String {
-    let parts = use_context::<axum::http::request::Parts>();
-    let host = parts
-        .as_ref()
-        .and_then(|p| p.headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).map(|s| s.to_string()))
-        .unwrap_or_else(|| "127.0.0.1:3000".to_string());
-    let scheme = parts
-        .and_then(|p| {
-            p.headers
-                .get("x-forwarded-proto")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_else(|| "http".to_string());
-    format!("{}/auth/v1/authorize?provider=google&redirect_to={scheme}://{host}/login", supabase_url())
+    google_authorize_url(&supabase_url(), &oauth_origin())
 }
 
-#[cfg(not(feature = "ssr"))]
-fn oauth_google_href() -> String {
-    let origin = oauth_origin();
-    format!("{}/auth/v1/authorize?provider=google&redirect_to={origin}/login", supabase_url())
+fn google_authorize_url(base: &str, origin: &str) -> String {
+    format!("{base}/auth/v1/authorize?provider=google&prompt=select_account&redirect_to={origin}/login")
 }
 
-#[allow(dead_code)]
+#[test]
+fn google_sign_in_requires_account_selection() {
+    let url = google_authorize_url("https://auth.example", "https://app.example");
+    let params: Vec<_> = url.split_once('?').unwrap().1.split('&').collect();
+    assert!(params.contains(&"prompt=select_account"));
+    assert!(params.contains(&"provider=google"));
+    assert!(params.contains(&"redirect_to=https://app.example/login"));
+}
 fn oauth_origin() -> String {
     #[cfg(feature = "ssr")]
     {
@@ -27876,8 +27868,8 @@ fn SearchPage() -> impl IntoView {
             </div>
         </div>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
+
+
     }
 }
 
@@ -29350,7 +29342,7 @@ fn CoursesPage() -> impl IntoView {
                                     <section class="explore" id="courses">
                                         <h2 class="heading-sm">"Explore Courses"</h2>
                                         <p class="body-sm">"Build skills that prepare you for tomorrow."</p>
-                                        
+
                                         <div class="chips" id="topicChips" role="group" aria-label="Topics">
                                             <a class=if effective_language == "all" { "chip active" } else { "chip" } href=courses_href(&q, &level, "all", &sort) aria-pressed=if effective_language == "all" { "true" } else { "false" }>"All Courses"</a>
                                             {languages.iter().map(|lang| {
@@ -29392,8 +29384,8 @@ fn CoursesPage() -> impl IntoView {
                         }}
         </Suspense>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-                
-        
+
+
     }
 }
 
@@ -29918,9 +29910,9 @@ fn LandingPage() -> impl IntoView {
                 </div>
             </div>
         </footer>
-        
-        
-        
+
+
+
     }
 }
 
@@ -29964,6 +29956,23 @@ fn sort_competitions<'a>(rows: &mut Vec<&'a CompetitionRow>, sort: &str) -> Vec<
     let cancelled = rows.iter().copied().filter(|c| c.status == "cancelled").collect();
     rows.retain(|c| c.status != "cancelled");
     cancelled
+}
+
+fn competition_default_tab(has_live: bool, search: &str) -> &'static str {
+    if !search.trim().is_empty() { "all" } else if has_live { "live" } else { "upcoming" }
+}
+
+fn competition_is_past(status: &str) -> bool {
+    matches!(status, "completed" | "cancelled")
+}
+
+#[test]
+fn competition_tab_defaults_and_past_statuses() {
+    assert_eq!(competition_default_tab(true, ""), "live");
+    assert_eq!(competition_default_tab(false, ""), "upcoming");
+    assert_eq!(competition_default_tab(true, "math"), "all");
+    assert!(competition_is_past("completed") && competition_is_past("cancelled"));
+    assert!(!competition_is_past("live") && !competition_is_past("upcoming"));
 }
 
 fn comp_tabs(tab: &str, q: &str, sort: &str, counts: Option<(usize, usize, usize, usize, usize)>) -> AnyView {
@@ -30054,7 +30063,7 @@ fn CompetitionsPage() -> impl IntoView {
                     }>
                         {move || {
                             data.get().map(|data_opt| {
-                                let tab = query.with(|p| p.get("tab").unwrap_or_else(|| "all".into()));
+                                let tab = query.with(|p| p.get("tab").unwrap_or_default());
                                 let q = query.with(|p| p.get("q").unwrap_or_default());
                                 let sort = query.with(|p| p.get("sort").unwrap_or_default());
                                 match data_opt {
@@ -30081,6 +30090,9 @@ fn CompetitionsPage() -> impl IntoView {
                                         let now = epoch_of(&chrono::Local::now().to_rfc3339());
                                         #[cfg(not(feature = "ssr"))]
                                         let now = (js_sys::Date::now() / 1000.0) as i64;
+                                        let tab = if tab.is_empty() {
+                                            competition_default_tab(d.competitions.iter().any(|c| c.status == "live"), &q).to_owned()
+                                        } else { tab };
                                         let query_lower = q.trim().to_lowercase();
                                         let mut visible: Vec<&CompetitionRow> = d
                                             .competitions
@@ -30088,7 +30100,7 @@ fn CompetitionsPage() -> impl IntoView {
                                             .filter(|c| {
                                                 let status_match = match tab.as_str() {
                                                     "history" => c.status != "cancelled" && competition_attempt(&d.attempts, &c.id).is_some(),
-                                                    "past" => c.status == "completed",
+                                                    "past" => competition_is_past(&c.status),
                                                     "live" | "upcoming" => c.status == tab,
                                                     _ => true,
                                                 };
@@ -30109,7 +30121,7 @@ fn CompetitionsPage() -> impl IntoView {
                                             q_matches.len(),
                                             q_matches.iter().filter(|c| c.status == "live").count(),
                                             q_matches.iter().filter(|c| c.status == "upcoming").count(),
-                                            q_matches.iter().filter(|c| c.status == "completed").count(),
+                                            q_matches.iter().filter(|c| competition_is_past(&c.status)).count(),
                                             q_matches
                                                 .iter()
                                                 .filter(|c| c.status != "cancelled" && competition_attempt(&d.attempts, &c.id).is_some())
@@ -30117,11 +30129,8 @@ fn CompetitionsPage() -> impl IntoView {
                                         );
                                         let featured: Option<&CompetitionRow> =
                                             featured_competition(&visible);
-                                        let board: Vec<&LeaderboardRow> = d
-                                            .leaderboard
-                                            .iter()
-                                            .filter(|r| r.rank <= 10 || r.is_you)
-                                            .collect();
+                                        let board = &d.leaderboard[..d.leaderboard.len().min(10)];
+                                        let (leaders, remaining) = board.split_at(board.len().min(3));
                                         let own = d.leaderboard.iter().find(|r| r.is_you);
                                         view! {
                                             {comp_tabs(&tab, &q, &sort, Some(counts))}
@@ -30131,14 +30140,6 @@ fn CompetitionsPage() -> impl IntoView {
                                                     .min_by_key(|c| comp_epoch(&c.start_at))
                                                     .map(|c| view! { <span hidden=true data-start=c.start_at.clone()></span> })
                                             } else { None }}
-                                            <nav class="comp-search-row" aria-label="Sort competitions">
-                                                <span class="caption">"Sort by:"</span>
-                                                {[("default", "Schedule"), ("newest", "Newest"), ("points", "Points"), ("participants", "Participants")].into_iter().map(|(key, label)| {
-                                                    let active = sort == key || (sort.is_empty() && key == "default");
-                                                    let href = format!("/competitions?tab={}&q={}&sort={}", pct_encode(&tab), pct_encode(&q), key);
-                                                    view! { <a class="comp-clear-search" href=href aria-current=if active { "true" } else { "false" }>{label}</a> }
-                                                }).collect::<Vec<_>>()}
-                                            </nav>
                                             {if q.is_empty() {
                                                 view! { <span></span> }.into_any()
                                             } else {
@@ -30211,7 +30212,17 @@ fn CompetitionsPage() -> impl IntoView {
                                             }}
                                             {if visible.is_empty() && cancelled.is_empty() {
                                                 if d.competitions.is_empty() {
-                                                    view! { <p class="empty-state" id="compEmpty">"No competitions are scheduled yet. Check back soon."</p> }.into_any()
+                                                    view! {
+                                                        <div class="empty-state" id="compEmpty">
+                                                            <iframe
+                                                                title="Python Mastery preview — hover or swipe to rotate"
+                                                                src="/assets/python-competition-preview.html"
+                                                                sandbox="allow-scripts"
+                                                                style="display:block;width:min(100%,340px);aspect-ratio:1;height:auto;margin:0 auto 12px;border:0;border-radius:12px"
+                                                            ></iframe>
+                                                            "Python Mastery · Preview only"
+                                                        </div>
+                                                    }.into_any()
                                                 } else if !q.is_empty() {
                                                     view! {
                                                         <p class="empty-state" id="compEmpty">
@@ -30258,13 +30269,39 @@ fn CompetitionsPage() -> impl IntoView {
                                                     <h2>"Leaderboard"</h2>
                                                     <span class="caption" id="leaderboardStatus">"Current competition standings"</span>
                                                 </div>
-                                                <table class="board-table">
+                                                <div class="podium" hidden=leaders.is_empty() role="list" aria-label="Top competitors">
+                                                    {leaders.iter().enumerate().map(|(index, row)| {
+                                                        // Podium slots stay distinct when students share a score.
+                                                        let place = index + 1;
+                                                        let name = row.full_name.as_deref().unwrap_or("Student");
+                                                        let points = indian_grouped(row.total_points.round() as i64);
+                                                        view! {
+                                                            <div class="podium-place" role="listitem" data-rank=place.to_string() class:me=row.is_you>
+                                                                <div class="podium-banner">
+                                                                    <span class="podium-crest" role="img" aria-label=format!("Rank {place}")></span>
+                                                                    {avatar_view(&row.avatar_choice(), name, "podium-avatar", None)}
+                                                                    <strong class="podium-name" title=name.to_owned()>{name.to_owned()}</strong>
+                                                                    <span class="podium-you">{if row.is_you { "You" } else { "" }}</span>
+                                                                    <div class="podium-total">
+                                                                        <strong class="podium-score">{points}</strong>
+                                                                        <span>"Points"</span>
+                                                                    </div>
+                                                                    <div class="podium-foot">
+                                                                        <strong>{row.competitions_participated.to_string()}</strong>
+                                                                        <span>{if row.competitions_participated == 1 { "Competition" } else { "Competitions" }}</span>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        }
+                                                    }).collect::<Vec<_>>()}
+                                                </div>
+                                                <table class="board-table" hidden=remaining.is_empty()>
                                                     <thead><tr><th scope="col">"#"</th><th scope="col">"Student"</th><th scope="col">"Points"</th><th scope="col">"Competitions"</th></tr></thead>
                                                     <tbody id="leaderboardBody">
-                                                        {board.iter().map(|row| {
+                                                        {remaining.iter().enumerate().map(|(index, row)| {
                                                             view! {
                                                                 <tr class=if row.is_you { Some("me") } else { None }>
-                                                                    <td><span class=match row.rank { 1 => "board-rank board-rank-1", 2 => "board-rank board-rank-2", 3 => "board-rank board-rank-3", _ => "board-rank" }>{row.rank.to_string()}</span></td>
+                                                                    <td><span class="board-rank">{(index + 4).to_string()}</span></td>
                                                                     <td>
                                                                         <span class="board-student">
                                                                             {avatar_view(&row.avatar_choice(), row.full_name.as_deref().unwrap_or("Student"), "avatar avatar-sm", None)}
@@ -30282,7 +30319,7 @@ fn CompetitionsPage() -> impl IntoView {
                                                 </table>
                                                 <p class="caption board-note" id="leaderboardNote">
                                                     {match own {
-                                                        Some(row) => format!("Your rank: #{} · {} points", row.rank, indian_grouped(row.total_points.round() as i64)),
+                                                        Some(row) => format!("Your rank: #{} · {} points", board.iter().position(|r| r.is_you).map_or(row.rank, |i| (i + 1) as i64), indian_grouped(row.total_points.round() as i64)),
                                                         None => "Take part in a competition to appear on the leaderboard.".to_string(),
                                                     }}
                                                 </p>
@@ -30712,8 +30749,8 @@ fn ResultPage() -> impl IntoView {
             </div>
         </div>
         <p class="toast" data-glass="panel" id="toast" role="status" aria-live="polite"></p>
-        
-        
+
+
     }
 }
 
@@ -31272,8 +31309,8 @@ fn ProfilePage() -> impl IntoView {
         </div>
         <p class=format!("toast{}", if toast_show { " show" } else { "" }) data-glass="panel" id="toast" role="status" aria-live="polite">{toast_text.clone()}
         </p>
-                                
-        
+
+
     }
 }
 
@@ -31290,8 +31327,8 @@ fn SettingsPage() -> impl IntoView {
         "delete_failed" => "Couldn’t confirm deletion. Refresh and check your account.".to_string(),
         "reset_failed" => "Could not send the reset link.".to_string(),
         "switched" => "Your account changed. Nothing was saved.".to_string(),
-        "username_unavailable" => "Username changes are temporarily locked.".to_string(),
-        "username_locked" => "Username changes are locked for 7 days.".to_string(),
+        "username_unavailable" => "We couldn’t verify your username change status. Please try again.".to_string(),
+        "username_locked" => "Your username wasn’t changed. Check the availability time below.".to_string(),
         "username_saved" => "Username saved.".to_string(),
         "prefs_failed" => "Couldn’t save preferences. Try again.".to_string(),
         _ => String::new(),
@@ -31435,8 +31472,8 @@ fn SettingsPage() -> impl IntoView {
         </div>
         <p class=format!("toast{}", if toast_show { " show" } else { "" }) data-glass="panel" id="toast" role="status" aria-live="polite">{toast_text.clone()}
         </p>
-        
-        
+
+
     }
 }
 
@@ -31718,10 +31755,10 @@ fn login_form(admin: bool) -> impl IntoView {
                 </div>
             </div></form>
         </dialog>
-        
-        
-        
-        
+
+
+
+
     }
 }
 
@@ -31964,9 +32001,9 @@ fn RegisterPage() -> impl IntoView {
         </main>
         <div class=format!("toast{}", if toast_show { " show" } else { "" }) data-glass="panel" id="toast" role="status" aria-live="polite">{toast_text}
         </div>
-        
-        
-        
+
+
+
     }
 }
 
@@ -32117,6 +32154,74 @@ fn AdminCompetitionsPage() -> impl IntoView {
     }
 }
 
+#[cfg(any(test, feature = "hydrate"))]
+fn catalog_filters(query: Option<&str>, saved: &str) -> [String; 4] {
+    if let Some(q) = query {
+        return [q.into(), String::new(), String::new(), String::new()];
+    }
+    serde_json::from_str(saved).unwrap_or_default()
+}
+
+#[cfg(feature = "hydrate")]
+const CATALOG_FILTERS: &str = "edunexa.admin.course-filters";
+
+#[test]
+fn catalog_filters_restore_after_navigation_but_explicit_search_wins() {
+    let saved = r#"["python","Python","Basic","pending"]"#;
+    assert_eq!(
+        catalog_filters(None, saved),
+        ["python", "Python", "Basic", "pending"]
+    );
+    assert_eq!(catalog_filters(Some("Java"), saved), ["Java", "", "", ""]);
+    assert_eq!(catalog_filters(Some(""), saved), ["", "", "", ""]);
+    assert_eq!(catalog_filters(None, "invalid"), ["", "", "", ""]);
+}
+
+fn course_matches(
+    course: &AdminCourse,
+    query: &str,
+    language: &str,
+    level: &str,
+    status: &str,
+) -> bool {
+    let lang = course.programming_language.as_deref().unwrap_or_default();
+    let difficulty = course.level.as_deref().unwrap_or_default();
+    let status_matches = match status {
+        "" => true,
+        "published" => course.is_published,
+        "unpublished" => !course.is_published,
+        "pending" => !course.price_approved,
+        _ => false,
+    };
+    status_matches
+        && (language.is_empty() || language == lang)
+        && (level.is_empty() || level == difficulty)
+        && (query.trim().is_empty()
+            || format!("{} {lang} {difficulty}", course.title)
+                .to_lowercase()
+                .contains(&query.trim().to_lowercase()))
+}
+
+#[test]
+fn course_matches_combines_search_metadata_and_status() {
+    let course = AdminCourse {
+        title: "Python Basic".into(),
+        programming_language: Some("Python".into()),
+        level: Some("Basic".into()),
+        ..Default::default()
+    };
+    assert!(course_matches(&course, "", "", "", ""));
+    assert!(course_matches(&course, " python ", "Python", "Basic", "pending"));
+    assert!(course_matches(&course, "", "", "", "unpublished"));
+    assert!(!course_matches(&course, "python", "", "", "published"));
+    assert!(!course_matches(&course, "python", "Java", "", "pending"));
+    assert!(!course_matches(&course, "", "", "Advanced", ""));
+    assert!(!course_matches(&course, "rust", "", "", ""));
+    let approved = AdminCourse { price_approved: true, is_published: true, ..course };
+    assert!(!course_matches(&approved, "", "", "", "pending"));
+    assert!(course_matches(&approved, "", "", "", "published"));
+}
+
 #[component]
 fn AdminCoursesPage() -> impl IntoView {
     let query = leptos_router::hooks::use_query_map();
@@ -32152,6 +32257,10 @@ fn AdminCoursesPage() -> impl IntoView {
         },
     );
     let q_for_panel_head = q.clone();
+    let search = RwSignal::new(q.clone());
+    let language = RwSignal::new(String::new());
+    let level = RwSignal::new(String::new());
+    let status = RwSignal::new(String::new());
     let course_for_dialog = course_param.clone();
     let notice_for_view = notice.clone();
     view! {
@@ -32227,6 +32336,7 @@ fn AdminCoursesPage() -> impl IntoView {
                             <dialog id="pubEditor" aria-labelledby="editorTitle"></dialog>
                         </div>
                          }.into_any() } else { view! { <span></span> }.into_any() })} </Suspense>
+
                         <Suspense fallback=|| view! {
                             <p class="empty-state" id="adminState" role="status">"Verifying administrator access..."</p>
                             <div class="admin-error" id="adminDenied" role="alert" hidden=true>
@@ -32280,35 +32390,106 @@ fn AdminCoursesPage() -> impl IntoView {
                                         }.into_any(),
                                         AdminLoad::Failed(message) => view! { <p role="alert">{message} <a href="/admin/courses" rel="external">"Retry"</a></p> }.into_any(),
                                         AdminLoad::Ready(courses) => {
-                                            let filtered = &courses;
+                                            // Restore only after hydration so SSR and the initial view agree.
+                                            #[cfg(feature = "hydrate")]
+                                            {
+                                                let explicit = query.with_untracked(|p| p.get("q"));
+                                                Effect::new(move |previous: Option<()>| {
+                                                    let Some(storage) = web_sys::window()
+                                                        .and_then(|w| w.session_storage().ok().flatten())
+                                                    else { return };
+                                                    if previous.is_none() {
+                                                        let saved = storage.get_item(CATALOG_FILTERS).ok().flatten().unwrap_or_default();
+                                                        let [term, lang, difficulty, state] = catalog_filters(explicit.as_deref(), &saved);
+                                                        search.set(term);
+                                                        language.set(lang);
+                                                        level.set(difficulty);
+                                                        status.set(state);
+                                                    }
+                                                    let filters = [search.get(), language.get(), level.get(), status.get()];
+                                                    if let Ok(json) = serde_json::to_string(&filters) {
+                                                        let _ = storage.set_item(CATALOG_FILTERS, &json);
+                                                    }
+                                                });
+                                            }
+                                            let total = courses.len();
+                                            let published = courses.iter().filter(|c| c.is_published).count();
+                                            let pending = courses.iter().filter(|c| !c.price_approved).count();
+                                            let statuses = [
+                                                ("", "All courses", total),
+                                                ("published", "Published", published),
+                                                ("unpublished", "Unpublished", total - published),
+                                                ("pending", "Awaiting approval", pending),
+                                            ];
+                                            let options = |field: fn(&AdminCourse) -> &Option<String>| {
+                                                courses.iter().filter_map(|c| field(c).clone())
+                                                    .filter(|s| !s.trim().is_empty())
+                                                    .collect::<std::collections::BTreeSet<_>>()
+                                                    .into_iter().map(|s| view! { <option value=s.clone()>{s.clone()}</option> })
+                                                    .collect::<Vec<_>>()
+                                            };
+                                            let languages = options(|c| &c.programming_language);
+                                            let levels = options(|c| &c.level);
                                             view! {
-                                                <p class="empty-state" id="adminState" role="status" hidden=true>"Verifying administrator access..."</p>
-                                                <div class="admin-error" id="adminDenied" role="alert" hidden=true>
-                                                    <p id="adminDeniedMessage"></p>
-                                                    <form method="post" action="/logout"><button class="btn btn-outline btn-sm" type="submit">"Sign out"</button></form>
-                                                </div>
                                                 <div id="adminApp">
-                                                    <p class="empty-state" id="adminLoading" role="status" hidden=true>"Loading courses..."</p>
-                                                    <div class="pub-list" id="adminCourseGrid">
-                                                        {filtered.iter().map(|course| publishing_row(course)).collect::<Vec<_>>()}
-                                                    </div>
-                                                    {if filtered.is_empty() {
+                                                <h2 id="adminCoursesTitle" class="sr-only">"Course catalog"</h2>
+                                                <div class="catalog-status" role="group" aria-label="Course status">
+                                                    {statuses.into_iter().map(|(key, label, count)| view! {
+                                                        <button type="button" aria-pressed=move || (status.get() == key).to_string()
+                                                            on:click=move |_| status.set(key.to_string())>
+                                                            {label}<strong>{count}</strong>
+                                                        </button>
+                                                    }).collect::<Vec<_>>()}
+                                                </div>
+                                                <form class="catalog-filters" method="get" action="/admin/courses"
+                                                    on:submit=move |ev| ev.prevent_default()>
+                                                    <input id="adminCourseSearch" name="q" type="search" aria-label="Search courses"
+                                                        placeholder="Search courses..." autocomplete="off" value=q.clone()
+                                                        prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev)) />
+                                                    <select aria-label="Language" prop:value=move || language.get()
+                                                        on:change=move |ev| language.set(event_target_value(&ev))>
+                                                        <option value="">"All languages"</option>{languages}
+                                                    </select>
+                                                    <select aria-label="Level" prop:value=move || level.get()
+                                                        on:change=move |ev| level.set(event_target_value(&ev))>
+                                                        <option value="">"All levels"</option>{levels}
+                                                    </select>
+                                                    <button type="button" on:click=move |_| {
+                                                        search.set(String::new());
+                                                        language.set(String::new());
+                                                        level.set(String::new());
+                                                        status.set(String::new());
+                                                        #[cfg(feature = "hydrate")]
+                                                        if query.with_untracked(|p| p.get("q").is_some()) {
+                                                            if let Some(window) = web_sys::window() {
+                                                                if let Ok(Some(storage)) = window.session_storage() {
+                                                                    let _ = storage.remove_item(CATALOG_FILTERS);
+                                                                }
+                                                                let _ = window.location().replace("/admin/courses");
+                                                            }
+                                                        }
+                                                    }>"Clear"</button>
+                                                </form>
+
+                                                    {move || {
+                                                        let (q, lang, difficulty, state) = (search.get(), language.get(), level.get(), status.get());
+                                                        let cards = courses.iter()
+                                                            .filter(|c| course_matches(c, &q, &lang, &difficulty, &state))
+                                                            .map(publishing_row).collect::<Vec<_>>();
+                                                        let shown = cards.len();
                                                         view! {
-                                                            <p class="empty-state" id="adminEmpty">
-                                                                {if courses.is_empty() {
-                                                                    "No courses are available to manage."
+                                                            <div class="admin-course-grid" id="adminCourseGrid">{cards}</div>
+                                                            <p class="body-sm" role="status" id="adminEmpty">
+                                                                {if total == 0 {
+                                                                    "No courses are available to manage.".to_string()
+                                                                } else if shown == 0 {
+                                                                    "No matching courses. Clear filters to see all courses.".to_string()
                                                                 } else {
-                                                                    "No courses match your search."
+                                                                    format!("Showing {shown} of {total} courses")
                                                                 }}
                                                             </p>
-                                                        }.into_any()
-                                                    } else {
-                                                        view! { <p class="empty-state" id="adminEmpty" hidden=true>"No courses match your search."</p> }.into_any()
+                                                        }
                                                     }}
-                                                    <div class="admin-error" id="adminError" role="alert" hidden=true>
-                                                        <p id="adminErrorMessage"></p>
-                                                        <button class="btn btn-outline btn-sm" type="button" id="adminRetry">"Try again"</button>
-                                                    </div>
                                                 </div>
                                             }.into_any()
                                         }
@@ -32357,7 +32538,7 @@ fn AdminCoursesPage() -> impl IntoView {
                             </div>
                         </div>
                     </dialog>
-                    
+
                 }.into_any()
             }
             }}
@@ -32382,12 +32563,74 @@ fn publishing_row(course: &AdminCourse) -> AnyView {
         </details>
     }.into_any()
 }
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn admin_course_card_requires_confirmation() {
+    use leptos::tachys::view::RenderHtml;
+    Owner::new().with(|| {
+        let mut course = AdminCourse {
+            id: "fixture".into(),
+            title: "Example".into(),
+            price_inr: Some(0.0),
+            ..Default::default()
+        };
+        let html = admin_course_card(&course).to_html();
+        let (card, dialog) = html.split_once("<dialog").expect("Manage dialog");
+        assert_eq!(card.matches("<button").count(), 1);
+        assert!(card.contains("aria-label=\"Manage Example\""));
+        assert!(!card.contains("<form"));
+        assert!(dialog.contains("Approve ₹0 as free"));
+        assert!(dialog.contains("/admin/courses?course=fixture"));
+        assert!(dialog.contains("method=\"dialog\""));
+        assert!(!dialog.contains("type=\"submit\""));
+        let publish_disabled = |markup: &str| {
+            let (before, _) = markup.split_once("Publish course").expect("publish action");
+            before.rsplit_once("<button").unwrap().1.contains("disabled")
+        };
+        assert!(publish_disabled(dialog));
+        assert!(!dialog.contains("method=\"post\""));
+        course.price_approved = true;
+        course.price_inr = Some(500.0);
+        let approved = admin_course_card(&course).to_html();
+        assert!(!publish_disabled(&approved));
+        course.is_published = true;
+        let published = admin_course_card(&course).to_html();
+        assert!(published.contains("Unpublish course"));
+        assert!(!published.contains("Save price"));
+    });
+}
+
 fn admin_course_card(course: &AdminCourse) -> AnyView {
     let price = course.price_inr.unwrap_or(0.0);
     let approve_text = if price == 0.0 {
         "Approve ₹0 as free".to_string()
     } else {
         format!("Approve {}", format_price_inr(price))
+    };
+    #[derive(Clone, Copy)]
+    enum Action {
+        Save(i32),
+        Approve,
+        Publish,
+        Unpublish,
+    }
+    let saved = price.round() as i64;
+    let approved = course.price_approved;
+    let published = course.is_published;
+    let id = course.id.clone();
+    let title_id = format!("manage-title-{id}");
+    let dialog = NodeRef::<leptos::html::Dialog>::new();
+    let cancel = NodeRef::<leptos::html::Button>::new();
+    let draft = RwSignal::new(saved.to_string());
+    let amount = move || draft.with(|value| value.parse::<i32>().ok().filter(|v| *v >= 0));
+    let changed = move || amount().map(i64::from) != Some(saved);
+    let pending = RwSignal::new(None::<Action>);
+    let confirm = move |action| {
+        pending.set(Some(action));
+        #[cfg(feature = "hydrate")]
+        if let Some(button) = cancel.get() {
+            let _ = button.focus();
+        }
     };
     view! {
         <article class="admin-course-card" data-course-id=course.id.clone()>
@@ -32402,67 +32645,107 @@ fn admin_course_card(course: &AdminCourse) -> AnyView {
                 </div>
             </div>
             <div class="admin-course-facts">
-                <div class="admin-course-fact">"Current price"<strong>{format_price_inr(price)}</strong></div>
                 <div class="admin-course-fact">"Modules"<strong>{course.module_count.to_string()}</strong></div>
                 <div class="admin-course-fact">"Lessons"<strong>{course.lesson_count.to_string()}</strong></div>
             </div>
-            <div class="admin-price-section">
-                <div class="admin-price-row">
-                    <form method="post" action="/admin/courses/price" style="display:contents">
-                        <input type="hidden" name="course_id" value=course.id.clone() />
-                        <label class="admin-field">
-                            <span class="caption">"Price in INR"</span>
-                            <span class="control"><input class="admin-price-input" name="price" type="number" min="0" max="2147483647" step="1" inputmode="numeric" data-field="price" value=format!("{}", price.round() as i64) /></span>
-                        </label>
-                        <div class="admin-price-actions">
-                            <button class="btn btn-outline btn-sm" type="submit">"Save price"</button>
-                        </div>
-                    </form>
-                    <form method="post" action="/admin/courses/approve" style="display:contents">
-                        <input type="hidden" name="course_id" value=course.id.clone() />
-                        <input type="hidden" name="price" value=format!("{}", price.round() as i64) />
-                        <div class="admin-price-actions">
-                            <button class="btn btn-primary btn-sm" type="submit" disabled=course.price_approved>{if course.price_approved { "Price approved".to_string() } else { approve_text.clone() }}</button>
-                        </div>
-                    </form>
-                </div>
-                <p class="admin-approval-note">
-                    {if course.price_approved {
-                        format!(
-                            "Approved by {} ({}) on {}.",
-                            course.price_approved_by_name.clone().unwrap_or_else(|| "Administrator".to_string()),
-                            course.price_approved_by.clone().unwrap_or_default(),
-                            course.price_approved_at.as_deref().map(fmt_datetime_med).unwrap_or_else(|| "date unavailable".to_string())
-                        )
-                    } else if price == 0.0 {
-                        "₹0 is not treated as free pricing until an administrator explicitly approves it.".to_string()
-                    } else {
-                        "This price must be explicitly approved before the course can be published.".to_string()
-                    }}
-                </p>
-            </div>
             <div class="admin-course-foot">
-                <div class="admin-course-actions">
-                    <a class="btn btn-outline btn-sm" href=format!("/admin/courses?course={}", course.id)>"Manage modules and lessons"</a>
-                    {if course.is_published {
-                        view! {
-                            <form method="post" action="/admin/courses/publish" style="display:contents">
-                                <input type="hidden" name="course_id" value=course.id.clone() />
-                                <input type="hidden" name="published" value="0" />
-                                <button class="btn btn-outline btn-sm" type="submit">"Unpublish course"</button>
-                            </form>
-                        }.into_any()
-                    } else {
-                        view! {
-                            <form method="post" action="/admin/courses/publish" style="display:contents">
-                                <input type="hidden" name="course_id" value=course.id.clone() />
-                                <input type="hidden" name="published" value="1" />
-                                <button class="btn btn-primary btn-sm" type="submit">"Publish course"</button>
-                            </form>
-                        }.into_any()
-                    }}
-                </div>
+                <strong>{if price == 0.0 && !approved { "₹0".to_string() } else { format_price_inr(price) }}</strong>
+                <button class="btn btn-outline btn-sm" type="button" aria-haspopup="dialog"
+                    aria-label=format!("Manage {}", course.title)
+                    on:click=move |_| {
+                        #[cfg(feature = "hydrate")]
+                        if let Some(element) = dialog.get() {
+                            let _ = element.show_modal();
+                        }
+                    }>"Manage"</button>
             </div>
+            <dialog class="admin-dialog admin-manage" data-glass="panel" node_ref=dialog
+                aria-labelledby=title_id.clone()
+                on:close=move |_| {
+                    pending.set(None);
+                    draft.set(saved.to_string());
+                }>
+                <h2 id=title_id.clone()>{course.title.clone()}</h2>
+                <div class="admin-price-section" hidden=move || pending.get().is_some()>
+                    <a href=format!("/admin/courses?course={}", course.id)>"Manage modules and lessons"</a>
+                    <label class="admin-field">
+                        <span class="caption">"Price in INR"</span>
+                        <span class="control">
+                            <input class="admin-price-input" name="price" type="number" min="0" max="2147483647"
+                                step="1" inputmode="numeric" data-field="price" required disabled=published
+                                value=saved.to_string() prop:value=move || draft.get()
+                                on:input=move |ev| draft.set(event_target_value(&ev)) />
+                        </span>
+                    </label>
+                    <p class="admin-approval-note">
+                        {if course.price_approved {
+                            format!(
+                                "Approved by {} ({}) on {}.",
+                                course.price_approved_by_name.clone().unwrap_or_else(|| "Administrator".to_string()),
+                                course.price_approved_by.clone().unwrap_or_default(),
+                                course.price_approved_at.as_deref().map(fmt_datetime_med).unwrap_or_else(|| "date unavailable".to_string())
+                            )
+                        } else if price == 0.0 {
+                            "₹0 is not treated as free pricing until an administrator explicitly approves it.".to_string()
+                        } else {
+                            "This price must be explicitly approved before the course can be published.".to_string()
+                        }}
+                    </p>
+                    <p class="admin-approval-note" role="status">
+                        {move || if published {
+                            "Unpublish before editing the price."
+                        } else if amount().is_none() {
+                            "Enter a whole number from 0 to 2147483647."
+                        } else if changed() {
+                            "Save the changed price before approving or publishing."
+                        } else { "" }}
+                    </p>
+                    <div class="admin-course-actions">
+                        {if published {
+                            view! {
+                                <button class="btn btn-outline btn-sm" type="button"
+                                    on:click=move |_| confirm(Action::Unpublish)>"Unpublish course"</button>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <button class="btn btn-outline btn-sm" type="button"
+                                    disabled=move || !changed() || amount().is_none()
+                                    on:click=move |_| {
+                                        if let Some(value) = amount() { confirm(Action::Save(value)); }
+                                    }>"Save price"</button>
+                                <button class="btn btn-outline btn-sm" type="button"
+                                    disabled=move || approved || changed()
+                                    on:click=move |_| confirm(Action::Approve)>
+                                    {if approved { "Price approved".to_string() } else { approve_text.clone() }}
+                                </button>
+                                <button class="btn btn-primary btn-sm" type="button"
+                                    disabled=move || !approved || changed()
+                                    on:click=move |_| confirm(Action::Publish)>"Publish course"</button>
+                            }.into_any()
+                        }}
+                    </div>
+                </div>
+                <div class="admin-course-actions">
+                    <form method="dialog">
+                        <button class="btn btn-outline btn-sm" node_ref=cancel autofocus>"Cancel"</button>
+                    </form>
+                    {move || pending.get().map(|action| {
+                        let (endpoint, field, value, label) = match action {
+                            Action::Save(value) => ("price", "price", value.to_string(), format!("Save ₹{value} and reset approval")),
+                            Action::Approve => ("approve", "price", saved.to_string(), approve_text.clone()),
+                            Action::Publish => ("publish", "published", "1".into(), "Publish course".into()),
+                            Action::Unpublish => ("publish", "published", "0".into(), "Unpublish course".into()),
+                        };
+                        view! {
+                            <form method="post" action=format!("/admin/courses/{endpoint}")>
+                                <input type="hidden" name="course_id" value=id.clone() />
+                                <input type="hidden" name=field value=value />
+                                <button class="btn btn-primary btn-sm" type="submit">{format!("Confirm: {label}")}</button>
+                            </form>
+                        }
+                    })}
+                </div>
+            </dialog>
         </article>
     }.into_any()
 }
@@ -32582,7 +32865,7 @@ mod dashboard_tests {
         let b = Course { slug: Some("beta".into()), ..Default::default() };
         assert!(dash_resume(&[(&a, (1, 1))]).to_html().contains("1 of 1 lesson completed"));
         let rows = [(&a, (2, 2)), (&b, (1, 2))];
-        assert!(dash_resume(&rows).to_html().contains("/courses/beta?resume=1"));
+        assert!(dash_resume(&rows).to_html().contains("href=\"/courses/beta\""));
         assert!(dash_resume(&rows[..1]).to_html().contains("Review course"));
         assert!(dash_resume(&[]).to_html().contains("Browse courses"));
         let mut board = [

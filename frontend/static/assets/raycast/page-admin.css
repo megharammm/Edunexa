@@ -444,3 +444,158 @@ form[action="/admin/competitions/create"] { display:grid; gap:16px; min-width:0;
   #pubTag { flex:1 1 120px; }
 }
 #publishing .btn-primary:hover { color:var(--color-iron); background:var(--color-pure-white); }
+
+.admin-panel[aria-labelledby="adminCoursesTitle"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.catalog-status,
+.catalog-filters {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.catalog-filters {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+
+.catalog-status button,
+.catalog-filters > * {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  color: #e6e6e6;
+  background: #111214;
+  border: 1px solid #ffffff20;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.catalog-status button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 10px 12px;
+  min-height: 46px;
+  background: #07080a;
+  color: #bbb;
+  font-size: 12px;
+  text-align: left;
+}
+
+.catalog-status strong {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.catalog-status button:hover,
+.catalog-filters > *:hover {
+  border-color: #787878;
+}
+
+.catalog-status button[aria-pressed="true"] {
+  background: #e6e6e6;
+  color: #454647;
+}
+
+.catalog-status button:focus-visible,
+.catalog-filters > *:focus-visible {
+  outline: 2px solid #e6e6e6;
+  outline-offset: 3px;
+}
+
+#adminCourseGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+  grid-auto-rows: 1fr;
+  gap: 12px;
+}
+
+#adminCourseGrid .admin-course-card {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+#adminCourseGrid .admin-course-head {
+  flex-direction: column;
+}
+
+.admin-dialog.admin-manage {
+  width: min(calc(92vw / var(--site-zoom, 1)), 400px);
+  margin: auto;
+  padding: 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.admin-manage h2 {
+  margin: 0 0 16px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.admin-manage .admin-price-section[hidden] {
+  display: none;
+}
+
+.admin-manage .admin-price-section {
+  margin-bottom: 12px;
+  gap: 12px;
+}
+
+.admin-manage .admin-price-input {
+  width: 100%;
+}
+
+.admin-manage .btn {
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+}
+
+.admin-manage form {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#adminCourseGrid .admin-course-facts {
+  border-bottom: 0;
+}
+
+#adminCourseGrid .admin-course-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+@media (max-width: 720px) {
+  .catalog-status {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .catalog-filters {
+    grid-template-columns: 1fr 1fr auto;
+  }
+
+  .catalog-filters input {
+    grid-column: 1 / -1;
+  }
+
+  .catalog-filters > * {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 400px) {
+  .catalog-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .catalog-filters button {
+    grid-column: 1 / -1;
+  }
+}
