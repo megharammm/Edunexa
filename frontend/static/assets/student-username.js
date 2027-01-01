@@ -17,8 +17,14 @@
       const when = new Date(until).toLocaleString(undefined, {
         dateStyle: "long", timeStyle: "medium"
       });
-      status.textContent = "You can change your username again on " + when + ".";
-      unlockTimer = setTimeout(syncUsernameLock, Math.min(remaining, 2147483647));
+      const minutes = Math.ceil(remaining / 60000);
+      const parts = [[Math.floor(minutes / 1440), "day"], [Math.floor(minutes / 60) % 24, "hour"], [minutes % 60, "minute"]];
+      const left = remaining < 60000 ? "Less than a minute" : parts
+        .filter(([count]) => count > 0)
+        .map(([count, unit]) => `${count} ${unit}${count === 1 ? "" : "s"}`)
+        .join(", ");
+      status.textContent = `Username changes unlock on ${when}. ${left} remaining.`;
+      unlockTimer = setTimeout(syncUsernameLock, Math.min(remaining, remaining % 60000 || 60000));
     }
   }
   window.addEventListener("pageshow", syncUsernameLock);

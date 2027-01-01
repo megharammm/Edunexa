@@ -207,6 +207,62 @@ fn json_response(
 }
 
 #[cfg(feature = "ssr")]
+enum SignOut {
+    Logout,
+    AccountDeleted,
+}
+
+#[cfg(feature = "ssr")]
+fn signed_out_response(clear_cookies: Vec<String>, base: &str, reason: SignOut) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let mut response = axum::response::Response::builder()
+        .status(axum::http::StatusCode::SEE_OTHER)
+        .header(axum::http::header::LOCATION, match reason {
+            SignOut::Logout => "/login",
+            SignOut::AccountDeleted => "/",
+        })
+        .body(axum::body::Body::empty())
+        .expect("valid logout response");
+    for name in clear_cookies {
+        let cookie = format!("{name}=; path=/; max-age=0; SameSite=Lax");
+        if let Ok(value) = cookie.parse() {
+            response
+                .headers_mut()
+                .append(axum::http::header::SET_COOKIE, value);
+        }
+    }
+    response.headers_mut().append(
+        axum::http::header::SET_COOKIE,
+        format!(
+            "{}-loggedout=1; path=/; max-age=1800; SameSite=Lax",
+            base
+        )
+            .parse()
+            .expect("valid marker cookie"),
+    );
+    response.into_response()
+}
+
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn deletion_returns_home_signed_out() {
+    use axum::http::header::{LOCATION, SET_COOKIE};
+    let base = "sb-x-auth-token";
+    let mut response = signed_out_response(vec![base.into()], base, SignOut::AccountDeleted);
+    append_refresh_cookies(&mut response, vec![format!("{base}=fresh; path=/")]);
+    assert_eq!(response.status(), axum::http::StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[LOCATION], "/");
+    let cookies: Vec<_> = response.headers().get_all(SET_COOKIE).iter()
+        .map(|h| h.to_str().unwrap()).collect();
+    assert_eq!(cookies, [
+        "sb-x-auth-token=; path=/; max-age=0; SameSite=Lax",
+        "sb-x-auth-token-loggedout=1; path=/; max-age=1800; SameSite=Lax",
+    ]);
+    let logout = signed_out_response(vec![base.into()], base, SignOut::Logout);
+    assert_eq!(logout.headers()[LOCATION], "/login");
+}
+
+#[cfg(feature = "ssr")]
 fn append_refresh_cookies(response: &mut axum::response::Response, cookies: Vec<String>) {
     // A logout, deletion or new sign-in takes precedence over a pre-handler refresh.
     if response.headers().get_all(axum::http::header::SET_COOKIE).iter().any(|header| {
@@ -1941,39 +1997,12 @@ async fn main() {
                 .await;
         }
         let admin = clear_cookies.iter().any(|name| name.contains("-admin-auth-token"));
-        let mut response = signed_out_response(clear_cookies);
+        let mut response = signed_out_response(clear_cookies, &auth_cookie_base(), SignOut::Logout);
         if admin {
             response.headers_mut().insert(axum::http::header::LOCATION,
                 axum::http::HeaderValue::from_static("/admin/login"));
         }
         response
-    }
-
-    fn signed_out_response(clear_cookies: Vec<String>) -> axum::response::Response {
-        use axum::response::IntoResponse;
-        let mut response = axum::response::Response::builder()
-            .status(axum::http::StatusCode::SEE_OTHER)
-            .header(axum::http::header::LOCATION, "/login")
-            .body(axum::body::Body::empty())
-            .expect("valid logout response");
-        for name in clear_cookies {
-            let cookie = format!("{name}=; path=/; max-age=0; SameSite=Lax");
-            if let Ok(value) = cookie.parse() {
-                response
-                    .headers_mut()
-                    .append(axum::http::header::SET_COOKIE, value);
-            }
-        }
-        response.headers_mut().append(
-            axum::http::header::SET_COOKIE,
-            format!(
-                "{}-loggedout=1; path=/; max-age=1800; SameSite=Lax",
-                auth_cookie_base()
-            )
-                .parse()
-                .expect("valid marker cookie"),
-        );
-        response.into_response()
     }
 
     async fn enroll_handler(
@@ -3505,7 +3534,7 @@ async fn main() {
             match res.json::<bool>().await {
                 Ok(true) => {
                     remove_account_avatars(&token, &paths).await;
-                    return signed_out_response(cookies);
+                    return signed_out_response(cookies, &auth_cookie_base(), SignOut::AccountDeleted);
                 }
                 Ok(false) => return redirect_to("/settings?notice=delete_mismatch"),
                 Err(_) => {}

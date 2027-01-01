@@ -118,6 +118,15 @@
   function ensure() {
     var box = document.getElementById("compTabs");
     if (box) bind(box);
+    // The featured row can arrive after hydration or be replaced by a tab change.
+    var row = document.querySelector('.comp-featured[data-competition-id="0c98a63e-5f46-4f70-9bdc-4837936bba75"]');
+    if (!row || row.querySelector(".comp-python-card")) return;
+    var frame = document.createElement("iframe");
+    frame.className = "comp-python-card";
+    frame.title = "Python Basics Sprint — hover or swipe to rotate, select for details";
+    frame.setAttribute("sandbox", "allow-scripts allow-top-navigation-by-user-activation");
+    frame.src = "/assets/qa-python-card-preview.html";
+    row.appendChild(frame);
   }
   function schedule() {
     if (queued) return;

@@ -82,14 +82,14 @@ html {
   scrollbar-color: var(--color-slate) var(--color-void-black);
 }
 
-/* Default site size: 80%. CSS zoom does not change media queries and scales
+/* Default site size: 69%. CSS zoom does not change media queries and scales
    viewport units too, so rules that must keep spanning the real window divide
-   by --site-zoom. Keep the three 0.8 values in sync. Browsers without zoom
+   by --site-zoom. Keep the three 0.69 values in sync. Browsers without zoom
    keep --site-zoom: 1. */
-@supports (zoom: 0.8) {
+@supports (zoom: 0.69) {
   html {
-    zoom: 0.8;
-    --site-zoom: 0.8;
+    zoom: 0.69;
+    --site-zoom: 0.69;
   }
 }
 

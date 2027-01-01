@@ -51,3 +51,22 @@ test("Upcoming switches to Live without losing search or sorting", () => {
   p.advance(start + 3000);
   assert.deepEqual(p.events, ["/competitions?tab=live&q=python&sort=points"]);
 });
+test("podium counters preserve the final grouped points and respect reduced motion", () => {
+  for (const reduced of [false, true]) {
+    const points = { textContent: "1,23,456" };
+    let frame;
+    script.runInNewContext({
+      document: { readyState: "complete", querySelectorAll: s => s === ".podium-score" ? [points] : [] },
+      window: { matchMedia: () => ({ matches: reduced }) },
+      setInterval() {}, requestAnimationFrame: fn => { frame = fn; },
+    });
+    if (!reduced) {
+      assert.ok(frame);
+      frame(0);
+      frame(300);
+      assert.ok(Number(points.textContent.replaceAll(",", "")) < 123456);
+      frame(1200);
+    } else assert.equal(frame, undefined);
+    assert.equal(points.textContent, "1,23,456");
+  }
+});

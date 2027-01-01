@@ -54,6 +54,31 @@
   function start() {
     document.querySelectorAll(".comp-local-time[data-local-time]").forEach(localTime);
     tick();
+    document.querySelectorAll(".podium-score").forEach(function (score) {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      var finalText = score.textContent;
+      var total = Number(finalText.replace(/,/g, ""));
+      if (!Number.isFinite(total) || !total) return;
+      function animate() {
+        var startTime;
+        function draw(now) {
+          if (startTime === undefined) startTime = now;
+          var t = Math.min(1, (now - startTime) / 850);
+          score.textContent = t === 1 ? finalText :
+            Math.round(total * (1 - Math.pow(1 - t, 3))).toLocaleString("en-IN");
+          if (t < 1) requestAnimationFrame(draw);
+        }
+        requestAnimationFrame(draw);
+      }
+      if (!window.IntersectionObserver) return animate();
+      var observer = new window.IntersectionObserver(function (entries) {
+        if (entries.some(function (entry) { return entry.isIntersecting; })) {
+          observer.disconnect();
+          animate();
+        }
+      });
+      observer.observe(score);
+    });
     setInterval(tick, 1000);
   }
   // Mutating text during hydration causes tachys mismatches; window
