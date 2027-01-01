@@ -1,11 +1,12 @@
 -- Seven-day username cooldown. Apply after 20261222120100_student_handles.
--- Existing handles start at first application. Reapplying never moves their dates.
--- Verify: select count(*) from public.student_handles where username_changed_at is null; -- 0
+-- Legacy handles without a recorded change remain eligible. Reapplying preserves timestamps.
+-- Verify: select public.student_identity()->>'unlock_at_ms' as unlock_at_ms; -- signed in: 0 or future epoch ms
 -- Rollback: restore only student_identity and rename_student_handle from 20261222120100;
 -- retain the timestamp column to avoid losing history.
 begin;
 alter table public.student_handles add column if not exists username_changed_at
-  timestamptz not null default statement_timestamp();
+  timestamptz;
+alter table public.student_handles alter column username_changed_at set default statement_timestamp();
 
 create or replace function public.student_identity() returns jsonb
 language sql stable security definer set search_path = '' as $$
