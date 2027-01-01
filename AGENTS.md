@@ -1,4 +1,4 @@
-﻿# EduNexa agent guide
+# EduNexa agent guide
 
 ## Development build storage
 - Before a large build, check free space on the target drive (`Get-PSDrive D` for the default checkout). Warn below 20 GiB; below 15 GiB pause and report cleanup candidates. Never delete artifacts without approval.
@@ -13,14 +13,35 @@ Read docs/senior_engineer.md before implementing: investigate first, then produc
 - Design reference: frontend/static/pages/*.html (must stay pixel-identical during migration).
 
 ## Rules
-- COURSE CONTENT IS READ-ONLY for agents: never create, edit, delete, or "fix" course/lesson content — lesson markdown, practice prompts, hints, options, answers, explanations, starter code, expected outputs, pass criteria, curriculum files (frontend/static/assets/python-curriculum/**), or Supabase content rows — even if the content looks wrong, duplicated, or impossible to pass. Report content problems to the user instead of changing them; content is owned by the user and their content contributor. If a code fix would alter pass criteria or taught content, stop and ask first.
+- COURSE CONTENT PROTECTION: Agents must never rewrite,
+  enhance, simplify, generate, or modify educational content,
+  including theories, questions, answers, explanations,
+  hints, starter code, and assessment criteria.
+
+  Agents ARE permitted to migrate and synchronize existing
+  courses, modules, lessons, and associated curriculum records
+  from staging to production when explicitly authorized by
+  the project owner.
+
+  Migration must preserve original educational content exactly.
+  Protect existing student progress, enrollments, and account
+  records. Never overwrite existing production content blindly.
+  Back up affected records and verify migration integrity.
+  Pricing changes require separate owner approval.
+
 - ssr and hydrate features are mutually exclusive; never run --all-features.
 - Server-only crates (sqlx, axum, tokio, argon2) must never enter the wasm build.
-- Ports: app 3000, live reload 3001, legacy static reference 3100, Postgres 5432.
+- Ports: staging 3010 (default for development and previews), production 3000 (approval required), live reload 3001, legacy static reference 3100, Postgres 5432.
 - Verify visual parity at 1440/1120/960/640/420 before deleting a legacy page.
 - Parallel subagents: one workstream = one path set; never edit another stream's files.
 - Never commit tools/rea or tools/archive (gitignored).
 - Before starting any work in this repo: git fetch and pull origin/main first. Never push to main — no exceptions, no matter what changed. All work stays on a feature branch; when development is finished, ask the user before pushing anything to GitHub, and only push the feature branch after explicit approval. Do not open a Pull Request unless the user asks.
+
+## Staging first (both developers and both agents)
+- Develop, test and show all changes on staging first. Set `EDUNEXA_ENV=staging` and `LEPTOS_SITE_ADDR=127.0.0.1:3010` explicitly. Verify the startup environment and staging Supabase project before testing. If staging is unavailable, stop and report it; never fall back to production.
+- Before starting or replacing a preview, share the branch, checkout and affected files. Check who owns port 3010 on this machine. If another workstream is using it, coordinate a handoff before restarting it. On separate machines, use each machine's own 3010.
+- Keep staging builds, served assets and configuration separate from production. Check for shared paths before editing so changes cannot reach 3000 through shared files.
+- Share the 3010 preview links, tested changes and outstanding issues. Only promote the reviewed changes to 3000 after the user's explicit approval. Do not copy staging data into production. Git push and PR approvals remain separate.
 
 ## Team workflow (two developers, two agents on one repo)
 - One branch = one workstream = one path set. Before starting: `git fetch` and `git pull --ff-only origin/main`, then create a feature branch. Never edit files owned by another active stream; say which files you will touch before starting.
@@ -33,7 +54,7 @@ Read docs/senior_engineer.md before implementing: investigate first, then produc
 
 ## Rust-first rule (mandatory, overrides all other stack assumptions)
 - All new backend/server code is Rust only (Axum 0.8, Cargo workspace). NO Node/Express, NO Python services, NO JS backend tooling, NO new JS/TS backend dependencies.
-- The main app is frontend/leptos-app (Leptos 0.8 SSR+hydration inside Axum) serving :3000, built ONLY with cargo-leptos (`cargo leptos build --release`). The backend/ crate, when present on the target branch, targets :3100 only as a drop-in replacement for the legacy frontend/server.mjs static server — it is NOT the main app or main API unless an approved plan says so. Until it exists in-tree, :3100 remains the legacy static reference (see Ports above).
+- The main app is frontend/leptos-app (Leptos 0.8 SSR+hydration inside Axum) serving :3010 for staging and :3000 for production, built ONLY with cargo-leptos (`cargo leptos build --release`). The backend/ crate, when present on the target branch, targets :3100 only as a drop-in replacement for the legacy frontend/server.mjs static server — it is NOT the main app or main API unless an approved plan says so. Until it exists in-tree, :3100 remains the legacy static reference (see Ports above).
 - `ssr` and `hydrate` features are mutually exclusive; NEVER build with --all-features. Server-only crates (sqlx, axum, tokio, argon2, reqwest) must never enter the wasm build.
 - Final binaries must be built with cargo-leptos, never plain `cargo build --features ssr`: cargo-leptos injects compile-time env (LEPTOS_WASM_OUTPUT_NAME) and a plain build bakes the wrong wasm filename (edunexa_bg.wasm 404 — this bug already happened once).
 - Database changes ONLY as migration files under supabase/migrations/, each with: purpose, idempotency, a verification query, and a rollback note. No ad-hoc dashboard-only schema changes without a matching migration file.
