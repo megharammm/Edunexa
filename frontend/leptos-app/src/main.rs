@@ -3009,7 +3009,8 @@ async fn main() {
                 "email": email,
                 "password": password,
                 "data": {
-                    "full_name": name,
+                    "full_name": name.clone(),
+                    "name": name,
                     "mobile": mobile,
                     "college": college,
                     "degree": degree
@@ -3022,10 +3023,43 @@ async fn main() {
             Ok(resp) if resp.status().is_success() => {
                 match resp.json::<serde_json::Value>().await {
                     Ok(value) if value.get("access_token").and_then(|v| v.as_str()).is_some() => {
+                        // Persist registration details directly: which metadata
+                        // key the profile trigger reads varies by database, and
+                        // the new session token can always write its own row.
+                        if let (Some(token), Some(uid)) = (
+                            value.get("access_token").and_then(|v| v.as_str()),
+                            value.get("user").and_then(|u| u.get("id")).and_then(|v| v.as_str()),
+                        ) {
+                            let _ = reqwest::Client::new()
+                                .patch(format!("{}/rest/v1/student_profiles?id=eq.{}", supabase_url(), uid))
+                                .header("apikey", supabase_key())
+                                .bearer_auth(token)
+                                .json(&serde_json::json!({
+                                    "full_name": name,
+                                    "mobile": mobile,
+                                    "college": college,
+                                    "degree": degree
+                                }))
+                                .send()
+                                .await;
+                        }
                         let session = session_json_with_expiry(value);
                         with_session_cookies("/dashboard", &session)
                     }
-                    Ok(_) => redirect_to("/register?check_email=1"),
+                    Ok(value) => {
+                        // Only claim verification is pending when Supabase
+                        // actually left the account unconfirmed.
+                        let confirmed = value
+                            .get("user")
+                            .and_then(|u| u.get("email_confirmed_at"))
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|s| !s.is_empty());
+                        if confirmed {
+                            redirect_to("/login")
+                        } else {
+                            redirect_to("/register?check_email=1")
+                        }
+                    },
                     Err(_) => redirect_to(&format!(
                         "/register?err_auth={}&{}",
                         percent_encode("Registration failed. Please try again."),
