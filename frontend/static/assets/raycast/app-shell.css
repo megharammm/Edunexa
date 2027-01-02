@@ -37,9 +37,9 @@ body.dash {
   display: grid;
   gap: var(--space-24);
   width: 100%;
-  max-width: var(--container-max);
+  max-width: var(--app-container-max, var(--container-max));
   margin-inline: auto;
-  padding: var(--space-24);
+  padding: clamp(var(--space-16), 1.6vw, var(--space-32));
 }
 
 /* ── Sidebar ────────────────────────────────────────── */
@@ -216,7 +216,7 @@ body.dash {
   display: flex;
   align-items: center;
   gap: var(--space-24);
-  padding: var(--space-16) var(--space-24);
+  padding: var(--space-16) clamp(var(--space-16), 2vw, var(--space-32));
   border-bottom: 1px solid var(--line-soft);
   background-color: rgba(4, 5, 6, .75);
   -webkit-backdrop-filter: blur(24px);
@@ -230,7 +230,7 @@ body.dash {
 .page-head h1 {
   margin: 0;
   color: var(--color-pure-white);
-  font-size: 24px;
+  font-size: clamp(20px, 1.6vw, 27px);
   font-weight: 400;
   line-height: 1.2;
 }
@@ -264,8 +264,7 @@ body.dash {
 
 .global-search {
   flex: 1 1 auto;
-  width: min(340px, calc(30vw / var(--site-zoom, 1)));
-  max-width: 340px;
+  width: clamp(220px, 26vw, 460px);
   min-width: 0;
 }
 
@@ -645,10 +644,6 @@ body.dash {
   .dash-layout {
     grid-template-columns: 220px minmax(0, 1fr);
   }
-
-  .content {
-    padding: var(--space-20);
-  }
 }
 
 /* The sidebar narrows to 220px in this range: keep the full brand lockup
@@ -720,10 +715,6 @@ body.dash {
 }
 
 @media (max-width: 480px) {
-  .content {
-    padding: var(--space-16);
-  }
-
   .side-nav {
     flex-wrap: wrap;
     overflow-x: visible;

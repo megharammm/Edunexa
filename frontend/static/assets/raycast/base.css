@@ -82,16 +82,11 @@ html {
   scrollbar-color: var(--color-slate) var(--color-void-black);
 }
 
-/* Default site size: 69%. CSS zoom does not change media queries and scales
-   viewport units too, so rules that must keep spanning the real window divide
-   by --site-zoom. Keep the three 0.69 values in sync. Browsers without zoom
-   keep --site-zoom: 1. */
-@supports (zoom: 0.69) {
-  html {
-    zoom: 0.69;
-    --site-zoom: 0.69;
-  }
-}
+/* No global site zoom: at 0.69 the rendered type was ~31% below token sizes
+   and media queries saw a ~45% wider viewport than the painted one, while
+   .content stayed capped, leaving large empty areas on wide screens.
+   --site-zoom stays 1 so existing viewport-unit compensations (which divide
+   by it) remain correct no-ops, and the glass pointer code reads 1. */
 
 body {
   min-height: calc(100vh / var(--site-zoom));
