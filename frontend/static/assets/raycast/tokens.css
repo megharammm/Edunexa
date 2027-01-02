@@ -94,6 +94,9 @@
 
   /* Layout */
   --container-max: 1200px;
+  /* Signed-in app pages (.content) run wider than the marketing measure;
+     fluid between the sidebar and this cap, centered beyond it. */
+  --app-container-max: 1680px;
   --gutter: 24px;
   --nav-height: 56px;
 }

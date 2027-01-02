@@ -234,7 +234,7 @@
 .stage-overview,
 .stage-page {
   min-width: 0;
-  max-width: var(--container-max);
+  max-width: var(--app-container-max, var(--container-max));
 }
 
 .stage-breadcrumb {

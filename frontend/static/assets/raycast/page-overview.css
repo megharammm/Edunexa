@@ -11,7 +11,7 @@
 .overview-greeting {
   margin: 0;
   color: var(--color-pure-white);
-  font-size: var(--text-20);
+  font-size: clamp(var(--text-16), 1.7vw, var(--text-24));
   font-weight: 400;
   line-height: 1.3;
 }
@@ -34,7 +34,7 @@
 .dash-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-16);
+  gap: clamp(var(--space-16), 1.4vw, var(--space-24));
   align-items: stretch;
 }
 
@@ -164,7 +164,7 @@
 
 .dash-stat-value {
   color: var(--color-pure-white);
-  font-size: var(--text-24);
+  font-size: clamp(var(--text-20), 2vw, var(--text-32));
   font-weight: 400;
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
@@ -413,7 +413,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: clamp(56px, 100%, 84px);
+  width: clamp(64px, 100%, 104px);
   aspect-ratio: 1;
 }
 
@@ -1282,5 +1282,14 @@
 
   :is([data-met="true"], [data-saved="true"]) .dash-check {
     animation: dash-check-in 200ms ease-out;
+  }
+}
+
+/* Large laptops and desktops: the fluid .content container already widens
+   the cards; only the section rhythm grows here. Smaller widths keep the
+   base gap above. */
+@media (min-width: 1600px) {
+  .dash-overview {
+    gap: var(--space-24);
   }
 }
