@@ -523,6 +523,67 @@ where
 }
 
 #[cfg(feature = "ssr")]
+async fn metadata_display_name(user: &SessionUser) -> String {
+    // Access-token claims do not always carry user_metadata; the auth user
+    // endpoint (own bearer token) is the reliable source for signup data.
+    let fetched: Option<serde_json::Value> = async {
+        http_client()
+            .get(format!("{}/auth/v1/user", supabase_url()))
+            .header("apikey", supabase_publishable_key())
+            .bearer_auth(&user.token)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json()
+            .await
+            .ok()
+    }
+    .await;
+    let value = match fetched {
+        Some(v) => v,
+        None => return String::new(),
+    };
+    value
+        .get("user_metadata")
+        .and_then(|m| m.get("full_name").or_else(|| m.get("name")))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+#[cfg(feature = "ssr")]
+async fn repaired_profile_name(user: &SessionUser, stored: &str) -> String {
+    let stored = stored.trim();
+    let email_prefix = user.email.split('@').next().unwrap_or("");
+    let unusable = stored.is_empty()
+        || stored.eq_ignore_ascii_case(&user.email)
+        || (!email_prefix.is_empty() && stored.eq_ignore_ascii_case(email_prefix));
+    if !unusable {
+        return stored.to_string();
+    }
+    let mut meta = user.name.trim().to_string();
+    if meta.is_empty() {
+        meta = metadata_display_name(user).await;
+    }
+    if meta.is_empty() {
+        return String::new();
+    }
+    // The profile trigger may have stored the email as full_name; persist the
+    // signup metadata name so every later read (dashboard, profile, chip) agrees.
+    let _ = http_client()
+        .patch(format!("{}/rest/v1/student_profiles?id=eq.{}", supabase_url(), user.sub))
+        .header("apikey", supabase_publishable_key())
+        .bearer_auth(&user.token)
+        .json(&serde_json::json!({ "full_name": meta }))
+        .send()
+        .await;
+    meta.to_string()
+}
+
+#[cfg(feature = "ssr")]
 fn user_cache_store(
 ) -> &'static std::sync::Mutex<
     std::collections::HashMap<String, (std::time::Instant, Box<dyn std::any::Any + Send + Sync>)>,
@@ -715,8 +776,9 @@ async fn load_chip(user: &SessionUser) -> Option<ChipData> {
     )
     .await?;
     let row = rows.into_iter().next()?;
+    let full_name = repaired_profile_name(user, row.full_name.as_deref().unwrap_or("")).await;
     let out = ChipData {
-        full_name: row.full_name.unwrap_or_default(),
+        full_name,
         degree: row.degree.unwrap_or_default(),
         avatar: AvatarChoice {
             avatar_id: row.avatar_id,
@@ -28194,7 +28256,11 @@ async fn load_profile_full(user: &SessionUser) -> Option<ProfileFull> {
         &format!("/rest/v1/student_profiles?select=*&id=eq.{}", user.sub),
     )
     .await?;
-    let out = rows.into_iter().next();
+    let mut out = rows.into_iter().next();
+    if let Some(p) = &mut out {
+        let repaired = repaired_profile_name(user, p.full_name.as_deref().unwrap_or("")).await;
+        p.full_name = if repaired.is_empty() { None } else { Some(repaired) };
+    }
     if let Some(p) = &out {
         user_cache_put("profile", &user.sub, p.clone());
     }
